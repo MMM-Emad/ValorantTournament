@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="ValorantTournament.API/ValorantTournament.API.csproj" />
+    <Project Path="ValorantTournament.Application/ValorantTournament.Application.csproj" />
+    <Project Path="ValorantTournament.Domain/ValorantTournament.Domain.csproj" />
+    <Project Path="ValorantTournament.Infrastructure/ValorantTournament.Infrastructure.csproj" />
+  </Folder>
+</Solution>

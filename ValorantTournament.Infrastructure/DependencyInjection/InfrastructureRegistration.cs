@@ -1,0 +1,114 @@
+﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.IdentityModel.Tokens;
+using System.Text;
+using System.Text.Json;
+using ValorantTournament.Application.Interfaces.AuthenticationInterfaces;
+using ValorantTournament.Application.Interfaces.EmailVerficaionInterfaces;
+using ValorantTournament.Application.Wrappers;
+using ValorantTournament.Infrastructure.Persistence;
+using ValorantTournament.Infrastructure.Services.AuthenticationServices;
+using ValorantTournament.Infrastructure.Services.EmailVerficationServices;
+using ValorantTournament.Infrastructure.Settings;
+
+namespace ValorantTournament.Infrastructure.DependencyInjection
+{
+    public static class InfrastructureRegistration
+    {
+        public static IServiceCollection InfrastructureConfiguration(this IServiceCollection services, IConfiguration configuration, IWebHostEnvironment env)
+        {
+            var ConnectionString = configuration.GetConnectionString("ValorantTournamentDb");
+            services.AddDbContext<AppDbContext>(options =>
+            {
+                options.UseSqlServer(ConnectionString);
+            });
+
+            services
+                .AddIdentity<AppUser, IdentityRole>()
+                .AddEntityFrameworkStores<AppDbContext>()
+                .AddDefaultTokenProviders();
+
+            services.AddMemoryCache();
+
+            services.Configure<JWT>(configuration.GetSection("JWT"));
+            services.Configure<ResendSettings>(configuration.GetSection("ResendSettings"));
+
+            // Configure global model state validation response
+            services.Configure<ApiBehaviorOptions>(options =>
+            {
+                options.InvalidModelStateResponseFactory = context =>
+                {
+                    var errors = context.ModelState.Values
+                        .SelectMany(v => v.Errors)
+                        .Select(e => e.ErrorMessage)
+                        .ToList();
+
+                    var response = ApiResponse.BadRequest(errors);
+                    return new BadRequestObjectResult(response);
+                };
+            });
+
+            services.AddAuthentication(options =>
+            {
+                options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+                options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+            })
+            .AddJwtBearer(options =>
+            {
+                options.RequireHttpsMetadata = !env.IsDevelopment();
+                options.SaveToken = true;
+                options.TokenValidationParameters = new TokenValidationParameters
+                {
+                    ValidateIssuerSigningKey = true,
+                    ValidateIssuer = false,
+                    ValidateAudience = false,
+                    ValidateLifetime = true,
+                    ValidIssuer = configuration["JWT:Issuer"],
+                    ValidAudience = configuration["JWT:Audience"],
+                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(configuration["JWT:Key"])),
+                    ClockSkew = TimeSpan.Zero
+                };
+                options.Events = new JwtBearerEvents
+                {
+                    // fires when no token is provided, or the token is invalid/expired
+                    OnChallenge = async context =>
+                    {
+                        context.HandleResponse();
+                        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                        context.Response.ContentType = "application/json";
+
+                        var response = ApiResponse.Unauthorized(
+                            new List<string> { "You are not authorized. Please log in." });
+
+                        await context.Response.WriteAsync(JsonSerializer.Serialize(response));
+                    },
+
+                    // fires when the token is valid, but the user lacks the required role/policy
+                    OnForbidden = async context =>
+                    {
+                        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                        context.Response.ContentType = "application/json";
+
+                        var response = ApiResponse.Forbidden(
+                            new List<string> { "You do not have permission to perform this action." });
+
+                        await context.Response.WriteAsync(JsonSerializer.Serialize(response));
+                    }
+                };
+            });
+
+            services.AddScoped<IAuthService, AuthService>();
+            services.AddScoped<IEmailService, EmailService>();
+            services.AddScoped<IOTPService, OTPService>();
+
+            return services;
+        }
+    }
+}
