@@ -1,4 +1,5 @@
 ﻿using Microsoft.OpenApi;
+using ValorantTournament.API.Middleware;
 using ValorantTournament.Infrastructure.DependencyInjection;
 
 namespace ValorantTournament.API
@@ -15,9 +16,7 @@ namespace ValorantTournament.API
                 {
                     policy.WithOrigins(
                                         "http://localhost:4200",
-                                        "https://localhost:4200",
-                                        "https://theraverse.live",
-                                        "http://theraverse.live")
+                                        "https://localhost:4200")
                           .AllowAnyMethod()
                           .AllowAnyHeader()
                           .AllowCredentials();
@@ -46,7 +45,7 @@ namespace ValorantTournament.API
 
             var app = builder.Build();
 
-            //app.UseMiddleware<ExceptionHandlingMiddleware>();
+            app.UseMiddleware<ExceptionHandlingMiddleware>();
 
             app.UseSwagger();
             app.UseSwaggerUI(c =>
