@@ -1,0 +1,38 @@
+﻿using System.ComponentModel.DataAnnotations;
+using System.Text.RegularExpressions;
+using ValorantTournament.Domain.Enums;
+
+namespace ValorantTournament.Domain.Entites
+{
+    public class Tournament
+    {
+        public int Id { get; set; }
+
+        [Required, MaxLength(80)]
+        public string Name { get; set; } = null!;
+
+        [Required, MaxLength(80)]
+        public string Slug { get; set; } = null!;
+
+        public bool HasLowerBracket { get; set; }
+
+        public DateTime RegistrationOpenAt { get; set; }
+
+        public DateTime RegistrationCloseAt { get; set; }
+
+        public TournamentStatus Status { get; set; } = TournamentStatus.Draft;
+
+        public DateTime? BracketGeneratedAt { get; set; }
+
+        public string CreatedByUserId { get; set; } = null!;
+
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+        public List<Team> Teams { get; set; } = new List<Team>();
+
+        public List<Round> Rounds { get; set; } = new List<Round>();
+
+        public List<Match> Matches { get; set; } = new List<Match>();
+    }
+
+}

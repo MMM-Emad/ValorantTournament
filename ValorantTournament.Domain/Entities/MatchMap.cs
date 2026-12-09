@@ -1,0 +1,33 @@
+﻿using System.ComponentModel.DataAnnotations;
+
+namespace ValorantTournament.Domain.Entites
+{
+    public class MatchMap
+    {
+        public int Id { get; set; }
+
+        public int MatchId { get; set; }
+
+        public Match Match { get; set; } = null!;
+
+        // 1..BestOf, in play order.
+        public int MapNumber { get; set; }
+
+        public int MapId { get; set; }
+
+        public Map Map { get; set; } = null!;
+
+        // Snapshot: renaming a map later must not rewrite finished matches.
+        [Required, MaxLength(60)]
+        public string MapName { get; set; } = null!;
+
+        // Side choice: the team that lost the pick chooses side on this map.
+        public int? SidePickedByTeamId { get; set; }
+
+        public Team SidePickedByTeam { get; set; } = null!;
+
+        public int? WinnerTeamId { get; set; }
+
+        public Team Winner { get; set; } = null!;
+    }
+}

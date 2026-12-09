@@ -1,0 +1,276 @@
+﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using ValorantTournament.Domain.Entites;
+
+namespace ValorantTournament.Infrastructure.Persistence
+{
+    // Every user FK is Restrict: SQL Server refuses a cascade path that reaches
+    // AspNetUsers from two directions, and deleting a user is never what you want
+    // to do here anyway. Tournament-owned rows cascade from the tournament down.
+
+    public class MapConfiguration : IEntityTypeConfiguration<Map>
+    {
+        public void Configure(EntityTypeBuilder<Map> b)
+        {
+            b.HasIndex(x => x.Name).IsUnique();
+        }
+    }
+
+    public class TournamentConfiguration : IEntityTypeConfiguration<Tournament>
+    {
+        public void Configure(EntityTypeBuilder<Tournament> b)
+        {
+            b.HasIndex(x => x.Slug).IsUnique();
+
+            b.HasOne<AppUser>()
+             .WithMany()
+             .HasForeignKey(x => x.CreatedByUserId)
+             .OnDelete(DeleteBehavior.Restrict);
+        }
+    }
+
+    public class TeamConfiguration : IEntityTypeConfiguration<Team>
+    {
+        public void Configure(EntityTypeBuilder<Team> b)
+        {
+            b.HasIndex(x => new { x.TournamentId, x.Name }).IsUnique();
+            b.HasIndex(x => new { x.TournamentId, x.Tag }).IsUnique();
+
+            b.HasOne(x => x.Tournament)
+             .WithMany(t => t.Teams)
+             .HasForeignKey(x => x.TournamentId)
+             .OnDelete(DeleteBehavior.Cascade);
+
+            b.HasOne<AppUser>()
+             .WithMany()
+             .HasForeignKey(x => x.CaptainUserId)
+             .OnDelete(DeleteBehavior.Restrict);
+
+            b.HasOne<AppUser>()
+             .WithMany()
+             .HasForeignKey(x => x.WithdrawalApprovedByUserId)
+             .OnDelete(DeleteBehavior.Restrict);
+        }
+    }
+
+    public class TeamMemberConfiguration : IEntityTypeConfiguration<TeamMember>
+    {
+        public void Configure(EntityTypeBuilder<TeamMember> b)
+        {
+            // The rule the whole registration flow hangs on.
+            b.HasIndex(x => new { x.TournamentId, x.UserId }).IsUnique();
+            b.HasIndex(x => new { x.TeamId, x.UserId }).IsUnique();
+
+            b.HasOne(x => x.Team)
+             .WithMany(t => t.Members)
+             .HasForeignKey(x => x.TeamId)
+             .OnDelete(DeleteBehavior.Cascade);
+
+            b.HasOne<AppUser>()
+             .WithMany()
+             .HasForeignKey(x => x.UserId)
+             .OnDelete(DeleteBehavior.Restrict);
+        }
+    }
+
+    public class TeamInviteConfiguration : IEntityTypeConfiguration<TeamInvite>
+    {
+        public void Configure(EntityTypeBuilder<TeamInvite> b)
+        {
+            b.HasIndex(x => x.Token).IsUnique();
+            b.HasIndex(x => new { x.TeamId, x.InvitedUserId });
+
+            b.HasOne(x => x.Team)
+             .WithMany(t => t.Invites)
+             .HasForeignKey(x => x.TeamId)
+             .OnDelete(DeleteBehavior.Cascade);
+
+            b.HasOne<AppUser>()
+             .WithMany()
+             .HasForeignKey(x => x.InvitedUserId)
+             .OnDelete(DeleteBehavior.Restrict);
+        }
+    }
+
+    public class RoundConfiguration : IEntityTypeConfiguration<Round>
+    {
+        public void Configure(EntityTypeBuilder<Round> b)
+        {
+            b.HasIndex(x => new { x.TournamentId, x.RoundNumber }).IsUnique();
+
+            b.HasOne(x => x.Tournament)
+             .WithMany(t => t.Rounds)
+             .HasForeignKey(x => x.TournamentId)
+             .OnDelete(DeleteBehavior.Cascade);
+        }
+    }
+
+    public class MatchConfiguration : IEntityTypeConfiguration<Match>
+    {
+        public void Configure(EntityTypeBuilder<Match> b)
+        {
+            b.HasIndex(x => new { x.RoundId, x.PositionInRound }).IsUnique();
+
+            b.HasOne(x => x.Tournament)
+             .WithMany(t => t.Matches)
+             .HasForeignKey(x => x.TournamentId)
+             .OnDelete(DeleteBehavior.Cascade);
+
+            b.HasOne(x => x.Round)
+             .WithMany(r => r.Matches)
+             .HasForeignKey(x => x.RoundId)
+             .OnDelete(DeleteBehavior.Restrict);
+
+            b.HasOne(x => x.TeamA)
+             .WithMany()
+             .HasForeignKey(x => x.TeamAId)
+             .OnDelete(DeleteBehavior.Restrict);
+
+            b.HasOne(x => x.TeamB)
+             .WithMany()
+             .HasForeignKey(x => x.TeamBId)
+             .OnDelete(DeleteBehavior.Restrict);
+
+            b.HasOne(x => x.Winner)
+             .WithMany()
+             .HasForeignKey(x => x.WinnerTeamId)
+             .OnDelete(DeleteBehavior.Restrict);
+
+            b.HasOne(x => x.NextMatch)
+             .WithMany()
+             .HasForeignKey(x => x.NextMatchId)
+             .IsRequired(false)
+             .OnDelete(DeleteBehavior.Restrict);
+
+            b.HasOne(x => x.LoserNextMatch)
+             .WithMany()
+             .HasForeignKey(x => x.LoserNextMatchId)
+             .IsRequired(false)
+             .OnDelete(DeleteBehavior.Restrict);
+
+            b.HasOne<AppUser>()
+             .WithMany()
+             .HasForeignKey(x => x.ScoreEnteredByAdminId)
+             .OnDelete(DeleteBehavior.Restrict);
+        }
+    }
+
+    public class MatchMapConfiguration : IEntityTypeConfiguration<MatchMap>
+    {
+        public void Configure(EntityTypeBuilder<MatchMap> b)
+        {
+            b.HasIndex(x => new { x.MatchId, x.MapNumber }).IsUnique();
+
+            b.HasOne(x => x.Match)
+             .WithMany(m => m.Maps)
+             .HasForeignKey(x => x.MatchId)
+             .OnDelete(DeleteBehavior.Cascade);
+
+            b.HasOne(x => x.Map)
+             .WithMany()
+             .HasForeignKey(x => x.MapId)
+             .OnDelete(DeleteBehavior.Restrict);
+
+            b.HasOne(x => x.Winner)
+             .WithMany()
+             .HasForeignKey(x => x.WinnerTeamId)
+             .OnDelete(DeleteBehavior.Restrict);
+
+            b.HasOne(x => x.SidePickedByTeam)
+             .WithMany()
+             .HasForeignKey(x => x.SidePickedByTeamId)
+             .OnDelete(DeleteBehavior.Restrict);
+        }
+    }
+
+    public class VetoSessionConfiguration : IEntityTypeConfiguration<VetoSession>
+    {
+        public void Configure(EntityTypeBuilder<VetoSession> b)
+        {
+            // One veto per match.
+            b.HasIndex(x => x.MatchId).IsUnique();
+
+            b.HasOne(x => x.Match)
+             .WithOne(m => m.Veto)
+             .HasForeignKey<VetoSession>(x => x.MatchId)
+             .OnDelete(DeleteBehavior.Cascade);
+
+            b.HasOne(x => x.FirstPickTeam)
+             .WithMany()
+             .HasForeignKey(x => x.FirstPickTeamId)
+             .OnDelete(DeleteBehavior.Restrict);
+        }
+    }
+
+    public class VetoStepConfiguration : IEntityTypeConfiguration<VetoStep>
+    {
+        public void Configure(EntityTypeBuilder<VetoStep> b)
+        {
+            b.HasIndex(x => new { x.VetoSessionId, x.StepNumber }).IsUnique();
+
+            b.HasOne(x => x.VetoSession)
+             .WithMany(s => s.Steps)
+             .HasForeignKey(x => x.VetoSessionId)
+             .OnDelete(DeleteBehavior.Cascade);
+
+            b.HasOne(x => x.Team)
+             .WithMany()
+             .HasForeignKey(x => x.TeamId)
+             .OnDelete(DeleteBehavior.Restrict);
+
+            b.HasOne(x => x.Map)
+             .WithMany()
+             .HasForeignKey(x => x.MapId)
+             .OnDelete(DeleteBehavior.Restrict);
+        }
+    }
+
+    public class MatchRoomConfiguration : IEntityTypeConfiguration<MatchRoom>
+    {
+        public void Configure(EntityTypeBuilder<MatchRoom> b)
+        {
+            b.HasIndex(x => x.MatchId).IsUnique();
+
+            b.HasOne(x => x.Match)
+             .WithOne(m => m.Room)
+             .HasForeignKey<MatchRoom>(x => x.MatchId)
+             .OnDelete(DeleteBehavior.Cascade);
+        }
+    }
+
+    public class MatchMessageConfiguration : IEntityTypeConfiguration<MatchMessage>
+    {
+        public void Configure(EntityTypeBuilder<MatchMessage> b)
+        {
+            b.HasIndex(x => new { x.MatchRoomId, x.SentAt });
+
+            b.HasOne(x => x.MatchRoom)
+             .WithMany(r => r.Messages)
+             .HasForeignKey(x => x.MatchRoomId)
+             .OnDelete(DeleteBehavior.Cascade);
+
+            b.HasOne<AppUser>()
+             .WithMany()
+             .HasForeignKey(x => x.SenderUserId)
+             .OnDelete(DeleteBehavior.Restrict);
+        }
+    }
+
+    public class MatchResultLogConfiguration : IEntityTypeConfiguration<MatchResultLog>
+    {
+        public void Configure(EntityTypeBuilder<MatchResultLog> b)
+        {
+            b.HasIndex(x => new { x.MatchId, x.CreatedAt });
+
+            b.HasOne(x => x.Match)
+             .WithMany()
+             .HasForeignKey(x => x.MatchId)
+             .OnDelete(DeleteBehavior.Cascade);
+
+            b.HasOne<AppUser>()
+             .WithMany()
+             .HasForeignKey(x => x.EnteredByAdminId)
+             .OnDelete(DeleteBehavior.Restrict);
+        }
+    }
+}

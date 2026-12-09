@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using ValorantTournament.Domain.Entites;
 
 namespace ValorantTournament.Infrastructure.Persistence
 {
@@ -8,5 +9,26 @@ namespace ValorantTournament.Infrastructure.Persistence
         public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
         {
         }
+
+        public DbSet<Map> Maps { get; set; }
+        public DbSet<Tournament> Tournaments { get; set; }
+        public DbSet<Team> Teams { get; set; }
+        public DbSet<TeamMember> TeamMembers { get; set; }
+        public DbSet<TeamInvite> TeamInvites { get; set; }
+        public DbSet<Round> Rounds { get; set; }
+        public DbSet<Match> Matches { get; set; }
+        public DbSet<MatchMap> MatchMaps { get; set; }
+        public DbSet<VetoSession> VetoSessions { get; set; }
+        public DbSet<VetoStep> VetoSteps { get; set; }
+        public DbSet<MatchRoom> MatchRooms { get; set; }
+        public DbSet<MatchMessage> MatchMessages { get; set; }
+        public DbSet<MatchResultLog> MatchResultLogs { get; set; }
+
+        protected override void OnModelCreating(ModelBuilder builder)
+        {
+            base.OnModelCreating(builder);
+            builder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
+        }
     }
+
 }
