@@ -15,8 +15,8 @@ namespace ValorantTournament.API
                 options.AddDefaultPolicy(policy =>
                 {
                     policy.WithOrigins(
-                                        "http://localhost:4200",
-                                        "https://localhost:4200")
+                                        "http://localhost:5173",
+                                        "https://localhost:5173")
                           .AllowAnyMethod()
                           .AllowAnyHeader()
                           .AllowCredentials();
