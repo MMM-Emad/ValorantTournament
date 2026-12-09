@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createMap, mapsQuery, setMapStatus } from '../../api/maps'
 import { errorMessage } from '../../lib/api'
+import { Button, Field, Panel } from '../../components/ui'
 import type { MapDTO } from '../../types'
 
 function MapCard({ map }: { map: MapDTO }) {
@@ -14,23 +15,25 @@ function MapCard({ map }: { map: MapDTO }) {
   return (
     <div
       className={[
-        'chamfer-sm border bg-surface overflow-hidden transition-colors',
-        map.isActive ? 'border-line' : 'border-line/50 opacity-50',
+        'group cut-tl-br overflow-hidden border bg-surface/50 transition-all duration-300',
+        map.isActive ? 'border-line hover:border-val-red/70' : 'border-line/60 opacity-45 hover:opacity-80',
       ].join(' ')}
     >
-      <div className="relative aspect-[16/10] bg-ink-deep">
+      <div className="relative aspect-[16/9] bg-ink-deep">
         <img
           src={map.imageUrl}
           alt={map.name}
           loading="lazy"
-          className="h-full w-full object-cover"
+          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
           onError={(e) => {
             e.currentTarget.style.visibility = 'hidden'
           }}
         />
+        <div className="absolute inset-0 bg-gradient-to-t from-surface via-transparent to-transparent" />
+
         <span
           className={[
-            'absolute left-0 top-0 px-2 py-1 font-display text-[10px] uppercase tracking-widest',
+            'absolute left-3 top-3 px-2 py-1 font-display text-[10px] uppercase tracking-[0.2em]',
             map.isActive ? 'bg-val-red text-ink-deep' : 'bg-surface-2 text-val-muted',
           ].join(' ')}
         >
@@ -39,11 +42,11 @@ function MapCard({ map }: { map: MapDTO }) {
       </div>
 
       <div className="flex items-center justify-between gap-3 px-4 py-3">
-        <span className="font-display uppercase tracking-wider">{map.name}</span>
+        <span className="font-display uppercase tracking-[0.08em]">{map.name}</span>
         <button
           onClick={() => mutation.mutate(!map.isActive)}
           disabled={mutation.isPending}
-          className="text-xs uppercase tracking-widest text-val-muted hover:text-val-red disabled:opacity-50 transition-colors"
+          className="font-display text-[10px] uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red disabled:opacity-40"
         >
           {map.isActive ? 'Turn off' : 'Turn on'}
         </button>
@@ -76,74 +79,91 @@ export default function MapsPage() {
   })
 
   const activeCount = data?.filter((m) => m.isActive).length ?? 0
+  const ready = activeCount === 7
 
   return (
-    <div>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="font-display uppercase tracking-[0.3em] text-val-red text-sm">Admin</p>
-          <h1 className="mt-3 text-4xl">Maps</h1>
-        </div>
-        <p className="text-sm text-val-muted">
-          <span className={activeCount === 7 ? 'text-val-red font-semibold' : 'text-val-white'}>
-            {activeCount}
-          </span>{' '}
-          active / 7 needed for veto
-        </p>
+    <div className="mx-auto max-w-6xl px-5 py-12">
+      <div className="flex items-center gap-3">
+        <span className="h-px w-10 bg-val-red" />
+        <p className="label">Admin</p>
       </div>
 
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          setFormError('')
-          createMutation.mutate()
-        }}
-        className="chamfer-sm mt-8 border border-line bg-surface p-4 flex flex-wrap items-end gap-3"
-      >
-        <label className="flex-1 min-w-40">
-          <span className="text-xs uppercase tracking-widest text-val-muted">Name</span>
-          <input
-            required
-            maxLength={60}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Ascent"
-            className="mt-2 w-full chamfer-sm bg-ink border border-line px-3 py-2 outline-none focus:border-val-red"
-          />
-        </label>
+      <div className="mt-5 flex flex-wrap items-end justify-between gap-6">
+        <h1 className="text-5xl">Map pool</h1>
 
-        <label className="flex-[2] min-w-60">
-          <span className="text-xs uppercase tracking-widest text-val-muted">Image URL</span>
-          <input
-            required
-            maxLength={300}
-            value={imageUrl}
-            onChange={(e) => setImageUrl(e.target.value)}
-            placeholder="https://â€¦"
-            className="mt-2 w-full chamfer-sm bg-ink border border-line px-3 py-2 outline-none focus:border-val-red"
-          />
-        </label>
+        <div className="cut-tl-br border border-line bg-surface/50 px-5 py-3">
+          <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Veto pool</p>
+          <p className="mt-1 font-display text-2xl tabular">
+            <span className={ready ? 'text-val-red' : 'text-val-white'}>{activeCount}</span>
+            <span className="text-val-muted"> / 7</span>
+            <span className="ml-3 text-xs uppercase tracking-[0.2em] text-val-muted">
+              {ready ? 'Ready' : 'Not ready'}
+            </span>
+          </p>
+        </div>
+      </div>
 
-        <button
-          type="submit"
-          disabled={createMutation.isPending}
-          className="chamfer bg-val-red px-5 py-2 font-display uppercase tracking-widest text-ink-deep hover:bg-val-red/90 disabled:opacity-50 transition-colors"
+      <Panel className="mt-8 p-5">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            setFormError('')
+            createMutation.mutate()
+          }}
+          className="flex flex-wrap items-end gap-4"
         >
-          {createMutation.isPending ? 'Addingâ€¦' : 'Add map'}
-        </button>
+          <div className="min-w-44 flex-1">
+            <Field
+              label="Name"
+              required
+              maxLength={60}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Ascent"
+            />
+          </div>
 
-        {formError && <p className="w-full text-sm text-val-red">{formError}</p>}
-      </form>
+          <div className="min-w-64 flex-[2]">
+            <Field
+              label="Image URL"
+              required
+              maxLength={300}
+              value={imageUrl}
+              onChange={(e) => setImageUrl(e.target.value)}
+              placeholder="https://media.valorant-api.com/maps/.../splash.png"
+            />
+          </div>
+
+          <Button type="submit" disabled={createMutation.isPending}>
+            {createMutation.isPending ? 'Adding...' : 'Add map'}
+          </Button>
+
+          {formError && (
+            <p className="w-full border-l-2 border-val-red bg-val-red/10 px-3 py-2 text-sm text-val-red">
+              {formError}
+            </p>
+          )}
+        </form>
+      </Panel>
 
       <div className="mt-8">
-        {isLoading && <p className="text-val-muted">Loadingâ€¦</p>}
-        {isError && <p className="text-val-red">{errorMessage(error)}</p>}
-
-        {data && data.length === 0 && (
-          <p className="text-val-muted">No maps yet. Add the seven you want in the pool.</p>
+        {isLoading && <p className="text-val-muted">Loading maps...</p>}
+        {isError && (
+          <p className="border-l-2 border-val-red bg-val-red/10 px-3 py-2 text-sm text-val-red">
+            {errorMessage(error)}
+          </p>
         )}
 
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {data && data.length === 0 && (
+          <Panel className="px-6 py-14 text-center">
+            <p className="font-display text-xl uppercase tracking-wide">No maps yet</p>
+            <p className="mt-2 text-sm text-val-muted">
+              Add the seven you want in the pool. Nothing here is ever deleted, only turned off.
+            </p>
+          </Panel>
+        )}
+
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {data?.map((map) => (
             <MapCard key={map.id} map={map} />
           ))}

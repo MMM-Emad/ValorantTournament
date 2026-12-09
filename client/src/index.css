@@ -2,42 +2,121 @@
 
 @theme {
   --color-ink: #0f1923;
-  --color-ink-deep: #080808;
-  --color-surface: #1a242e;
-  --color-surface-2: #222f3a;
+  --color-ink-2: #0b131b;
+  --color-ink-deep: #070d12;
+  --color-surface: #16212b;
+  --color-surface-2: #1d2a35;
   --color-line: #2a3641;
+  --color-line-soft: #1e2a34;
   --color-val-red: #ff4655;
+  --color-val-red-dark: #b8303c;
   --color-val-white: #ece8e1;
-  --color-val-muted: #7f8c96;
+  --color-val-muted: #8494a0;
 
   --font-display: "Anton", "Impact", sans-serif;
   --font-body: "Barlow", system-ui, sans-serif;
+
+  --animate-rise: rise 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 @layer base {
   html {
     color-scheme: dark;
+    scroll-behavior: smooth;
   }
 
   body {
     @apply bg-ink text-val-white font-body antialiased;
     background-image:
-      radial-gradient(circle at 15% 0%, rgba(255, 70, 85, 0.08), transparent 45%),
-      radial-gradient(circle at 85% 10%, rgba(255, 70, 85, 0.05), transparent 40%);
+      radial-gradient(1200px 600px at 12% -10%, rgba(255, 70, 85, 0.1), transparent 60%),
+      radial-gradient(900px 500px at 88% 0%, rgba(70, 120, 160, 0.08), transparent 55%);
     background-attachment: fixed;
   }
 
   h1,
   h2,
   h3 {
-    @apply font-display uppercase tracking-wide;
+    @apply font-display uppercase;
+    letter-spacing: 0.01em;
+    line-height: 1;
+  }
+
+  ::selection {
+    @apply bg-val-red text-ink-deep;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #0b131b;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #2a3641;
+    border: 2px solid #0b131b;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-val-red);
   }
 }
 
-@utility chamfer {
-  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+/* --- shapes --------------------------------------------------------------- */
+
+@utility cut-tr-bl {
+  clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 18px 100%, 0 calc(100% - 18px));
 }
 
-@utility chamfer-sm {
-  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+@utility cut-tr {
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+}
+
+@utility cut-tl-br {
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+}
+
+/* --- textures ------------------------------------------------------------- */
+
+@utility grid-lines {
+  background-image:
+    linear-gradient(to right, rgba(236, 232, 225, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(236, 232, 225, 0.045) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(120% 100% at 50% 0%, #000 35%, transparent 90%);
+  -webkit-mask-image: radial-gradient(120% 100% at 50% 0%, #000 35%, transparent 90%);
+}
+
+@utility diagonal-lines {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 70, 85, 0.14) 0 1px,
+    transparent 1px 9px
+  );
+  mask-image: linear-gradient(to left, #000 30%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to left, #000 30%, transparent 100%);
+}
+
+@utility vignette {
+  box-shadow: inset 0 0 120px 30px rgba(7, 13, 18, 0.9);
+}
+
+/* --- misc ----------------------------------------------------------------- */
+
+@utility label {
+  @apply font-display uppercase text-[11px] tracking-[0.28em] text-val-red;
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
 }

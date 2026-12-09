@@ -1,32 +1,184 @@
 ﻿import { Link } from 'react-router-dom'
+import TournamentCard from '../components/TournamentCard'
+import { Button, Chip, SectionTitle, Stat } from '../components/ui'
+import { tournaments } from '../lib/mock'
+
+const steps = [
+  {
+    n: '01',
+    title: 'Register',
+    body: 'Sign in with Discord, lock a Riot ID, and build your five before registration closes.',
+  },
+  {
+    n: '02',
+    title: 'Draft & veto',
+    body: 'The bracket is drawn at random. Captains veto maps live, seven in the pool, no timers.',
+  },
+  {
+    n: '03',
+    title: 'Play & climb',
+    body: 'Upload the scoreboard in the match room, the admin confirms, and the bracket moves.',
+  },
+]
 
 export default function HomePage() {
-  return (
-    <section className="relative">
-      <p className="font-display uppercase tracking-[0.3em] text-val-red text-sm">Tournaments</p>
-      <h1 className="mt-3 text-5xl md:text-7xl leading-none">
-        Compete.
-        <br />
-        <span className="text-val-red">Climb.</span>
-      </h1>
-      <p className="mt-6 max-w-xl text-val-muted">
-        Register a squad, play the bracket, and see every result go up live.
-      </p>
+  const featured = tournaments.find((t) => t.status === 'Running') ?? tournaments[0]
+  const open = tournaments.filter((t) => t.status === 'Registration')
+  const shortlist = [
+    ...open,
+    ...tournaments.filter((t) => t.status === 'Running'),
+    ...tournaments.filter((t) => t.status === 'Draft'),
+    ...tournaments.filter((t) => t.status === 'Finished'),
+  ].slice(0, 3)
 
-      <div className="mt-10 flex flex-wrap gap-3">
-        <Link
-          to="/admin/maps"
-          className="chamfer bg-val-red px-6 py-3 font-display uppercase tracking-widest text-ink-deep hover:bg-val-red/90 transition-colors"
-        >
-          Manage maps
-        </Link>
-        <Link
-          to="/login"
-          className="chamfer border border-line px-6 py-3 font-display uppercase tracking-widest hover:border-val-red hover:text-val-red transition-colors"
-        >
-          Admin sign in
-        </Link>
-      </div>
-    </section>
+  return (
+    <div>
+      {/* hero */}
+      <section className="relative overflow-hidden border-b border-line-soft">
+        <div className="absolute inset-0 grid-lines opacity-70" />
+        <div className="absolute inset-0 vignette" />
+        <div
+          className="absolute -right-24 top-0 h-full w-[46%] diagonal-lines opacity-40"
+          aria-hidden
+        />
+        <div
+          className="absolute -left-40 bottom-[-30%] h-[70%] w-[60%] rotate-[-12deg] bg-gradient-to-r from-val-red/20 to-transparent blur-2xl"
+          aria-hidden
+        />
+
+        <div className="relative mx-auto max-w-6xl px-5 py-20 md:py-28">
+          <div className="grid items-end gap-12 lg:grid-cols-[1.15fr_0.85fr]">
+            <div className="animate-rise">
+              <div className="flex items-center gap-3">
+                <span className="h-px w-10 bg-val-red" />
+                <p className="label">Season 01 / Egypt</p>
+              </div>
+
+              <h1 className="mt-7 text-6xl leading-[0.96] tracking-[0.01em] sm:text-7xl md:text-8xl">
+                Five players.
+                <br />
+                One bracket.
+                <br />
+                <span className="text-val-red">No excuses.</span>
+              </h1>
+
+              <p className="mt-8 max-w-lg text-base leading-relaxed text-val-muted">
+                Community-run Valorant 5v5 tournaments. Random draws, live map veto, results
+                confirmed by the admin, and every standing public.
+              </p>
+
+              <div className="mt-9 flex flex-wrap items-center gap-3">
+                <Button to="/tournaments" size="lg">
+                  Browse tournaments
+                </Button>
+                <Button to="/login" size="lg" variant="ghost">
+                  Register a team
+                </Button>
+              </div>
+            </div>
+
+            {/* featured panel */}
+            <div className="animate-rise [animation-delay:120ms]">
+              <div className="cut-tl-br border border-line bg-surface/70 p-6 backdrop-blur">
+                <div className="flex items-center justify-between">
+                  <p className="label">Live now</p>
+                  <Chip tone="live">In progress</Chip>
+                </div>
+
+                <h2 className="mt-4 text-3xl">{featured.name}</h2>
+                <p className="mt-1 text-xs uppercase tracking-[0.18em] text-val-muted">
+                  {featured.format}
+                </p>
+
+                <div className="mt-6 flex items-center justify-between border-t border-line-soft pt-5">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Teams</p>
+                    <p className="font-display text-2xl tabular">
+                      {featured.teams}
+                      <span className="text-val-muted"> / {featured.slots}</span>
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Round</p>
+                    <p className="font-display text-2xl">Semifinals</p>
+                  </div>
+                </div>
+
+                <Button to={`/tournaments/${featured.slug}`} className="mt-6 w-full" size="sm">
+                  Open tournament
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-16 grid grid-cols-2 gap-6 border-t border-line-soft pt-8 sm:grid-cols-4">
+            <Stat value="4" label="Tournaments" />
+            <Stat value="27" label="Teams" />
+            <Stat value="118" label="Matches" />
+            <Stat value="7" label="Maps in pool" />
+          </div>
+        </div>
+      </section>
+
+      {/* open tournaments */}
+      <section className="mx-auto max-w-6xl px-5 py-16">
+        <SectionTitle
+          label="Season 01"
+          title="Get your five in"
+          action={
+            <Link
+              to="/tournaments"
+              className="font-display text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
+            >
+              All tournaments
+              <span className="ml-2 inline-block h-2 w-2 -translate-y-px rotate-45 border-t border-r border-current" aria-hidden />
+            </Link>
+          }
+        />
+
+        <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {shortlist.map((t) => (
+            <TournamentCard key={t.id} tournament={t} />
+          ))}
+        </div>
+      </section>
+
+      {/* how it works */}
+      <section className="border-y border-line-soft bg-ink-2">
+        <div className="mx-auto max-w-6xl px-5 py-16">
+          <SectionTitle label="How it runs" title="Three steps, no drama" />
+
+          <div className="mt-10 grid gap-8 md:grid-cols-3">
+            {steps.map((s) => (
+              <div key={s.n} className="relative border-l border-line pl-6">
+                <span className="font-display text-5xl leading-none text-val-red/30">{s.n}</span>
+                <h3 className="mt-3 text-xl">{s.title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-val-muted">{s.body}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* closing */}
+      <section className="mx-auto max-w-6xl px-5 py-20">
+        <div className="cut-tl-br relative overflow-hidden border border-line bg-surface/40 px-8 py-14 text-center">
+          <div className="absolute inset-0 diagonal-lines opacity-20" aria-hidden />
+          <div className="relative">
+            <h2 className="text-4xl md:text-5xl">
+              Ready to <span className="text-val-red">queue up?</span>
+            </h2>
+            <p className="mx-auto mt-4 max-w-md text-sm text-val-muted">
+              Registration takes two minutes. You only need five players and a Discord.
+            </p>
+            <div className="mt-8 flex justify-center">
+              <Button to="/tournaments" size="lg">
+                Find a tournament
+              </Button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
   )
 }

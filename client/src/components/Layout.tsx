@@ -1,33 +1,56 @@
-﻿import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
+﻿import { useState } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { logout } from '../api/auth'
 import { tokenStore } from '../lib/api'
+import { Button } from './ui'
 
-const navLink = ({ isActive }: { isActive: boolean }) =>
-  [
-    'font-display uppercase tracking-widest text-sm px-3 py-2 transition-colors',
-    isActive ? 'text-val-red' : 'text-val-muted hover:text-val-white',
-  ].join(' ')
+const publicLinks = [
+  { to: '/', label: 'Home', end: true },
+  { to: '/tournaments', label: 'Tournaments', end: false },
+]
+
+const adminLinks = [{ to: '/admin/maps', label: 'Maps', end: false }]
+
+function NavItem({ to, label, end }: { to: string; label: string; end: boolean }) {
+  return (
+    <NavLink
+      to={to}
+      end={end}
+      className={({ isActive }) =>
+        [
+          'relative py-2 font-display text-sm uppercase tracking-[0.2em] transition-colors',
+          isActive ? 'text-val-white' : 'text-val-muted hover:text-val-white',
+          'after:absolute after:-bottom-0.5 after:left-0 after:h-0.5 after:bg-val-red after:transition-all after:duration-300',
+          isActive ? 'after:w-full' : 'after:w-0 hover:after:w-full',
+        ].join(' ')
+      }
+    >
+      {label}
+    </NavLink>
+  )
+}
 
 export default function Layout() {
   const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const [open, setOpen] = useState(false)
+  const isLogin = pathname === '/login'
   const signedIn = Boolean(tokenStore.get())
+  const links = signedIn ? [...publicLinks, ...adminLinks] : publicLinks
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="border-b border-line bg-ink-deep/80 backdrop-blur sticky top-0 z-20">
-        <div className="mx-auto max-w-6xl px-4 h-16 flex items-center gap-6">
-          <Link to="/" className="flex items-baseline gap-2">
-            <span className="font-display text-2xl tracking-wider">VALORANT</span>
-            <span className="font-display text-2xl tracking-wider text-val-red">5V5</span>
+    <div className="flex min-h-screen flex-col">
+      <header className="sticky top-0 z-30 border-b border-line-soft bg-ink-deep/85 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-6xl items-center gap-8 px-5">
+          <Link to="/" className="flex items-baseline gap-2" onClick={() => setOpen(false)}>
+            <span className="font-display text-2xl leading-none tracking-[0.08em]">VALORANT</span>
+            <span className="font-display text-2xl leading-none tracking-[0.08em] text-val-red">5V5</span>
           </Link>
 
-          <nav className="flex items-center gap-1 ml-4">
-            <NavLink to="/" className={navLink} end>
-              Home
-            </NavLink>
-            <NavLink to="/admin/maps" className={navLink}>
-              Maps
-            </NavLink>
+          <nav className="hidden items-center gap-7 md:flex">
+            {links.map((l) => (
+              <NavItem key={l.to} {...l} />
+            ))}
           </nav>
 
           <div className="ml-auto flex items-center gap-3">
@@ -37,29 +60,72 @@ export default function Layout() {
                   logout()
                   navigate('/login')
                 }}
-                className="font-display uppercase tracking-widest text-sm text-val-muted hover:text-val-red transition-colors"
+                className="font-display text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
               >
                 Sign out
               </button>
-            ) : (
-              <Link
-                to="/login"
-                className="chamfer-sm bg-val-red px-4 py-2 font-display uppercase tracking-widest text-sm text-ink-deep hover:bg-val-red/90 transition-colors"
-              >
-                Sign in
-              </Link>
-            )}
+            ) : !isLogin ? (
+              <div className="hidden md:block">
+                <Button to="/login" size="sm" variant="ghost">
+                  Sign in
+                </Button>
+              </div>
+            ) : null}
+
+            <button
+              onClick={() => setOpen((v) => !v)}
+              aria-label="Menu"
+              className="flex h-9 w-9 flex-col items-center justify-center gap-1.5 border border-line md:hidden"
+            >
+              <span className="h-px w-4 bg-val-white" />
+              <span className="h-px w-4 bg-val-white" />
+              <span className="h-px w-4 bg-val-white" />
+            </button>
           </div>
         </div>
+
+        {open && (
+          <nav className="border-t border-line-soft bg-ink-deep px-5 py-4 md:hidden">
+            <div className="flex flex-col gap-4">
+              {links.map((l) => (
+                <NavItem key={l.to} {...l} />
+              ))}
+              {!signedIn && (
+                <Button to="/login" size="sm" variant="ghost">
+                  Sign in
+                </Button>
+              )}
+            </div>
+          </nav>
+        )}
       </header>
 
-      <main className="mx-auto w-full max-w-6xl px-4 py-10 flex-1">
+      <main className="flex-1">
         <Outlet />
       </main>
 
-      <footer className="border-t border-line py-6">
-        <div className="mx-auto max-w-6xl px-4 text-xs text-val-muted uppercase tracking-widest">
-          Valorant 5v5 â€” community tournaments
+      <footer className="border-t border-line-soft bg-ink-deep">
+        <div className="mx-auto max-w-6xl px-5">
+          <div className="flex flex-col gap-6 py-10 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="flex items-baseline gap-2">
+                <span className="font-display text-lg tracking-[0.08em]">VALORANT</span>
+                <span className="font-display text-lg tracking-[0.08em] text-val-red">5V5</span>
+              </div>
+              <p className="mt-2 text-xs uppercase tracking-[0.2em] text-val-muted">
+                Community tournaments - built by players
+              </p>
+            </div>
+
+            <p className="text-xs uppercase tracking-[0.2em] text-val-muted">
+              Developed by{' '}
+              <span className="font-display tracking-[0.18em] text-val-white">SHERLOCK</span>
+            </p>
+          </div>
+
+          <div className="border-t border-line-soft py-5 text-[11px] uppercase tracking-[0.18em] text-val-muted/70">
+            <p>&copy; 2026 Valorant 5v5. All rights reserved.</p>
+          </div>
         </div>
       </footer>
     </div>
