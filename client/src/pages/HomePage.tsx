@@ -1,6 +1,7 @@
 ﻿import { Link } from 'react-router-dom'
 import TournamentCard from '../components/TournamentCard'
 import { Button, Chip, SectionTitle, Stat } from '../components/ui'
+import { session } from '../lib/session'
 import { tournaments } from '../lib/mock'
 
 const steps = [
@@ -22,6 +23,7 @@ const steps = [
 ]
 
 export default function HomePage() {
+  const signedIn = Boolean(session.get())
   const featured = tournaments.find((t) => t.status === 'Running') ?? tournaments[0]
   const open = tournaments.filter((t) => t.status === 'Registration')
   const shortlist = [
@@ -71,9 +73,15 @@ export default function HomePage() {
                 <Button to="/tournaments" size="lg">
                   Browse tournaments
                 </Button>
-                <Button to="/login" size="lg" variant="ghost">
-                  Register a team
-                </Button>
+                {signedIn ? (
+                  <Button to="/tournaments" size="lg" variant="ghost">
+                    Register a team
+                  </Button>
+                ) : (
+                  <Button to="/register" size="lg" variant="ghost">
+                    Create an account
+                  </Button>
+                )}
               </div>
             </div>
 

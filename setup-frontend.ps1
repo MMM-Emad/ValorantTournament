@@ -1,5 +1,5 @@
 ﻿# ===========================================================================
-# Valorant 5v5 - frontend setup v2 (Windows PowerShell)
+# Valorant 5v5 - frontend setup v6 (Windows PowerShell)
 # Save this as setup-frontend.ps1 in the REPO ROOT (next to the .sln) and run:
 #     powershell -ExecutionPolicy Bypass -File setup-frontend.ps1
 # Writes every client file, then installs packages. Safe to re-run.
@@ -103,17 +103,18 @@ Set-Content -Path 'package.json' -Encoding utf8 -Value @'
 Set-Content -Path 'src\App.tsx' -Encoding utf8 -Value @'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
+import GuestOnly from './components/GuestOnly'
+import ProtectedRoute from './components/ProtectedRoute'
 import HomePage from './pages/HomePage'
 import LoginPage from './pages/LoginPage'
+import RegisterPage from './pages/RegisterPage'
+import VerifyEmailPage from './pages/VerifyEmailPage'
+import ForgotPasswordPage from './pages/ForgotPasswordPage'
+import ResetPasswordPage from './pages/ResetPasswordPage'
 import TournamentsPage from './pages/TournamentsPage'
 import TournamentDetailPage from './pages/TournamentDetailPage'
 import MapsPage from './pages/admin/MapsPage'
-import { tokenStore } from './lib/api'
-
-function RequireAuth({ children }: { children: React.ReactNode }) {
-  if (!tokenStore.get()) return <Navigate to="/login" replace />
-  return <>{children}</>
-}
+import AdminsPage from './pages/admin/AdminsPage'
 
 export default function App() {
   return (
@@ -122,15 +123,51 @@ export default function App() {
         <Route index element={<HomePage />} />
         <Route path="tournaments" element={<TournamentsPage />} />
         <Route path="tournaments/:slug" element={<TournamentDetailPage />} />
-        <Route path="login" element={<LoginPage />} />
+
+        <Route
+          path="login"
+          element={
+            <GuestOnly>
+              <LoginPage />
+            </GuestOnly>
+          }
+        />
+        <Route
+          path="register"
+          element={
+            <GuestOnly>
+              <RegisterPage />
+            </GuestOnly>
+          }
+        />
+        <Route path="verify-email" element={<VerifyEmailPage />} />
+        <Route
+          path="forgot-password"
+          element={
+            <GuestOnly>
+              <ForgotPasswordPage />
+            </GuestOnly>
+          }
+        />
+        <Route path="reset-password" element={<ResetPasswordPage />} />
+
         <Route
           path="admin/maps"
           element={
-            <RequireAuth>
+            <ProtectedRoute adminOnly>
               <MapsPage />
-            </RequireAuth>
+            </ProtectedRoute>
           }
         />
+        <Route
+          path="admin/admins"
+          element={
+            <ProtectedRoute adminOnly>
+              <AdminsPage />
+            </ProtectedRoute>
+          }
+        />
+
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
@@ -139,21 +176,110 @@ export default function App() {
 '@
 
 Set-Content -Path 'src\api\auth.ts' -Encoding utf8 -Value @'
-import { api, tokenStore } from '../lib/api'
+import axios from 'axios'
+import { api } from '../lib/api'
 import type { ApiEnvelope } from '../lib/api'
-import type { LoginResponse } from '../types'
+import { session } from '../lib/session'
+import type {
+  AddAdminRequest,
+  AuthUser,
+  LoginResponse,
+  OtpResult,
+  RegisterRequest,
+  RegisterResult,
+  ResetResult,
+} from '../types'
 
-export async function login(email: string, password: string) {
-  const { data } = await api.post<ApiEnvelope<LoginResponse>>('/api/auth/login', { email, password })
-  if (!data.data.isAuthenticated || !data.data.token) {
-    throw new Error(data.data.message || 'Login failed.')
+export class AuthError extends Error {
+  status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'AuthError'
+    this.status = status
   }
-  tokenStore.set(data.data.token)
-  return data.data
 }
 
-export function logout() {
-  tokenStore.clear()
+function toAuthError(error: unknown): AuthError {
+  if (axios.isAxiosError(error)) {
+    const status = error.response?.status ?? 0
+    const payload = error.response?.data as { errors?: string[]; message?: string } | undefined
+    const message =
+      payload?.errors?.[0] ??
+      payload?.message ??
+      (error.code === 'ERR_NETWORK'
+        ? 'Cannot reach the API. Is the backend running on http://localhost:5002?'
+        : error.message)
+    return new AuthError(message, status)
+  }
+  return new AuthError('Something went wrong.', 0)
+}
+
+async function post<T>(url: string, body?: unknown): Promise<T> {
+  try {
+    const { data } = await api.post<ApiEnvelope<T>>(url, body)
+    return data.data
+  } catch (error) {
+    throw toAuthError(error)
+  }
+}
+
+export async function login(email: string, password: string): Promise<AuthUser> {
+  const result = await post<LoginResponse>('/api/auth/login', { email, password })
+  if (!result?.token) {
+    throw new AuthError(result?.message || 'Login failed.', 400)
+  }
+  const user: AuthUser = {
+    id: result.id,
+    userName: result.userName,
+    email: result.email,
+    role: result.role,
+    token: result.token,
+    expiresOn: result.expiresOn,
+  }
+  session.set(user)
+  return user
+}
+
+export async function register(payload: RegisterRequest): Promise<RegisterResult> {
+  return post<RegisterResult>('/api/auth/register', payload)
+}
+
+export async function sendOtp(email: string): Promise<OtpResult> {
+  return post<OtpResult>('/api/auth/send-otp', { email })
+}
+
+export async function verifyOtp(email: string, otp: string): Promise<OtpResult> {
+  return post<OtpResult>('/api/auth/verify-otp', { email, otp })
+}
+
+export async function forgotPassword(email: string): Promise<OtpResult> {
+  return post<OtpResult>('/api/auth/forget-password', { email })
+}
+
+export async function resetPassword(
+  email: string,
+  otpCode: string,
+  newPassword: string,
+): Promise<ResetResult> {
+  return post<ResetResult>('/api/auth/reset-password', { email, otpCode, newPassword })
+}
+
+export async function addAdmin(payload: AddAdminRequest): Promise<OtpResult> {
+  return post<OtpResult>('/api/auth/add-admin', payload)
+}
+
+export async function logout() {
+  try {
+    await api.post('/api/auth/revoke-token')
+  } catch {
+    // the cookie may already be gone; clearing the local session is what matters
+  }
+  session.clear()
+}
+
+export function isLoggedIn() {
+  return Boolean(session.get())
 }
 '@
 
@@ -191,11 +317,114 @@ export async function setMapStatus(id: number, isActive: boolean) {
 }
 '@
 
+Set-Content -Path 'src\components\AuthShell.tsx' -Encoding utf8 -Value @'
+import type { ReactNode } from 'react'
+
+type AuthShellProps = {
+  eyebrow: string
+  title: ReactNode
+  description?: string
+  bullets?: string[]
+  children: ReactNode
+}
+
+export default function AuthShell({ eyebrow, title, description, bullets, children }: AuthShellProps) {
+  return (
+    <div className="mx-auto grid max-w-5xl gap-0 px-5 py-16 lg:grid-cols-2 lg:py-20">
+      <div className="relative hidden flex-col overflow-hidden border border-line bg-surface/40 p-10 lg:flex cut-tl-br">
+        <div
+          className="pointer-events-none absolute inset-0 opacity-80"
+          style={{
+            background:
+              'radial-gradient(80% 60% at 0% 100%, rgba(255,70,85,0.18), transparent 65%), linear-gradient(160deg, rgba(22,33,43,0.6), transparent 60%)',
+          }}
+          aria-hidden
+        />
+        <div className="absolute inset-0 grid-lines opacity-40" aria-hidden />
+
+        <div className="relative">
+          <p className="label">{eyebrow}</p>
+          <h1 className="mt-5 text-5xl leading-[0.98]">{title}</h1>
+          {description ? (
+            <p className="mt-6 max-w-sm text-sm leading-relaxed text-val-muted">{description}</p>
+          ) : null}
+        </div>
+
+        {bullets && bullets.length > 0 ? (
+          <div className="relative mt-auto space-y-3 pt-12 text-xs uppercase tracking-[0.2em] text-val-muted">
+            {bullets.map((line) => (
+              <div key={line} className="flex items-center gap-3">
+                <span className="h-px w-8 shrink-0 bg-val-red" />
+                {line}
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="border border-line-soft bg-ink-2 p-8 sm:p-10">{children}</div>
+    </div>
+  )
+}
+
+export function Alert({ tone = 'error', children }: { tone?: 'error' | 'success' | 'info'; children: ReactNode }) {
+  const tones = {
+    error: 'border-val-red bg-val-red/10 text-val-red',
+    success: 'border-emerald-500/70 bg-emerald-500/10 text-emerald-300',
+    info: 'border-line bg-surface/60 text-val-muted',
+  }
+  return (
+    <p className={`border-l-2 px-3 py-2 text-sm ${tones[tone]}`} role={tone === 'error' ? 'alert' : undefined}>
+      {children}
+    </p>
+  )
+}
+
+export function FieldHint({ children }: { children: ReactNode }) {
+  return <p className="mt-1.5 text-[11px] leading-relaxed text-val-muted">{children}</p>
+}
+
+export function PasswordRules({ value }: { value: string }) {
+  const rules = [
+    { label: 'At least 6 characters', ok: value.length >= 6 },
+    { label: 'Upper and lower case', ok: /[a-z]/.test(value) && /[A-Z]/.test(value) },
+    { label: 'A number', ok: /\d/.test(value) },
+    { label: 'A symbol', ok: /[^A-Za-z0-9]/.test(value) },
+  ]
+  if (!value) return null
+  return (
+    <ul className="mt-2 grid grid-cols-2 gap-1 text-[11px] text-val-muted">
+      {rules.map((rule) => (
+        <li key={rule.label} className={rule.ok ? 'text-emerald-300' : ''}>
+          {rule.ok ? 'ok' : '--'} {rule.label}
+        </li>
+      ))}
+    </ul>
+  )
+}
+'@
+
+Set-Content -Path 'src\components\GuestOnly.tsx' -Encoding utf8 -Value @'
+import type { ReactNode } from 'react'
+import { Navigate } from 'react-router-dom'
+import { session } from '../lib/session'
+
+/**
+ * Auth pages (login, register, forgot password) are for signed out visitors only.
+ * A signed in user who lands on one goes straight back into the site.
+ */
+export default function GuestOnly({ children }: { children: ReactNode }) {
+  const user = session.get()
+  if (user) return <Navigate to={user.role === 'Admin' ? '/admin/maps' : '/'} replace />
+  return <>{children}</>
+}
+'@
+
 Set-Content -Path 'src\components\Layout.tsx' -Encoding utf8 -Value @'
 import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { logout } from '../api/auth'
-import { tokenStore } from '../lib/api'
+import { session } from '../lib/session'
 import { Button } from './ui'
 
 const publicLinks = [
@@ -203,7 +432,10 @@ const publicLinks = [
   { to: '/tournaments', label: 'Tournaments', end: false },
 ]
 
-const adminLinks = [{ to: '/admin/maps', label: 'Maps', end: false }]
+const adminLinks = [
+  { to: '/admin/maps', label: 'Maps', end: false },
+  { to: '/admin/admins', label: 'Admins', end: false },
+]
 
 function NavItem({ to, label, end }: { to: string; label: string; end: boolean }) {
   return (
@@ -229,8 +461,9 @@ export default function Layout() {
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
   const isLogin = pathname === '/login'
-  const signedIn = Boolean(tokenStore.get())
-  const links = signedIn ? [...publicLinks, ...adminLinks] : publicLinks
+  const user = session.get()
+  const signedIn = Boolean(user)
+  const links = signedIn && user?.role === 'Admin' ? [...publicLinks, ...adminLinks] : publicLinks
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -249,15 +482,20 @@ export default function Layout() {
 
           <div className="ml-auto flex items-center gap-3">
             {signedIn ? (
-              <button
-                onClick={() => {
-                  logout()
-                  navigate('/login')
-                }}
-                className="font-display text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
-              >
-                Sign out
-              </button>
+              <div className="flex items-center gap-4">
+                <span className="hidden text-xs uppercase tracking-[0.18em] text-val-muted sm:inline">
+                  {user?.userName}
+                </span>
+                <button
+                  onClick={async () => {
+                    await logout()
+                    navigate('/login')
+                  }}
+                  className="font-display text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
+                >
+                  Sign out
+                </button>
+              </div>
             ) : !isLogin ? (
               <div className="hidden md:block">
                 <Button to="/login" size="sm" variant="ghost">
@@ -324,6 +562,44 @@ export default function Layout() {
       </footer>
     </div>
   )
+}
+'@
+
+Set-Content -Path 'src\components\ProtectedRoute.tsx' -Encoding utf8 -Value @'
+import type { ReactNode } from 'react'
+import { Link, Navigate, useLocation } from 'react-router-dom'
+import { session } from '../lib/session'
+
+export default function ProtectedRoute({
+  children,
+  adminOnly = false,
+}: {
+  children: ReactNode
+  adminOnly?: boolean
+}) {
+  const location = useLocation()
+  const user = session.get()
+
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />
+
+  if (adminOnly && user.role !== 'Admin') {
+    return (
+      <div className="mx-auto max-w-3xl px-5 py-24 text-center">
+        <p className="label">403</p>
+        <h1 className="mt-4 text-5xl">Admins only</h1>
+        <p className="mt-4 text-sm text-val-muted">
+          You are signed in as {user.userName}, and this page is for admins.
+        </p>
+        <p className="mt-6 text-sm">
+          <Link to="/" className="text-val-red underline-offset-4 hover:underline">
+            Back to the tournaments
+          </Link>
+        </p>
+      </div>
+    )
+  }
+
+  return <>{children}</>
 }
 '@
 
@@ -700,11 +976,17 @@ export const api = axios.create({
 })
 
 const TOKEN_KEY = 'vt.token'
+const USER_KEY = 'vt.user'
 
 export const tokenStore = {
   get: () => localStorage.getItem(TOKEN_KEY),
   set: (token: string) => localStorage.setItem(TOKEN_KEY, token),
   clear: () => localStorage.removeItem(TOKEN_KEY),
+}
+
+export function clearSessionStorage() {
+  localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(USER_KEY)
 }
 
 api.interceptors.request.use((config) => {
@@ -715,15 +997,43 @@ api.interceptors.request.use((config) => {
   return config
 })
 
+type RetryableConfig = { _retry?: boolean } & Record<string, unknown>
+
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    const original = error.config as RetryableConfig | undefined
+    const url = String(original?.url ?? '')
+    const isAuthCall = url.includes('/api/auth/')
+
+    // One silent refresh with the HttpOnly cookie before giving up on the session.
+    if (error.response?.status === 401 && original && !original._retry && !isAuthCall) {
+      original._retry = true
+      try {
+        const { data } = await axios.post(
+          `${API_URL}/api/auth/refresh-token`,
+          {},
+          { withCredentials: true },
+        )
+        const token = data?.data?.token as string | undefined
+        if (token) {
+          tokenStore.set(token)
+          const headers = (original.headers ?? {}) as Record<string, string>
+          original.headers = { ...headers, Authorization: `Bearer ${token}` }
+          return api(original as never)
+        }
+      } catch {
+        // fall through to the redirect below
+      }
+    }
+
     if (error.response?.status === 401) {
-      tokenStore.clear()
+      clearSessionStorage()
       if (!window.location.pathname.startsWith('/login')) {
         window.location.href = '/login'
       }
     }
+
     return Promise.reject(error)
   },
 )
@@ -866,6 +1176,47 @@ export const rosters: Record<string, string[]> = {
 }
 '@
 
+Set-Content -Path 'src\lib\session.ts' -Encoding utf8 -Value @'
+import type { AuthUser } from '../types'
+import { tokenStore } from './api'
+
+const USER_KEY = 'vt.user'
+
+function read(): AuthUser | null {
+  const raw = localStorage.getItem(USER_KEY)
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as AuthUser
+    return parsed?.token ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+export const session = {
+  get(): AuthUser | null {
+    const user = read()
+    if (!user) return null
+    if (new Date(user.expiresOn).getTime() < Date.now()) {
+      session.clear()
+      return null
+    }
+    return user
+  },
+  set(user: AuthUser) {
+    localStorage.setItem(USER_KEY, JSON.stringify(user))
+    tokenStore.set(user.token)
+  },
+  clear() {
+    localStorage.removeItem(USER_KEY)
+    tokenStore.clear()
+  },
+  isAdmin(): boolean {
+    return session.get()?.role === 'Admin'
+  },
+}
+'@
+
 Set-Content -Path 'src\main.tsx' -Encoding utf8 -Value @'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -891,10 +1242,82 @@ createRoot(document.getElementById('root')!).render(
 )
 '@
 
+Set-Content -Path 'src\pages\ForgotPasswordPage.tsx' -Encoding utf8 -Value @'
+import { useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { AuthError, forgotPassword } from '../api/auth'
+import AuthShell, { Alert } from '../components/AuthShell'
+import { Button, Field } from '../components/ui'
+
+export default function ForgotPasswordPage() {
+  const navigate = useNavigate()
+  const [email, setEmail] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function onSubmit(event: React.FormEvent) {
+    event.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      await forgotPassword(email.trim())
+      navigate('/reset-password', {
+        state: { email: email.trim(), notice: 'If that email exists, a reset code is on its way.' },
+      })
+    } catch (err) {
+      setError(err instanceof AuthError || err instanceof Error ? err.message : 'Could not send the code.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <AuthShell
+      eyebrow="Recovery"
+      title={
+        <>
+          Locked
+          <br />
+          <span className="text-val-red">out?</span>
+        </>
+      }
+    >
+      <h2 className="text-3xl">Send me a code</h2>
+
+      <form onSubmit={onSubmit} className="mt-8 space-y-5">
+        <Field
+          label="Email"
+          type="email"
+          required
+          autoComplete="email"
+          placeholder="you@example.com"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+
+        {error && <Alert>{error}</Alert>}
+
+        <Button type="submit" size="lg" disabled={busy} className="w-full">
+          {busy ? 'Sending...' : 'Send reset code'}
+        </Button>
+      </form>
+
+      <p className="mt-6 text-xs text-val-muted">
+        Remembered it?{' '}
+        <Link to="/login" className="text-val-red underline-offset-4 hover:underline">
+          Back to sign in
+        </Link>
+      </p>
+    </AuthShell>
+  )
+}
+'@
+
 Set-Content -Path 'src\pages\HomePage.tsx' -Encoding utf8 -Value @'
 import { Link } from 'react-router-dom'
 import TournamentCard from '../components/TournamentCard'
 import { Button, Chip, SectionTitle, Stat } from '../components/ui'
+import { session } from '../lib/session'
 import { tournaments } from '../lib/mock'
 
 const steps = [
@@ -916,6 +1339,7 @@ const steps = [
 ]
 
 export default function HomePage() {
+  const signedIn = Boolean(session.get())
   const featured = tournaments.find((t) => t.status === 'Running') ?? tournaments[0]
   const open = tournaments.filter((t) => t.status === 'Registration')
   const shortlist = [
@@ -965,9 +1389,15 @@ export default function HomePage() {
                 <Button to="/tournaments" size="lg">
                   Browse tournaments
                 </Button>
-                <Button to="/login" size="lg" variant="ghost">
-                  Register a team
-                </Button>
+                {signedIn ? (
+                  <Button to="/tournaments" size="lg" variant="ghost">
+                    Register a team
+                  </Button>
+                ) : (
+                  <Button to="/register" size="lg" variant="ghost">
+                    Create an account
+                  </Button>
+                )}
               </div>
             </div>
 
@@ -1080,16 +1510,20 @@ export default function HomePage() {
 
 Set-Content -Path 'src\pages\LoginPage.tsx' -Encoding utf8 -Value @'
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { login } from '../api/auth'
-import { errorMessage } from '../lib/api'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { AuthError, login } from '../api/auth'
+import AuthShell, { Alert } from '../components/AuthShell'
 import { Button, Field } from '../components/ui'
 
 export default function LoginPage() {
   const navigate = useNavigate()
-  const [email, setEmail] = useState('')
+  const location = useLocation()
+  const prefill = (location.state as { email?: string; notice?: string } | null) ?? null
+
+  const [email, setEmail] = useState(prefill?.email ?? '')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [notice] = useState(prefill?.notice ?? '')
   const [busy, setBusy] = useState(false)
 
   async function onSubmit(event: React.FormEvent) {
@@ -1097,91 +1531,350 @@ export default function LoginPage() {
     setError('')
     setBusy(true)
     try {
-      await login(email, password)
-      navigate('/admin/maps')
+      const user = await login(email.trim(), password)
+      navigate(user.role === 'Admin' ? '/admin/maps' : '/', { replace: true })
     } catch (err) {
-      setError(err instanceof Error && !('response' in err) ? err.message : errorMessage(err))
+      if (err instanceof AuthError && err.status === 403) {
+        navigate('/verify-email', { state: { email: email.trim(), notice: err.message } })
+        return
+      }
+      setError(err instanceof Error ? err.message : 'Login failed.')
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <div className="mx-auto grid max-w-5xl gap-0 px-5 py-16 lg:grid-cols-2 lg:py-24">
-      <div className="relative hidden flex-col justify-between overflow-hidden border border-line bg-surface/40 p-10 lg:flex cut-tl-br">
-        <div
-          className="pointer-events-none absolute inset-0 opacity-80"
-          style={{
-            background:
-              'radial-gradient(80% 60% at 0% 100%, rgba(255,70,85,0.18), transparent 65%), linear-gradient(160deg, rgba(22,33,43,0.6), transparent 60%)',
-          }}
-          aria-hidden
+    <AuthShell
+      eyebrow="Sign in"
+      title={
+        <>
+          Back to the
+          <br />
+          <span className="text-val-red">bracket.</span>
+        </>
+      }
+    >
+      <h2 className="text-3xl">Welcome back</h2>
+
+      <form onSubmit={onSubmit} className="mt-8 space-y-5">
+        {notice && <Alert tone="success">{notice}</Alert>}
+
+        <Field
+          label="Email"
+          type="email"
+          required
+          autoComplete="email"
+          placeholder="you@example.com"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
         />
-        <div className="absolute inset-0 grid-lines opacity-40" aria-hidden />
-        <div className="relative">
-          <p className="label">Access</p>
-          <h1 className="mt-5 text-5xl leading-[0.98]">
-            Captains and
-            <br />
-            <span className="text-val-red">admins only.</span>
-          </h1>
-          <p className="mt-6 max-w-sm text-sm leading-relaxed text-val-muted">
-            Players sign in with their Riot ID to register a team. Admins run the bracket, the veto
-            and the results.
-          </p>
-        </div>
 
-        <div className="relative mt-12 space-y-3 text-xs uppercase tracking-[0.2em] text-val-muted">
-          <div className="flex items-center gap-3">
-            <span className="h-px w-8 bg-val-red" /> One team per player, per tournament
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="h-px w-8 bg-val-red" /> Rosters lock at registration close
-          </div>
-        </div>
-      </div>
-
-      <div className="border border-line-soft bg-ink-2 p-8 sm:p-10">
-        <p className="label">Sign in</p>
-        <h2 className="mt-3 text-3xl">Welcome back</h2>
-
-        <form onSubmit={onSubmit} className="mt-8 space-y-5">
-          <Field
-            label="Email"
-            type="email"
-            required
-            autoComplete="email"
-            placeholder="you@team.gg"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-
+        <div>
           <Field
             label="Password"
             type="password"
             required
             autoComplete="current-password"
-            placeholder="password"
+            placeholder="Your password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
+          <div className="mt-2 text-right">
+            <Link
+              to="/forgot-password"
+              className="text-[11px] uppercase tracking-[0.18em] text-val-muted transition-colors hover:text-val-red"
+            >
+              Forgot password?
+            </Link>
+          </div>
+        </div>
 
-          {error && (
-            <p className="border-l-2 border-val-red bg-val-red/10 px-3 py-2 text-sm text-val-red">
-              {error}
-            </p>
-          )}
+        {error && <Alert>{error}</Alert>}
 
-          <Button type="submit" size="lg" disabled={busy} className="w-full">
-            {busy ? 'Signing in...' : 'Sign in'}
-          </Button>
-        </form>
+        <Button type="submit" size="lg" disabled={busy} className="w-full">
+          {busy ? 'Signing in...' : 'Sign in'}
+        </Button>
+      </form>
 
-        <p className="mt-6 text-xs text-val-muted">
-          No account yet? Registration opens with each tournament.
-        </p>
-      </div>
-    </div>
+      <p className="mt-6 text-xs text-val-muted">
+        No account yet?{' '}
+        <Link to="/register" className="text-val-red underline-offset-4 hover:underline">
+          Create an account
+        </Link>
+      </p>
+    </AuthShell>
+  )
+}
+'@
+
+Set-Content -Path 'src\pages\RegisterPage.tsx' -Encoding utf8 -Value @'
+import { useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { AuthError, register } from '../api/auth'
+import AuthShell, { Alert, FieldHint, PasswordRules } from '../components/AuthShell'
+import { Button, Field } from '../components/ui'
+
+const riotPattern = /^[^#\s]{3,}#[A-Za-z0-9]{3,}$/
+
+export default function RegisterPage() {
+  const navigate = useNavigate()
+  const [form, setForm] = useState({
+    userName: '',
+    discordId: '',
+    riotId: '',
+    email: '',
+    password: '',
+    confirm: '',
+  })
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setForm((prev) => ({ ...prev, [key]: e.target.value }))
+
+  async function onSubmit(event: React.FormEvent) {
+    event.preventDefault()
+    setError('')
+
+    if (!riotPattern.test(form.riotId.trim())) {
+      setError('Riot ID must look like Name#1234 (the tag needs at least 3 characters).')
+      return
+    }
+    if (form.password !== form.confirm) {
+      setError('The two passwords do not match.')
+      return
+    }
+
+    setBusy(true)
+    try {
+      await register({
+        userName: form.userName.trim(),
+        discordId: form.discordId.trim(),
+        riotId: form.riotId.trim(),
+        email: form.email.trim(),
+        password: form.password,
+      })
+      navigate('/verify-email', {
+        state: { email: form.email.trim(), notice: 'Account created. Check your email for the 6 digit code.' },
+      })
+    } catch (err) {
+      setError(err instanceof AuthError || err instanceof Error ? err.message : 'Registration failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <AuthShell
+      eyebrow="Player account"
+      title={
+        <>
+          Create your
+          <br />
+          <span className="text-val-red">account.</span>
+        </>
+      }
+    >
+      <h2 className="text-3xl">Register</h2>
+
+      <form onSubmit={onSubmit} className="mt-8 space-y-5">
+        <Field
+          label="Username"
+          required
+          maxLength={50}
+          autoComplete="username"
+          placeholder="how the site knows you"
+          value={form.userName}
+          onChange={set('userName')}
+        />
+
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field
+            label="Discord ID"
+            required
+            maxLength={50}
+            placeholder="yourname"
+            value={form.discordId}
+            onChange={set('discordId')}
+          />
+          <div>
+            <Field
+              label="Riot ID"
+              required
+              maxLength={50}
+              placeholder="Player#1234"
+              value={form.riotId}
+              onChange={set('riotId')}
+            />
+            <FieldHint>Exactly as it shows in game, including the #tag.</FieldHint>
+          </div>
+        </div>
+
+        <Field
+          label="Email"
+          type="email"
+          required
+          maxLength={50}
+          autoComplete="email"
+          placeholder="you@example.com"
+          value={form.email}
+          onChange={set('email')}
+        />
+
+        <div>
+          <Field
+            label="Password"
+            type="password"
+            required
+            autoComplete="new-password"
+            placeholder="At least 6 characters"
+            value={form.password}
+            onChange={set('password')}
+          />
+          <PasswordRules value={form.password} />
+        </div>
+
+        <Field
+          label="Confirm password"
+          type="password"
+          required
+          autoComplete="new-password"
+          placeholder="Type it again"
+          value={form.confirm}
+          onChange={set('confirm')}
+        />
+
+        {error && <Alert>{error}</Alert>}
+
+        <Button type="submit" size="lg" disabled={busy} className="w-full">
+          {busy ? 'Creating account...' : 'Create account'}
+        </Button>
+      </form>
+
+      <p className="mt-6 text-xs text-val-muted">
+        Already registered?{' '}
+        <Link to="/login" className="text-val-red underline-offset-4 hover:underline">
+          Sign in
+        </Link>
+      </p>
+    </AuthShell>
+  )
+}
+'@
+
+Set-Content -Path 'src\pages\ResetPasswordPage.tsx' -Encoding utf8 -Value @'
+import { useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { AuthError, resetPassword } from '../api/auth'
+import AuthShell, { Alert, PasswordRules } from '../components/AuthShell'
+import { Button, Field } from '../components/ui'
+
+export default function ResetPasswordPage() {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const state = (location.state as { email?: string; notice?: string } | null) ?? null
+
+  const [email, setEmail] = useState(state?.email ?? '')
+  const [code, setCode] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function onSubmit(event: React.FormEvent) {
+    event.preventDefault()
+    setError('')
+    if (password !== confirm) {
+      setError('The two passwords do not match.')
+      return
+    }
+    setBusy(true)
+    try {
+      await resetPassword(email.trim(), code.trim(), password)
+      navigate('/login', { state: { email: email.trim(), notice: 'Password changed. Sign in with the new one.' } })
+    } catch (err) {
+      setError(err instanceof AuthError || err instanceof Error ? err.message : 'Could not reset the password.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <AuthShell
+      eyebrow="Recovery"
+      title={
+        <>
+          New password,
+          <br />
+          <span className="text-val-red">same account.</span>
+        </>
+      }
+    >
+      <h2 className="text-3xl">Set a new one</h2>
+
+      <form onSubmit={onSubmit} className="mt-8 space-y-5">
+        {state?.notice && <Alert tone="success">{state.notice}</Alert>}
+
+        <Field
+          label="Email"
+          type="email"
+          required
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+
+        <label className="block">
+          <span className="text-[10px] uppercase tracking-[0.22em] text-val-muted">6 digit code</span>
+          <input
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            required
+            placeholder="000000"
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+            className="mt-2 w-full border border-line bg-ink px-4 py-3 text-center font-display text-2xl tracking-[0.5em] outline-none transition-all duration-200 placeholder:text-val-muted/40 focus:border-val-red focus:shadow-[inset_3px_0_0_0_var(--color-val-red)]"
+          />
+        </label>
+
+        <div>
+          <Field
+            label="New password"
+            type="password"
+            required
+            autoComplete="new-password"
+            placeholder="At least 6 characters"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <PasswordRules value={password} />
+        </div>
+
+        <Field
+          label="Confirm new password"
+          type="password"
+          required
+          autoComplete="new-password"
+          placeholder="Type it again"
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+        />
+
+        {error && <Alert>{error}</Alert>}
+
+        <Button type="submit" size="lg" disabled={busy || code.length !== 6} className="w-full">
+          {busy ? 'Saving...' : 'Change password'}
+        </Button>
+      </form>
+
+      <p className="mt-6 text-xs text-val-muted">
+        <Link to="/login" className="text-val-red underline-offset-4 hover:underline">
+          Back to sign in
+        </Link>
+      </p>
+    </AuthShell>
   )
 }
 '@
@@ -1549,6 +2242,242 @@ export default function TournamentsPage() {
 }
 '@
 
+Set-Content -Path 'src\pages\VerifyEmailPage.tsx' -Encoding utf8 -Value @'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { AuthError, sendOtp, verifyOtp } from '../api/auth'
+import AuthShell, { Alert } from '../components/AuthShell'
+import { Button, Field } from '../components/ui'
+
+export default function VerifyEmailPage() {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const state = (location.state as { email?: string; notice?: string } | null) ?? null
+
+  const [email, setEmail] = useState(state?.email ?? '')
+  const [code, setCode] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState(state?.notice ?? '')
+  const [busy, setBusy] = useState(false)
+  const [cooldown, setCooldown] = useState(0)
+  const timer = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (cooldown <= 0) return
+    timer.current = window.setTimeout(() => setCooldown((c) => c - 1), 1000)
+    return () => {
+      if (timer.current) window.clearTimeout(timer.current)
+    }
+  }, [cooldown])
+
+  async function onSubmit(event: React.FormEvent) {
+    event.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      await verifyOtp(email.trim(), code.trim())
+      navigate('/login', { state: { email: email.trim(), notice: 'Email verified. You can sign in now.' } })
+    } catch (err) {
+      setError(err instanceof AuthError || err instanceof Error ? err.message : 'Verification failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function onResend() {
+    setError('')
+    try {
+      await sendOtp(email.trim())
+      setNotice('A new code is on its way.')
+      setCooldown(45)
+    } catch (err) {
+      setError(err instanceof AuthError || err instanceof Error ? err.message : 'Could not resend the code.')
+    }
+  }
+
+  return (
+    <AuthShell
+      eyebrow="Verify"
+      title={
+        <>
+          Check your
+          <br />
+          <span className="text-val-red">inbox.</span>
+        </>
+      }
+    >
+      <h2 className="text-3xl">Enter the code</h2>
+
+      <form onSubmit={onSubmit} className="mt-8 space-y-5">
+        {notice && <Alert tone="success">{notice}</Alert>}
+
+        <Field
+          label="Email"
+          type="email"
+          required
+          autoComplete="email"
+          placeholder="you@example.com"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+
+        <label className="block">
+          <span className="text-[10px] uppercase tracking-[0.22em] text-val-muted">6 digit code</span>
+          <input
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            required
+            placeholder="000000"
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+            className="mt-2 w-full border border-line bg-ink px-4 py-3 text-center font-display text-2xl tracking-[0.5em] outline-none transition-all duration-200 placeholder:text-val-muted/40 focus:border-val-red focus:shadow-[inset_3px_0_0_0_var(--color-val-red)]"
+          />
+        </label>
+
+        {error && <Alert>{error}</Alert>}
+
+        <Button type="submit" size="lg" disabled={busy || code.length !== 6} className="w-full">
+          {busy ? 'Checking...' : 'Verify email'}
+        </Button>
+      </form>
+
+      <div className="mt-6 flex items-center justify-between text-xs text-val-muted">
+        <button
+          type="button"
+          onClick={onResend}
+          disabled={cooldown > 0 || !email}
+          className="uppercase tracking-[0.18em] transition-colors hover:text-val-red disabled:opacity-40"
+        >
+          {cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend code'}
+        </button>
+        <Link to="/login" className="uppercase tracking-[0.18em] hover:text-val-red">
+          Back to sign in
+        </Link>
+      </div>
+    </AuthShell>
+  )
+}
+'@
+
+Set-Content -Path 'src\pages\admin\AdminsPage.tsx' -Encoding utf8 -Value @'
+import { useState } from 'react'
+import { AuthError, addAdmin } from '../../api/auth'
+import { Alert, FieldHint, PasswordRules } from '../../components/AuthShell'
+import { Button, Field, SectionTitle } from '../../components/ui'
+
+const riotPattern = /^[^#\s]{3,}#[A-Za-z0-9]{3,}$/
+
+const empty = { userName: '', discordId: '', riotId: '', email: '', password: '' }
+
+export default function AdminsPage() {
+  const [form, setForm] = useState(empty)
+  const [error, setError] = useState('')
+  const [done, setDone] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setForm((prev) => ({ ...prev, [key]: e.target.value }))
+
+  async function onSubmit(event: React.FormEvent) {
+    event.preventDefault()
+    setError('')
+    setDone('')
+
+    if (!riotPattern.test(form.riotId.trim())) {
+      setError('Riot ID must look like Name#1234 (the tag needs at least 3 characters).')
+      return
+    }
+
+    setBusy(true)
+    try {
+      const result = await addAdmin({
+        userName: form.userName.trim(),
+        discordId: form.discordId.trim(),
+        riotId: form.riotId.trim(),
+        email: form.email.trim(),
+        password: form.password,
+      })
+      setDone(`${result.message} They get a verification email before they can sign in.`)
+      setForm(empty)
+    } catch (err) {
+      setError(err instanceof AuthError || err instanceof Error ? err.message : 'Could not add the admin.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-3xl px-5 py-14">
+      <SectionTitle label="Admin" title="Add an admin" />
+
+      <form onSubmit={onSubmit} className="mt-8 space-y-5">
+        <Field
+          label="Username"
+          required
+          maxLength={50}
+          placeholder="how the site knows them"
+          value={form.userName}
+          onChange={set('userName')}
+        />
+
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field
+            label="Discord ID"
+            required
+            maxLength={50}
+            placeholder="theirname"
+            value={form.discordId}
+            onChange={set('discordId')}
+          />
+          <div>
+            <Field
+              label="Riot ID"
+              required
+              maxLength={50}
+              placeholder="Player#1234"
+              value={form.riotId}
+              onChange={set('riotId')}
+            />
+            <FieldHint>Exactly as it shows in game, including the #tag.</FieldHint>
+          </div>
+        </div>
+
+        <Field
+          label="Email"
+          type="email"
+          required
+          maxLength={50}
+          placeholder="them@example.com"
+          value={form.email}
+          onChange={set('email')}
+        />
+
+        <div>
+          <Field
+            label="Temporary password"
+            type="password"
+            required
+            autoComplete="new-password"
+            placeholder="They can change it later"
+            value={form.password}
+            onChange={set('password')}
+          />
+          <PasswordRules value={form.password} />
+        </div>
+
+        {error && <Alert>{error}</Alert>}
+        {done && <Alert tone="success">{done}</Alert>}
+
+        <Button type="submit" size="lg" disabled={busy}>
+          {busy ? 'Adding...' : 'Add admin'}
+        </Button>
+      </form>
+    </div>
+  )
+}
+'@
+
 Set-Content -Path 'src\pages\admin\MapsPage.tsx' -Encoding utf8 -Value @'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -1756,6 +2685,42 @@ export type LoginResponse = {
   role: string
   token: string
   expiresOn: string
+}
+
+export type AuthUser = {
+  id: string
+  userName: string
+  email: string
+  role: string
+  token: string
+  expiresOn: string
+}
+
+export type RegisterRequest = {
+  userName: string
+  discordId: string
+  riotId: string
+  email: string
+  password: string
+}
+
+export type RegisterResult = {
+  message: string
+  email: string
+  role: string
+}
+
+export type AddAdminRequest = RegisterRequest
+
+export type OtpResult = {
+  message: string
+  isVerified?: boolean
+  isSuccess?: boolean
+}
+
+export type ResetResult = {
+  message: string
+  isAuthenticated: boolean
 }
 '@
 

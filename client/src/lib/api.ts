@@ -8,11 +8,17 @@ export const api = axios.create({
 })
 
 const TOKEN_KEY = 'vt.token'
+const USER_KEY = 'vt.user'
 
 export const tokenStore = {
   get: () => localStorage.getItem(TOKEN_KEY),
   set: (token: string) => localStorage.setItem(TOKEN_KEY, token),
   clear: () => localStorage.removeItem(TOKEN_KEY),
+}
+
+export function clearSessionStorage() {
+  localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(USER_KEY)
 }
 
 api.interceptors.request.use((config) => {
@@ -23,15 +29,43 @@ api.interceptors.request.use((config) => {
   return config
 })
 
+type RetryableConfig = { _retry?: boolean } & Record<string, unknown>
+
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    const original = error.config as RetryableConfig | undefined
+    const url = String(original?.url ?? '')
+    const isAuthCall = url.includes('/api/auth/')
+
+    // One silent refresh with the HttpOnly cookie before giving up on the session.
+    if (error.response?.status === 401 && original && !original._retry && !isAuthCall) {
+      original._retry = true
+      try {
+        const { data } = await axios.post(
+          `${API_URL}/api/auth/refresh-token`,
+          {},
+          { withCredentials: true },
+        )
+        const token = data?.data?.token as string | undefined
+        if (token) {
+          tokenStore.set(token)
+          const headers = (original.headers ?? {}) as Record<string, string>
+          original.headers = { ...headers, Authorization: `Bearer ${token}` }
+          return api(original as never)
+        }
+      } catch {
+        // fall through to the redirect below
+      }
+    }
+
     if (error.response?.status === 401) {
-      tokenStore.clear()
+      clearSessionStorage()
       if (!window.location.pathname.startsWith('/login')) {
         window.location.href = '/login'
       }
     }
+
     return Promise.reject(error)
   },
 )

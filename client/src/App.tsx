@@ -1,16 +1,17 @@
 ﻿import { Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
+import GuestOnly from './components/GuestOnly'
+import ProtectedRoute from './components/ProtectedRoute'
 import HomePage from './pages/HomePage'
 import LoginPage from './pages/LoginPage'
+import RegisterPage from './pages/RegisterPage'
+import VerifyEmailPage from './pages/VerifyEmailPage'
+import ForgotPasswordPage from './pages/ForgotPasswordPage'
+import ResetPasswordPage from './pages/ResetPasswordPage'
 import TournamentsPage from './pages/TournamentsPage'
 import TournamentDetailPage from './pages/TournamentDetailPage'
 import MapsPage from './pages/admin/MapsPage'
-import { tokenStore } from './lib/api'
-
-function RequireAuth({ children }: { children: React.ReactNode }) {
-  if (!tokenStore.get()) return <Navigate to="/login" replace />
-  return <>{children}</>
-}
+import AdminsPage from './pages/admin/AdminsPage'
 
 export default function App() {
   return (
@@ -19,15 +20,51 @@ export default function App() {
         <Route index element={<HomePage />} />
         <Route path="tournaments" element={<TournamentsPage />} />
         <Route path="tournaments/:slug" element={<TournamentDetailPage />} />
-        <Route path="login" element={<LoginPage />} />
+
+        <Route
+          path="login"
+          element={
+            <GuestOnly>
+              <LoginPage />
+            </GuestOnly>
+          }
+        />
+        <Route
+          path="register"
+          element={
+            <GuestOnly>
+              <RegisterPage />
+            </GuestOnly>
+          }
+        />
+        <Route path="verify-email" element={<VerifyEmailPage />} />
+        <Route
+          path="forgot-password"
+          element={
+            <GuestOnly>
+              <ForgotPasswordPage />
+            </GuestOnly>
+          }
+        />
+        <Route path="reset-password" element={<ResetPasswordPage />} />
+
         <Route
           path="admin/maps"
           element={
-            <RequireAuth>
+            <ProtectedRoute adminOnly>
               <MapsPage />
-            </RequireAuth>
+            </ProtectedRoute>
           }
         />
+        <Route
+          path="admin/admins"
+          element={
+            <ProtectedRoute adminOnly>
+              <AdminsPage />
+            </ProtectedRoute>
+          }
+        />
+
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

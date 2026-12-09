@@ -1,0 +1,113 @@
+﻿import { useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { AuthError, resetPassword } from '../api/auth'
+import AuthShell, { Alert, PasswordRules } from '../components/AuthShell'
+import { Button, Field } from '../components/ui'
+
+export default function ResetPasswordPage() {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const state = (location.state as { email?: string; notice?: string } | null) ?? null
+
+  const [email, setEmail] = useState(state?.email ?? '')
+  const [code, setCode] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function onSubmit(event: React.FormEvent) {
+    event.preventDefault()
+    setError('')
+    if (password !== confirm) {
+      setError('The two passwords do not match.')
+      return
+    }
+    setBusy(true)
+    try {
+      await resetPassword(email.trim(), code.trim(), password)
+      navigate('/login', { state: { email: email.trim(), notice: 'Password changed. Sign in with the new one.' } })
+    } catch (err) {
+      setError(err instanceof AuthError || err instanceof Error ? err.message : 'Could not reset the password.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <AuthShell
+      eyebrow="Recovery"
+      title={
+        <>
+          New password,
+          <br />
+          <span className="text-val-red">same account.</span>
+        </>
+      }
+    >
+      <h2 className="text-3xl">Set a new one</h2>
+
+      <form onSubmit={onSubmit} className="mt-8 space-y-5">
+        {state?.notice && <Alert tone="success">{state.notice}</Alert>}
+
+        <Field
+          label="Email"
+          type="email"
+          required
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+
+        <label className="block">
+          <span className="text-[10px] uppercase tracking-[0.22em] text-val-muted">6 digit code</span>
+          <input
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            required
+            placeholder="000000"
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+            className="mt-2 w-full border border-line bg-ink px-4 py-3 text-center font-display text-2xl tracking-[0.5em] outline-none transition-all duration-200 placeholder:text-val-muted/40 focus:border-val-red focus:shadow-[inset_3px_0_0_0_var(--color-val-red)]"
+          />
+        </label>
+
+        <div>
+          <Field
+            label="New password"
+            type="password"
+            required
+            autoComplete="new-password"
+            placeholder="At least 6 characters"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <PasswordRules value={password} />
+        </div>
+
+        <Field
+          label="Confirm new password"
+          type="password"
+          required
+          autoComplete="new-password"
+          placeholder="Type it again"
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+        />
+
+        {error && <Alert>{error}</Alert>}
+
+        <Button type="submit" size="lg" disabled={busy || code.length !== 6} className="w-full">
+          {busy ? 'Saving...' : 'Change password'}
+        </Button>
+      </form>
+
+      <p className="mt-6 text-xs text-val-muted">
+        <Link to="/login" className="text-val-red underline-offset-4 hover:underline">
+          Back to sign in
+        </Link>
+      </p>
+    </AuthShell>
+  )
+}

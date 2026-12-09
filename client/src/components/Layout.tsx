@@ -1,7 +1,7 @@
 ﻿import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { logout } from '../api/auth'
-import { tokenStore } from '../lib/api'
+import { session } from '../lib/session'
 import { Button } from './ui'
 
 const publicLinks = [
@@ -9,7 +9,10 @@ const publicLinks = [
   { to: '/tournaments', label: 'Tournaments', end: false },
 ]
 
-const adminLinks = [{ to: '/admin/maps', label: 'Maps', end: false }]
+const adminLinks = [
+  { to: '/admin/maps', label: 'Maps', end: false },
+  { to: '/admin/admins', label: 'Admins', end: false },
+]
 
 function NavItem({ to, label, end }: { to: string; label: string; end: boolean }) {
   return (
@@ -35,8 +38,9 @@ export default function Layout() {
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
   const isLogin = pathname === '/login'
-  const signedIn = Boolean(tokenStore.get())
-  const links = signedIn ? [...publicLinks, ...adminLinks] : publicLinks
+  const user = session.get()
+  const signedIn = Boolean(user)
+  const links = signedIn && user?.role === 'Admin' ? [...publicLinks, ...adminLinks] : publicLinks
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -55,15 +59,20 @@ export default function Layout() {
 
           <div className="ml-auto flex items-center gap-3">
             {signedIn ? (
-              <button
-                onClick={() => {
-                  logout()
-                  navigate('/login')
-                }}
-                className="font-display text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
-              >
-                Sign out
-              </button>
+              <div className="flex items-center gap-4">
+                <span className="hidden text-xs uppercase tracking-[0.18em] text-val-muted sm:inline">
+                  {user?.userName}
+                </span>
+                <button
+                  onClick={async () => {
+                    await logout()
+                    navigate('/login')
+                  }}
+                  className="font-display text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
+                >
+                  Sign out
+                </button>
+              </div>
             ) : !isLogin ? (
               <div className="hidden md:block">
                 <Button to="/login" size="sm" variant="ghost">
