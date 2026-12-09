@@ -13,11 +13,13 @@ using System.Text.Json;
 using ValorantTournament.Application.Interfaces;
 using ValorantTournament.Application.Interfaces.AuthenticationInterfaces;
 using ValorantTournament.Application.Interfaces.EmailVerficaionInterfaces;
+using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Application.Wrappers;
 using ValorantTournament.Infrastructure.Persistence;
 using ValorantTournament.Infrastructure.Services;
 using ValorantTournament.Infrastructure.Services.AuthenticationServices;
 using ValorantTournament.Infrastructure.Services.EmailVerficationServices;
+using ValorantTournament.Infrastructure.Services.EntitiesServices;
 using ValorantTournament.Infrastructure.Settings;
 
 namespace ValorantTournament.Infrastructure.DependencyInjection
@@ -110,6 +112,8 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
             services.AddScoped<IEmailService, EmailService>();
             services.AddScoped<IOTPService, OTPService>();
             services.AddScoped<ISaveFileService, SaveFileService>();
+
+            services.AddScoped<IMapService, MapService>();
 
             return services;
         }
