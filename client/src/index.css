@@ -1,0 +1,43 @@
+﻿@import "tailwindcss";
+
+@theme {
+  --color-ink: #0f1923;
+  --color-ink-deep: #080808;
+  --color-surface: #1a242e;
+  --color-surface-2: #222f3a;
+  --color-line: #2a3641;
+  --color-val-red: #ff4655;
+  --color-val-white: #ece8e1;
+  --color-val-muted: #7f8c96;
+
+  --font-display: "Anton", "Impact", sans-serif;
+  --font-body: "Barlow", system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-ink text-val-white font-body antialiased;
+    background-image:
+      radial-gradient(circle at 15% 0%, rgba(255, 70, 85, 0.08), transparent 45%),
+      radial-gradient(circle at 85% 10%, rgba(255, 70, 85, 0.05), transparent 40%);
+    background-attachment: fixed;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply font-display uppercase tracking-wide;
+  }
+}
+
+@utility chamfer {
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+}
+
+@utility chamfer-sm {
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+}
