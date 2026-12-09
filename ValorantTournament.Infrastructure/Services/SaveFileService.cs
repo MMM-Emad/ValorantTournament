@@ -2,7 +2,6 @@
 using CloudinaryDotNet.Actions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
-using Microsoft.Identity.Client.NativeInterop;
 using System.Net;
 using ValorantTournament.Application.DTOs;
 using ValorantTournament.Application.Exceptions;
