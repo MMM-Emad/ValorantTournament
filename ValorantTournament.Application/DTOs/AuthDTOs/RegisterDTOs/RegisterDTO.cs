@@ -9,11 +9,6 @@ namespace ValorantTournament.Application.DTOs.AuthDTOs.RegisterDTOs
         public string UserName { get; set; }
 
         [Required]
-        [MaxLength(11)]
-        [MinLength(11)]
-        public string PhoneNumber { get; set; }
-
-        [Required]
         [MaxLength(50)]
         public string DiscordId { get; set; }
 

@@ -46,9 +46,6 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             if (await _userManager.Users.AnyAsync(u => u.UserName == registerDTO.UserName))
                 return new RegisterResponseDTO { Message = "This username is already registered!" };
 
-            if (await _userManager.Users.AnyAsync(u => u.PhoneNumber == registerDTO.PhoneNumber))
-                return new RegisterResponseDTO { Message = "This phone number is already registered!" };
-
             if (await _userManager.Users.AnyAsync(u => u.DiscordId == registerDTO.DiscordId))
                 return new RegisterResponseDTO { Message = "This Discord ID is already registered!" };
 
@@ -62,7 +59,6 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             var user = new AppUser
             {
                 UserName = registerDTO.UserName,
-                PhoneNumber = registerDTO.PhoneNumber,
                 DiscordId = registerDTO.DiscordId,
                 RiotId = registerDTO.RiotId,
                 Email = registerDTO.Email,
