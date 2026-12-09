@@ -54,7 +54,10 @@ namespace ValorantTournament.API
                 c.RoutePrefix = string.Empty;
             });
 
-            app.UseHttpsRedirection();
+            if(!app.Environment.IsDevelopment())
+            {
+                app.UseHttpsRedirection();
+            }
 
             app.UseCors();
 
