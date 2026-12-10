@@ -500,8 +500,11 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.Property<DateTime>("ExpiresAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("InvitedEmail")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
                     b.Property<string>("InvitedRiotId")
-                        .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
 
@@ -528,6 +531,8 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     b.HasIndex("Token")
                         .IsUnique();
+
+                    b.HasIndex("TeamId", "InvitedEmail");
 
                     b.HasIndex("TeamId", "InvitedUserId");
 

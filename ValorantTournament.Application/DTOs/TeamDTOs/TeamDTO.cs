@@ -1,0 +1,37 @@
+﻿namespace ValorantTournament.Application.DTOs.TeamDTOs
+{
+    public class TeamMemberDTO
+    {
+        public string UserId { get; set; } = null!;
+        public string UserName { get; set; } = null!;
+        public string RiotId { get; set; } = null!;
+        public string DiscordId { get; set; } = null!;
+        public string Role { get; set; } = null!;
+        public DateTime JoinedAt { get; set; }
+    }
+
+    public class TeamDTO
+    {
+        public int Id { get; set; }
+        public int TournamentId { get; set; }
+        public string TournamentName { get; set; } = null!;
+        public string Name { get; set; } = null!;
+        public string Tag { get; set; } = null!;
+        public string CaptainUserId { get; set; } = null!;
+        public string Status { get; set; } = null!;
+        public int MemberCount { get; set; }
+        public int MinMembers { get; set; }
+        public int MaxMembers { get; set; }
+        public int PendingInvites { get; set; }
+        public int InviteSlotsLeft { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public List<TeamMemberDTO> Members { get; set; } = new();
+    }
+
+    public class TeamListResponseDTO
+    {
+        public bool IsSuccess { get; set; }
+        public string Message { get; set; } = string.Empty;
+        public List<TeamDTO> Teams { get; set; } = new();
+    }
+}

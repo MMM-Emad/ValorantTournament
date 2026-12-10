@@ -1,0 +1,320 @@
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using System.Security.Claims;
+using ValorantTournament.Application.DTOs.TeamDTOs;
+using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
+using ValorantTournament.Application.Wrappers;
+
+namespace ValorantTournament.API.Controllers
+{
+    [Route("api/[controller]")]
+    [ApiController]
+    public class TeamController : ControllerBase
+    {
+        private readonly ITeamService _teamService;
+
+        public TeamController(ITeamService teamService)
+        {
+            _teamService = teamService;
+        }
+
+        [HttpGet("tournament/{tournamentId:int}")]
+        public async Task<IActionResult> GetByTournament(int tournamentId)
+        {
+            var result = await _teamService.GetByTournamentAsync(tournamentId);
+
+            if (!result.IsSuccess)
+            {
+                var notFound = ApiResponse.NotFound(result.Message);
+                return NotFound(notFound);
+            }
+
+            var response = ApiResponse.Success(result);
+            return Ok(response);
+        }
+
+        [HttpGet("{id:int}")]
+        public async Task<IActionResult> GetById(int id)
+        {
+            var result = await _teamService.GetByIdAsync(id);
+
+            if (!result.IsSuccess)
+            {
+                var notFound = ApiResponse.NotFound(result.Message);
+                return NotFound(notFound);
+            }
+
+            var response = ApiResponse.Success(result);
+            return Ok(response);
+        }
+
+        [Authorize]
+        [HttpGet("mine")]
+        public async Task<IActionResult> GetMine()
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var result = await _teamService.GetMineAsync(userId);
+            var response = ApiResponse.Success(result);
+            return Ok(response);
+        }
+
+        [Authorize]
+        [HttpPost]
+        public async Task<IActionResult> Create([FromBody] CreateTeamDTO createTeamDTO)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var result = await _teamService.CreateAsync(createTeamDTO, userId);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Team created successfully");
+            return Ok(response);
+        }
+
+        [Authorize]
+        [HttpPut("{id:int}")]
+        public async Task<IActionResult> Update(int id, [FromBody] UpdateTeamDTO updateTeamDTO)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var result = await _teamService.UpdateAsync(id, updateTeamDTO, userId);
+
+            if (!result.IsSuccess)
+            {
+                if (result.Team is null && result.Message == "Team not found!")
+                {
+                    var notFound = ApiResponse.NotFound(result.Message);
+                    return NotFound(notFound);
+                }
+
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Updated("Team updated successfully");
+            return Ok(response);
+        }
+
+        [Authorize]
+        [HttpDelete("{id:int}")]
+        public async Task<IActionResult> Delete(int id)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var result = await _teamService.DeleteAsync(id, userId, User.IsInRole("Admin"));
+
+            if (!result.IsSuccess)
+            {
+                if (result.Message == "Team not found!")
+                {
+                    var notFound = ApiResponse.NotFound(result.Message);
+                    return NotFound(notFound);
+                }
+
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success("Team removed successfully");
+            return Ok(response);
+        }
+
+        [Authorize]
+        [HttpGet("{id:int}/invites")]
+        public async Task<IActionResult> GetInvites(int id)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var result = await _teamService.GetInvitesAsync(id, userId);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result);
+            return Ok(response);
+        }
+
+        [Authorize]
+        [HttpGet("invites/mine")]
+        public async Task<IActionResult> GetMyInvites()
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var result = await _teamService.GetMyInvitesAsync(userId);
+            var response = ApiResponse.Success(result);
+            return Ok(response);
+        }
+
+        [Authorize]
+        [HttpPost("{id:int}/invites")]
+        public async Task<IActionResult> Invite(int id, [FromBody] CreateInviteDTO createInviteDTO)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var result = await _teamService.InviteAsync(id, createInviteDTO, userId);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Created("Invite sent successfully");
+            return Ok(response);
+        }
+
+        [Authorize]
+        [HttpPost("invites/{inviteId:int}/accept")]
+        public async Task<IActionResult> AcceptInvite(int inviteId)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var result = await _teamService.AcceptInviteAsync(inviteId, userId);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "You joined the team");
+            return Ok(response);
+        }
+
+        [Authorize]
+        [HttpPost("invites/{inviteId:int}/decline")]
+        public async Task<IActionResult> DeclineInvite(int inviteId)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var result = await _teamService.DeclineInviteAsync(inviteId, userId);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Invite declined");
+            return Ok(response);
+        }
+
+        [Authorize]
+        [HttpDelete("invites/{inviteId:int}")]
+        public async Task<IActionResult> CancelInvite(int inviteId)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var result = await _teamService.CancelInviteAsync(inviteId, userId);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success("Invite cancelled");
+            return Ok(response);
+        }
+
+        [Authorize]
+        [HttpDelete("{id:int}/members/{memberUserId}")]
+        public async Task<IActionResult> RemoveMember(int id, string memberUserId)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var result = await _teamService.RemoveMemberAsync(id, memberUserId, userId);
+
+            if (!result.IsSuccess)
+            {
+                if (result.Message == "Team not found!")
+                {
+                    var notFound = ApiResponse.NotFound(result.Message);
+                    return NotFound(notFound);
+                }
+
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Player removed from the team");
+            return Ok(response);
+        }
+
+        [Authorize]
+        [HttpPost("{id:int}/leave")]
+        public async Task<IActionResult> Leave(int id)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var result = await _teamService.LeaveAsync(id, userId);
+
+            if (!result.IsSuccess)
+            {
+                if (result.Message == "Team not found!")
+                {
+                    var notFound = ApiResponse.NotFound(result.Message);
+                    return NotFound(notFound);
+                }
+
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "You left the team");
+            return Ok(response);
+        }
+
+        private string? CurrentUserId =>
+            User.FindFirstValue("uid")
+            ?? User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? User.FindFirstValue("sub")
+            ?? User.FindFirstValue("nameid");
+    }
+}

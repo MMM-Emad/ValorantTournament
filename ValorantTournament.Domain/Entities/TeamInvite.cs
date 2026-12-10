@@ -15,8 +15,14 @@ namespace ValorantTournament.Domain.Entites
         public string? InvitedUserId { get; set; } = null!;
 
         // Snapshot of the RiotId as typed, so the invite survives a rename.
+        // Empty on an email invite to someone who has no account yet.
         [MaxLength(50)]
-        public string InvitedRiotId { get; set; } = null!;
+        public string? InvitedRiotId { get; set; }
+
+        // The address the invite was sent to. Kept after signup so a pending invite
+        // can be matched to the account that was created with that address.
+        [MaxLength(256)]
+        public string? InvitedEmail { get; set; }
 
         [Required, MaxLength(64)]
         public string Token { get; set; } = null!;
@@ -29,4 +35,5 @@ namespace ValorantTournament.Domain.Entites
 
         public DateTime? RespondedAt { get; set; }
     }
+
 }

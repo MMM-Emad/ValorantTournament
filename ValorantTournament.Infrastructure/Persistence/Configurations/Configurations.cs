@@ -79,6 +79,7 @@ namespace ValorantTournament.Infrastructure.Persistence
         {
             b.HasIndex(x => x.Token).IsUnique();
             b.HasIndex(x => new { x.TeamId, x.InvitedUserId });
+            b.HasIndex(x => new { x.TeamId, x.InvitedEmail });
 
             b.HasOne(x => x.Team)
              .WithMany(t => t.Invites)

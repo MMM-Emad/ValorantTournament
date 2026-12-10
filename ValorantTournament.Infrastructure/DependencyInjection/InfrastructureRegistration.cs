@@ -115,6 +115,9 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
 
             services.AddScoped<IMapService, MapService>();
 
+            services.AddScoped<ITournamentService, TournamentService>();
+            services.AddScoped<ITeamService, TeamService>();
+
             return services;
         }
     }
