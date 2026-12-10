@@ -18,7 +18,6 @@ namespace ValorantTournament.Application.DTOs.TeamDTOs
         public int Id { get; set; }
         public int TeamId { get; set; }
         public string TeamName { get; set; } = null!;
-        public string TeamTag { get; set; } = null!;
         public int TournamentId { get; set; }
         public string TournamentName { get; set; } = null!;
         public string? InvitedRiotId { get; set; }

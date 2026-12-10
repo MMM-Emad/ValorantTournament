@@ -452,15 +452,11 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
+                        .HasColumnType("nvarchar(50)")
+                        .UseCollation("SQL_Latin1_General_CP1_CI_AS");
 
                     b.Property<int>("Status")
                         .HasColumnType("int");
-
-                    b.Property<string>("Tag")
-                        .IsRequired()
-                        .HasMaxLength(10)
-                        .HasColumnType("nvarchar(10)");
 
                     b.Property<int>("TournamentId")
                         .HasColumnType("int");
@@ -478,9 +474,6 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasIndex("WithdrawalApprovedByUserId");
 
                     b.HasIndex("TournamentId", "Name")
-                        .IsUnique();
-
-                    b.HasIndex("TournamentId", "Tag")
                         .IsUnique();
 
                     b.ToTable("Teams");

@@ -9,7 +9,9 @@ import VerifyEmailPage from './pages/VerifyEmailPage'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import ResetPasswordPage from './pages/ResetPasswordPage'
 import TournamentsPage from './pages/TournamentsPage'
+import TeamPage from './pages/TeamPage'
 import TournamentDetailPage from './pages/TournamentDetailPage'
+import TournamentsAdminPage from './pages/admin/TournamentsAdminPage'
 import MapsPage from './pages/admin/MapsPage'
 import AdminsPage from './pages/admin/AdminsPage'
 
@@ -20,6 +22,15 @@ export default function App() {
         <Route index element={<HomePage />} />
         <Route path="tournaments" element={<TournamentsPage />} />
         <Route path="tournaments/:slug" element={<TournamentDetailPage />} />
+
+        <Route
+          path="team"
+          element={
+            <ProtectedRoute>
+              <TeamPage />
+            </ProtectedRoute>
+          }
+        />
 
         <Route
           path="login"
@@ -48,6 +59,14 @@ export default function App() {
         />
         <Route path="reset-password" element={<ResetPasswordPage />} />
 
+        <Route
+          path="admin/tournaments"
+          element={
+            <ProtectedRoute adminOnly>
+              <TournamentsAdminPage />
+            </ProtectedRoute>
+          }
+        />
         <Route
           path="admin/maps"
           element={

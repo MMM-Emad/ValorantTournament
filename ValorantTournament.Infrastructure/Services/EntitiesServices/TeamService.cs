@@ -98,19 +98,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 return new TeamResponseDTO { Message = "Registration is not open for this tournament!" };
 
             var name = createTeamDTO.Name.Trim();
-            var tag = createTeamDTO.Tag.Trim().ToUpperInvariant();
 
             if (name.Length < 2)
                 return new TeamResponseDTO { Message = "The team name is too short!" };
 
-            if (tag.Length < 2)
-                return new TeamResponseDTO { Message = "The team tag is too short!" };
 
             if (await _context.Teams.AnyAsync(t => t.TournamentId == tournament.Id && t.Name == name))
                 return new TeamResponseDTO { Message = "A team with this name is already in this tournament!" };
 
-            if (await _context.Teams.AnyAsync(t => t.TournamentId == tournament.Id && t.Tag == tag))
-                return new TeamResponseDTO { Message = "A team with this tag is already in this tournament!" };
 
             if (await _context.TeamMembers.AnyAsync(m => m.TournamentId == tournament.Id && m.UserId == userId))
                 return new TeamResponseDTO { Message = "You are already in a team for this tournament!" };
@@ -119,7 +114,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 TournamentId = tournament.Id,
                 Name = name,
-                Tag = tag,
                 CaptainUserId = userId,
                 Status = TeamStatus.Incomplete,
                 CreatedAt = DateTime.UtcNow
@@ -169,16 +163,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 return new TeamResponseDTO { Message = "This team has withdrawn from the tournament!" };
 
             var name = updateTeamDTO.Name.Trim();
-            var tag = updateTeamDTO.Tag.Trim().ToUpperInvariant();
 
             if (await _context.Teams.AnyAsync(t => t.TournamentId == team.TournamentId && t.Id != team.Id && t.Name == name))
                 return new TeamResponseDTO { Message = "A team with this name is already in this tournament!" };
 
-            if (await _context.Teams.AnyAsync(t => t.TournamentId == team.TournamentId && t.Id != team.Id && t.Tag == tag))
-                return new TeamResponseDTO { Message = "A team with this tag is already in this tournament!" };
-
             team.Name = name;
-            team.Tag = tag;
             await _context.SaveChangesAsync();
 
             var users = await LoadUsersAsync(new List<Team> { team });
@@ -664,7 +653,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 var html = $@"
                             <div style=""font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#111"">
                               <p><strong>{System.Net.WebUtility.HtmlEncode(captainName)}</strong> invited you to join
-                              <strong>{System.Net.WebUtility.HtmlEncode(team.Name)} [{System.Net.WebUtility.HtmlEncode(team.Tag)}]</strong>
+                              <strong>{System.Net.WebUtility.HtmlEncode(team.Name)}</strong>
                               for <strong>{System.Net.WebUtility.HtmlEncode(tournamentName)}</strong>.</p>
                               <p>{action}</p>
                               <p><a href=""{link}"" style=""background:#ff4655;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;display:inline-block"">Open the invite</a></p>
@@ -698,7 +687,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             TournamentId = team.TournamentId,
             TournamentName = team.Tournament?.Name ?? string.Empty,
             Name = team.Name,
-            Tag = team.Tag,
             CaptainUserId = team.CaptainUserId,
             Status = team.Status.ToString(),
             MemberCount = team.Members.Count,
@@ -732,7 +720,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             Id = invite.Id,
             TeamId = invite.TeamId,
             TeamName = team.Name,
-            TeamTag = team.Tag,
             TournamentId = team.TournamentId,
             TournamentName = team.Tournament?.Name ?? string.Empty,
             InvitedRiotId = invite.InvitedRiotId,

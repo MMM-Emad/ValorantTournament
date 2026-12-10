@@ -16,7 +16,6 @@
         public int TournamentId { get; set; }
         public string TournamentName { get; set; } = null!;
         public string Name { get; set; } = null!;
-        public string Tag { get; set; } = null!;
         public string CaptainUserId { get; set; } = null!;
         public string Status { get; set; } = null!;
         public int MemberCount { get; set; }

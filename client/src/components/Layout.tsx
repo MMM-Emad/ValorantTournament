@@ -9,7 +9,10 @@ const publicLinks = [
   { to: '/tournaments', label: 'Tournaments', end: false },
 ]
 
+const playerLinks = [{ to: '/team', label: 'My team', end: false }]
+
 const adminLinks = [
+  { to: '/admin/tournaments', label: 'Manage', end: false },
   { to: '/admin/maps', label: 'Maps', end: false },
   { to: '/admin/admins', label: 'Admins', end: false },
 ]
@@ -40,7 +43,11 @@ export default function Layout() {
   const isLogin = pathname === '/login'
   const user = session.get()
   const signedIn = Boolean(user)
-  const links = signedIn && user?.role === 'Admin' ? [...publicLinks, ...adminLinks] : publicLinks
+  const links = !signedIn
+    ? publicLinks
+    : user?.role === 'Admin'
+      ? [...publicLinks, ...playerLinks, ...adminLinks]
+      : [...publicLinks, ...playerLinks]
 
   return (
     <div className="flex min-h-screen flex-col">

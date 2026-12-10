@@ -14,9 +14,6 @@ namespace ValorantTournament.Domain.Entites
         [Required, MaxLength(50)]
         public string Name { get; set; } = null!;
 
-        [Required, MaxLength(10)]
-        public string Tag { get; set; } = null!;
-
         public string CaptainUserId { get; set; } = null!;
 
         public TeamStatus Status { get; set; } = TeamStatus.Incomplete;

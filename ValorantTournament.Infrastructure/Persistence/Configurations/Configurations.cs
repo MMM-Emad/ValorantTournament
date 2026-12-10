@@ -33,8 +33,12 @@ namespace ValorantTournament.Infrastructure.Persistence
     {
         public void Configure(EntityTypeBuilder<Team> b)
         {
+            b.Property(x => x.Name)
+             .UseCollation("SQL_Latin1_General_CP1_CI_AS")
+             .HasMaxLength(50) 
+             .IsRequired();
+
             b.HasIndex(x => new { x.TournamentId, x.Name }).IsUnique();
-            b.HasIndex(x => new { x.TournamentId, x.Tag }).IsUnique();
 
             b.HasOne(x => x.Tournament)
              .WithMany(t => t.Teams)

@@ -1,5 +1,5 @@
 ﻿import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { AuthError, register } from '../api/auth'
 import AuthShell, { Alert, FieldHint, PasswordRules } from '../components/AuthShell'
 import { Button, Field } from '../components/ui'
@@ -8,11 +8,13 @@ const riotPattern = /^[^#\s]{3,}#[A-Za-z0-9]{3,}$/
 
 export default function RegisterPage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const invitedEmail = searchParams.get('email') ?? ''
   const [form, setForm] = useState({
     userName: '',
     discordId: '',
     riotId: '',
-    email: '',
+    email: invitedEmail,
     password: '',
     confirm: '',
   })

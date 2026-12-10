@@ -1,7 +1,8 @@
-﻿import { useState } from 'react'
+﻿import { useEffect, useState } from 'react'
 import TournamentCard from '../components/TournamentCard'
 import { EmptyState } from '../components/ui'
-import { tournaments, type TournamentStatus } from '../lib/mock'
+import { listTournaments } from '../api/tournaments'
+import type { Tournament, TournamentStatus } from '../types'
 
 const filters: Array<{ key: 'all' | TournamentStatus; label: string }> = [
   { key: 'all', label: 'All' },
@@ -12,6 +13,17 @@ const filters: Array<{ key: 'all' | TournamentStatus; label: string }> = [
 
 export default function TournamentsPage() {
   const [filter, setFilter] = useState<'all' | TournamentStatus>('all')
+  const [tournaments, setTournaments] = useState<Tournament[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    listTournaments()
+      .then(setTournaments)
+      .catch((err) => setError(err instanceof Error ? err.message : 'Could not load tournaments.'))
+      .finally(() => setLoading(false))
+  }, [])
+
   const list = filter === 'all' ? tournaments : tournaments.filter((t) => t.status === filter)
 
   return (
@@ -43,7 +55,11 @@ export default function TournamentsPage() {
       </div>
 
       <div className="mt-8">
-        {list.length === 0 ? (
+        {loading ? (
+          <EmptyState title="Loading" hint="Fetching the tournaments." />
+        ) : error ? (
+          <EmptyState title="Could not load" hint={error} />
+        ) : list.length === 0 ? (
           <EmptyState
             title="Nothing here yet"
             hint="No tournament in this state right now. Check the other tabs."

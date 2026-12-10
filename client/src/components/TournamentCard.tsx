@@ -1,22 +1,32 @@
 ﻿import { Link } from 'react-router-dom'
-import type { TournamentCard as T } from '../lib/mock'
+import type { Tournament } from '../types'
 import { Chip } from './ui'
 
-const toneFor = (status: T['status']) =>
+const HUE_PALETTE = [352, 196, 268, 32]
+
+const toneFor = (status: Tournament['status']) =>
   status === 'Running' ? 'live' : status === 'Registration' ? 'soon' : 'done'
 
-const labelFor = (status: T['status']) =>
+const labelFor = (status: Tournament['status']) =>
   status === 'Running' ? 'Live now' : status === 'Registration' ? 'Open' : status
 
-export default function TournamentCard({ tournament }: { tournament: T }) {
-  const { name, slug, status, teams, slots, startsAt, format, hue } = tournament
-  const date = new Date(startsAt).toLocaleDateString('en-GB', {
+export function formatOf(tournament: Tournament | null | undefined) {
+  if (!tournament) return ''
+  return tournament.hasLowerBracket ? 'Double elimination' : 'Single elimination'
+}
+
+export function formatDate(value: string | null | undefined) {
+  if (!value) return '-'
+  return new Date(value).toLocaleDateString('en-GB', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
   })
-  const filled = slots ? Math.min(1, teams / slots) : 0
-  const left = Math.max(0, slots - teams)
+}
+
+export default function TournamentCard({ tournament }: { tournament: Tournament }) {
+  const { id, name, slug, status, teamCount, registrationCloseAt } = tournament
+  const hue = HUE_PALETTE[id % HUE_PALETTE.length]
 
   return (
     <Link
@@ -38,42 +48,32 @@ export default function TournamentCard({ tournament }: { tournament: T }) {
         </div>
 
         <div className="absolute bottom-2 right-4 font-display text-5xl leading-none text-val-white/10 tabular">
-          {String(tournament.id).padStart(2, '0')}
+          {String(id).padStart(2, '0')}
         </div>
       </div>
 
       <div className="flex flex-1 flex-col px-5 pb-5 pt-2">
         <h3 className="text-2xl transition-colors group-hover:text-val-red">{name}</h3>
-        <p className="mt-1 text-[11px] uppercase tracking-[0.18em] text-val-muted">{format}</p>
+        <p className="mt-1 text-[11px] uppercase tracking-[0.18em] text-val-muted">
+          {formatOf(tournament)}
+        </p>
 
         <div className="mt-5 flex items-center justify-between text-[11px] uppercase tracking-[0.2em]">
-          <span className="text-val-muted">Starts</span>
-          <span className="tabular text-val-white/80">{date}</span>
+          <span className="text-val-muted">
+            {status === 'Registration' ? 'Closes' : 'Starts'}
+          </span>
+          <span className="tabular text-val-white/80">{formatDate(registrationCloseAt)}</span>
         </div>
 
         <div className="mt-auto pt-5">
           <div className="flex items-end justify-between">
             <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Teams</p>
-            <p className="font-display text-lg leading-none tabular">
-              <span className={teams >= slots ? 'text-val-red' : 'text-val-white'}>{teams}</span>
-              <span className="text-val-muted"> / {slots}</span>
-            </p>
+            <p className="font-display text-lg leading-none tabular text-val-white">{teamCount}</p>
           </div>
 
-          <div className="mt-2 h-[3px] w-full overflow-hidden bg-line-soft">
-            <div
-              className={`h-full transition-all duration-500 ${
-                teams >= slots ? 'bg-val-red' : 'bg-val-red/70'
-              }`}
-              style={{ width: `${filled * 100}%` }}
-            />
-          </div>
-
-          <p className="mt-2 text-[10px] uppercase tracking-[0.2em] text-val-muted">
+          <p className="mt-3 text-[10px] uppercase tracking-[0.2em] text-val-muted">
             {status === 'Registration'
-              ? left > 0
-                ? `${left} ${left === 1 ? 'slot' : 'slots'} left`
-                : 'Registration full'
+              ? 'Registration open'
               : status === 'Running'
                 ? 'Bracket in progress'
                 : status === 'Finished'

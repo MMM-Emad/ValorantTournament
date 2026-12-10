@@ -1,8 +1,10 @@
-﻿import { Link } from 'react-router-dom'
-import TournamentCard from '../components/TournamentCard'
+﻿import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import TournamentCard, { formatDate, formatOf } from '../components/TournamentCard'
 import { Button, Chip, SectionTitle, Stat } from '../components/ui'
 import { session } from '../lib/session'
-import { tournaments } from '../lib/mock'
+import { listTournaments } from '../api/tournaments'
+import type { Tournament } from '../types'
 
 const steps = [
   {
@@ -24,14 +26,19 @@ const steps = [
 
 export default function HomePage() {
   const signedIn = Boolean(session.get())
-  const featured = tournaments.find((t) => t.status === 'Running') ?? tournaments[0]
-  const open = tournaments.filter((t) => t.status === 'Registration')
-  const shortlist = [
-    ...open,
-    ...tournaments.filter((t) => t.status === 'Running'),
-    ...tournaments.filter((t) => t.status === 'Draft'),
-    ...tournaments.filter((t) => t.status === 'Finished'),
-  ].slice(0, 3)
+  const [tournaments, setTournaments] = useState<Tournament[]>([])
+
+  useEffect(() => {
+    listTournaments()
+      .then(setTournaments)
+      .catch(() => setTournaments([]))
+  }, [])
+
+  const featured = tournaments.find((t) => t.status === 'Running') ?? tournaments[0] ?? null
+  const teamTotal = tournaments.reduce((sum, t) => sum + t.teamCount, 0)
+  const openCount = tournaments.filter((t) => t.registrationOpen).length
+  const liveCount = tournaments.filter((t) => t.status === 'Running').length
+  const shortlist = tournaments.slice(0, 3)
 
   return (
     <div>
@@ -89,30 +96,31 @@ export default function HomePage() {
             <div className="animate-rise [animation-delay:120ms]">
               <div className="cut-tl-br border border-line bg-surface/70 p-6 backdrop-blur">
                 <div className="flex items-center justify-between">
-                  <p className="label">Live now</p>
-                  <Chip tone="live">In progress</Chip>
+                  <p className="label">Featured</p>
+                  <Chip tone={featured?.status === 'Running' ? 'live' : 'soon'}>
+                    {featured ? (featured.status === 'Running' ? 'In progress' : featured.status) : 'None yet'}
+                  </Chip>
                 </div>
 
-                <h2 className="mt-4 text-3xl">{featured.name}</h2>
+                <h2 className="mt-4 text-3xl">{featured?.name ?? 'No tournament yet'}</h2>
                 <p className="mt-1 text-xs uppercase tracking-[0.18em] text-val-muted">
-                  {featured.format}
+                  {featured ? formatOf(featured) : ''}
                 </p>
 
                 <div className="mt-6 flex items-center justify-between border-t border-line-soft pt-5">
                   <div>
                     <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Teams</p>
-                    <p className="font-display text-2xl tabular">
-                      {featured.teams}
-                      <span className="text-val-muted"> / {featured.slots}</span>
-                    </p>
+                    <p className="font-display text-2xl tabular">{featured?.teamCount ?? 0}</p>
                   </div>
                   <div>
-                    <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Round</p>
-                    <p className="font-display text-2xl">Semifinals</p>
+                    <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Closes</p>
+                    <p className="font-display text-2xl tabular">
+                      {formatDate(featured?.registrationCloseAt)}
+                    </p>
                   </div>
                 </div>
 
-                <Button to={`/tournaments/${featured.slug}`} className="mt-6 w-full" size="sm">
+                <Button to={featured ? `/tournaments/${featured.slug}` : '/tournaments'} className="mt-6 w-full" size="sm">
                   Open tournament
                 </Button>
               </div>
@@ -120,10 +128,10 @@ export default function HomePage() {
           </div>
 
           <div className="mt-16 grid grid-cols-2 gap-6 border-t border-line-soft pt-8 sm:grid-cols-4">
-            <Stat value="4" label="Tournaments" />
-            <Stat value="27" label="Teams" />
-            <Stat value="118" label="Matches" />
-            <Stat value="7" label="Maps in pool" />
+            <Stat value={String(tournaments.length)} label="Tournaments" />
+            <Stat value={String(teamTotal)} label="Teams" />
+            <Stat value={String(openCount)} label="Open now" />
+            <Stat value={String(liveCount)} label="Live now" />
           </div>
         </div>
       </section>

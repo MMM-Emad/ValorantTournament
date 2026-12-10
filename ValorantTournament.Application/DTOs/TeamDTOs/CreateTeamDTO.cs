@@ -10,8 +10,6 @@ namespace ValorantTournament.Application.DTOs.TeamDTOs
         [Required, MaxLength(50)]
         public string Name { get; set; } = null!;
 
-        [Required, MaxLength(10)]
-        public string Tag { get; set; } = null!;
     }
 
     public class UpdateTeamDTO
@@ -19,7 +17,5 @@ namespace ValorantTournament.Application.DTOs.TeamDTOs
         [Required, MaxLength(50)]
         public string Name { get; set; } = null!;
 
-        [Required, MaxLength(10)]
-        public string Tag { get; set; } = null!;
     }
 }

@@ -1,61 +1,58 @@
-﻿import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { Button, Chip, Panel, SectionTitle } from '../components/ui'
-import { bracket, mapPool, rosters, standings, tournaments } from '../lib/mock'
+﻿import { useEffect, useState } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Button, Chip, EmptyState, Panel, SectionTitle } from '../components/ui'
+import { formatDate, formatOf } from '../components/TournamentCard'
+import { getTournamentBySlug } from '../api/tournaments'
+import { listTeams } from '../api/teams'
+import { session } from '../lib/session'
+import type { Team, Tournament } from '../types'
 
-const tabs = ['Overview', 'Teams', 'Bracket'] as const
+const tabs = ['Overview', 'Teams'] as const
 
 type Tab = (typeof tabs)[number]
 
 const slugifyTab = (t: Tab) => t.toLowerCase()
 
-function MatchRow({
-  a,
-  b,
-  scoreA,
-  scoreB,
-  done,
-}: {
-  a: string
-  b: string
-  scoreA: number | null
-  scoreB: number | null
-  done: boolean
-}) {
-  const aWon = done && (scoreA ?? 0) > (scoreB ?? 0)
-  const bWon = done && (scoreB ?? 0) > (scoreA ?? 0)
-
-  return (
-    <div className="border border-line-soft bg-surface/40">
-      {[
-        { name: a, score: scoreA, won: aWon },
-        { name: b, score: scoreB, won: bWon },
-      ].map((side, i) => (
-        <div
-          key={i}
-          className={[
-            'flex items-center justify-between px-3 py-2 text-sm',
-            i === 0 ? 'border-b border-line-soft' : '',
-            side.won ? 'text-val-white' : 'text-val-muted',
-          ].join(' ')}
-        >
-          <span className={side.won ? 'font-semibold' : ''}>{side.name}</span>
-          <span className={`font-display tabular ${side.won ? 'text-val-red' : ''}`}>
-            {side.score ?? '-'}
-          </span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
 export default function TournamentDetailPage() {
   const { slug } = useParams()
-  const tournament = tournaments.find((t) => t.slug === slug)
   const [params, setParams] = useSearchParams()
   const raw = params.get('tab')
   const tab: Tab = tabs.find((t) => slugifyTab(t) === raw) ?? 'Overview'
   const setTab = (t: Tab) =>
     setParams(t === 'Overview' ? {} : { tab: slugifyTab(t) }, { replace: true })
+
+  const [tournament, setTournament] = useState<Tournament | null>(null)
+  const [teams, setTeams] = useState<Team[]>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let alive = true
+    setLoading(true)
+    getTournamentBySlug(slug ?? '')
+      .then(async (found) => {
+        if (!alive) return
+        setTournament(found)
+        if (found) {
+          const list = await listTeams(found.id)
+          if (alive) setTeams(list)
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (alive) setLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [slug])
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-6xl px-5 py-20">
+        <EmptyState title="Loading" hint="Fetching the tournament." />
+      </div>
+    )
+  }
 
   if (!tournament) {
     return (
@@ -71,13 +68,16 @@ export default function TournamentDetailPage() {
     )
   }
 
+  const signedIn = Boolean(session.get())
+  const hue = [352, 196, 268, 32][tournament.id % 4]
+
   return (
     <div>
       <section className="relative overflow-hidden border-b border-line-soft">
         <div
           className="absolute inset-0"
           style={{
-            background: `radial-gradient(90% 120% at 10% 0%, hsl(${tournament.hue} 70% 40% / 0.35), transparent 60%)`,
+            background: `radial-gradient(90% 120% at 10% 0%, hsl(${hue} 70% 40% / 0.35), transparent 60%)`,
           }}
         />
         <div className="absolute inset-0 grid-lines opacity-50" />
@@ -92,44 +92,51 @@ export default function TournamentDetailPage() {
           </Link>
 
           <div className="mt-6 flex flex-wrap items-center gap-3">
-            <Chip tone={tournament.status === 'Running' ? 'live' : 'soon'}>
+            <Chip
+              tone={
+                tournament.status === 'Running'
+                  ? 'live'
+                  : tournament.status === 'Registration'
+                    ? 'soon'
+                    : 'done'
+              }
+            >
               {tournament.status === 'Running' ? 'Live' : tournament.status}
             </Chip>
             <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
-              {tournament.format}
+              {formatOf(tournament)}
             </span>
           </div>
 
           <h1 className="mt-4 text-6xl md:text-7xl">{tournament.name}</h1>
 
           <div className="mt-8 flex flex-wrap items-end justify-between gap-6 border-t border-line-soft pt-6">
-            <div className="flex gap-10">
+            <div className="flex flex-wrap gap-10">
               <div>
                 <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Teams</p>
-                <p className="font-display text-2xl tabular">
-                  {tournament.teams}
-                  <span className="text-val-muted"> / {tournament.slots}</span>
-                </p>
+                <p className="font-display text-2xl tabular">{tournament.teamCount}</p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Starts</p>
+                <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Registration</p>
                 <p className="font-display text-2xl tabular">
-                  {new Date(tournament.startsAt).toLocaleDateString('en-GB', {
-                    day: '2-digit',
-                    month: 'short',
-                    year: 'numeric',
-                  })}
+                  {formatDate(tournament.registrationOpenAt)} - {formatDate(tournament.registrationCloseAt)}
                 </p>
               </div>
               <div>
                 <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Format</p>
-                <p className="font-display text-2xl">Double elim</p>
+                <p className="font-display text-2xl">{formatOf(tournament)}</p>
               </div>
             </div>
 
-            <Button to="/login" size="md">
-              Register team
-            </Button>
+            {tournament.registrationOpen ? (
+              <Button to={signedIn ? `/team?tournament=${tournament.id}` : '/login'} size="md">
+                Register team
+              </Button>
+            ) : (
+              <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
+                {tournament.status === 'Registration' ? 'Registration closed' : 'Registration not open'}
+              </span>
+            )}
           </div>
         </div>
       </section>
@@ -155,39 +162,14 @@ export default function TournamentDetailPage() {
           {tab === 'Overview' && (
             <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
               <div>
-                <SectionTitle label="Standings" title="Group stage" />
-                <div className="mt-4 overflow-hidden border border-line-soft">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="bg-surface/70 text-left text-[10px] uppercase tracking-[0.2em] text-val-muted">
-                        <th className="px-4 py-3 font-normal">#</th>
-                        <th className="px-4 py-3 font-normal">Team</th>
-                        <th className="px-4 py-3 text-center font-normal">W</th>
-                        <th className="px-4 py-3 text-center font-normal">L</th>
-                        <th className="px-4 py-3 text-center font-normal">Map diff</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {standings.map((row, i) => (
-                        <tr
-                          key={row.tag}
-                          className="border-t border-line-soft transition-colors hover:bg-surface/60"
-                        >
-                          <td className="px-4 py-3 font-display tabular text-val-muted">{i + 1}</td>
-                          <td className="px-4 py-3">
-                            <span className="font-semibold">{row.team}</span>
-                            <span className="ml-2 text-xs uppercase tracking-widest text-val-muted">
-                              {row.tag}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-center tabular">{row.w}</td>
-                          <td className="px-4 py-3 text-center tabular text-val-muted">{row.l}</td>
-                          <td className="px-4 py-3 text-center tabular">{row.mapDiff}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <SectionTitle label="Bracket" title="Drawn when registration closes" />
+                <Panel className="mt-4 p-6">
+                  <p className="text-sm text-val-muted">
+                    {tournament.bracketGeneratedAt
+                      ? `Bracket generated on ${formatDate(tournament.bracketGeneratedAt)}.`
+                      : 'The bracket is drawn at random once registration closes.'}
+                  </p>
+                </Panel>
               </div>
 
               <div>
@@ -197,7 +179,6 @@ export default function TournamentDetailPage() {
                     {[
                       'Five players per team, one team per player per tournament.',
                       'Veto starts only with exactly seven active maps.',
-                      'No timers in veto. If a captain stalls, the admin moves it.',
                       'The admin enters the score from the uploaded screenshot.',
                       'Rosters lock when registration closes.',
                     ].map((rule) => (
@@ -208,86 +189,43 @@ export default function TournamentDetailPage() {
                     ))}
                   </ul>
                 </Panel>
-
-                <div className="mt-12">
-                  <SectionTitle label="Map pool" title="Seven active" />
-                </div>
-                <Panel className="mt-4 p-6">
-                  <div className="flex flex-wrap gap-2">
-                    {mapPool.map((m) => (
-                      <span
-                        key={m.name}
-                        className="border border-line px-3 py-1.5 text-xs uppercase tracking-[0.14em] text-val-muted"
-                      >
-                        {m.name}
-                        <span className="ml-2 tabular text-val-white/40">{m.picked}</span>
-                      </span>
-                    ))}
-                  </div>
-                  <p className="mt-4 text-xs leading-relaxed text-val-muted">
-                    Veto needs exactly seven maps. The admin keeps the pool current before each
-                    draw.
-                  </p>
-                </Panel>
               </div>
             </div>
           )}
 
           {tab === 'Teams' && (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {standings.map((team) => (
-                <Panel key={team.tag} className="p-5">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="font-display text-xl">{team.team}</p>
-                      <p className="mt-1 text-xs uppercase tracking-[0.2em] text-val-muted">
-                        {team.tag}
-                      </p>
-                    </div>
-                    <span className="font-display text-2xl text-val-muted tabular">
-                      {team.w}-{team.l}
-                    </span>
-                  </div>
-                  <ul className="mt-4 space-y-1.5 border-t border-line-soft pt-3 text-xs text-val-white/55">
-                    {(rosters[team.tag] ?? []).map((player, i) => (
-                      <li key={player} className="flex items-center justify-between">
-                        <span className={i === 0 ? 'text-val-white' : ''}>{player}</span>
-                        {i === 0 && (
-                          <span className="text-[9px] uppercase tracking-[0.2em] text-val-red">
-                            Captain
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </Panel>
-              ))}
-            </div>
-          )}
-
-          {tab === 'Bracket' && (
-            <div className="overflow-x-auto pb-4">
-              <div className="flex min-w-[760px] gap-10">
-                {bracket.map((round) => (
-                  <div key={round.round} className="flex-1">
-                    <div className="mb-4 flex items-baseline justify-between">
-                      <p className="font-display text-sm uppercase tracking-[0.18em]">
-                        {round.round}
-                      </p>
-                      <span className="text-[10px] uppercase tracking-[0.2em] text-val-muted">
-                        BO{round.bestOf}
+            teams.length === 0 ? (
+              <EmptyState title="No teams yet" hint="The first team to register shows up here." />
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {teams.map((team) => (
+                  <Panel key={team.id} className="p-5">
+                    <div className="flex items-start justify-between">
+                      <div>
+                        <p className="font-display text-xl">{team.name}</p>
+                      </div>
+                      <span className="font-display text-2xl text-val-muted tabular">
+                        {team.memberCount}/{team.maxMembers}
                       </span>
                     </div>
-
-                    <div className="flex flex-1 flex-col justify-around gap-4">
-                      {round.matches.map((m, i) => (
-                        <MatchRow key={i} {...m} />
+                    <ul className="mt-4 space-y-1.5 border-t border-line-soft pt-3 text-xs text-val-white/55">
+                      {team.members.map((player) => (
+                        <li key={player.userId} className="flex items-center justify-between">
+                          <span className={player.role === 'Captain' ? 'text-val-white' : ''}>
+                            {player.userName}
+                          </span>
+                          {player.role === 'Captain' && (
+                            <span className="text-[9px] uppercase tracking-[0.2em] text-val-red">
+                              Captain
+                            </span>
+                          )}
+                        </li>
                       ))}
-                    </div>
-                  </div>
+                    </ul>
+                  </Panel>
                 ))}
               </div>
-            </div>
+            )
           )}
         </div>
       </div>
