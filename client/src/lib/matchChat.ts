@@ -4,11 +4,16 @@ import { CHAT_HUB_URL } from '../api/chat'
 import { tokenStore } from './api'
 import type { ChatMessage } from '../types'
 
-// The hub only pushes messages; sending goes through the API so the screenshot upload and
-// the captain/admin checks live in one place.
-export async function connectMatchChat(
+export type MatchRoomHandlers = {
+  onMessage?: (message: ChatMessage) => void
+  onVetoChanged?: () => void
+}
+
+// One connection per open match room. The hub only pushes: every change still goes through
+// the API, so the captain/admin checks stay in one place.
+export async function connectMatchRoom(
   matchId: number,
-  onMessage: (message: ChatMessage) => void,
+  handlers: MatchRoomHandlers,
 ): Promise<HubConnection> {
   const connection = new HubConnectionBuilder()
     .withUrl(CHAT_HUB_URL, { accessTokenFactory: () => tokenStore.get() ?? '' })
@@ -16,7 +21,9 @@ export async function connectMatchChat(
     .configureLogging(LogLevel.Warning)
     .build()
 
-  connection.on('MessageReceived', onMessage)
+  if (handlers.onMessage) connection.on('MessageReceived', handlers.onMessage)
+  if (handlers.onVetoChanged) connection.on('VetoChanged', () => handlers.onVetoChanged?.())
+
   await connection.start()
   await connection.invoke('JoinMatch', matchId)
 

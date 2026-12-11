@@ -5,6 +5,8 @@ using System.Security.Claims;
 using ValorantTournament.Application.DTOs.VetoDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Application.Wrappers;
+using Microsoft.AspNetCore.SignalR;
+using ValorantTournament.API.Hubs;
 
 namespace ValorantTournament.API.Controllers
 {
@@ -14,10 +16,12 @@ namespace ValorantTournament.API.Controllers
     public class VetoController : ControllerBase
     {
         private readonly IVetoService _vetoService;
+        private readonly IHubContext<MatchChatHub> _hub;
 
-        public VetoController(IVetoService vetoService)
+        public VetoController(IVetoService vetoService, IHubContext<MatchChatHub> hub)
         {
             _vetoService = vetoService;
+            _hub = hub;
         }
 
         [HttpGet("{matchId:int}")]
@@ -46,6 +50,9 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(badRequest);
             }
 
+            // The other captain sees the first step
+            await _hub.Clients.Group(MatchChatHub.GroupName(matchId)).SendAsync("VetoChanged", matchId);
+
             var response = ApiResponse.Success(result, "Veto started");
             return Ok(response);
         }
@@ -60,6 +67,8 @@ namespace ValorantTournament.API.Controllers
                 var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
                 return BadRequest(badRequest);
             }
+
+            await _hub.Clients.Group(MatchChatHub.GroupName(matchId)).SendAsync("VetoChanged", matchId);
 
             var response = ApiResponse.Success(result, "Veto saved");
             return Ok(response);

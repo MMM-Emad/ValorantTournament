@@ -1,12 +1,12 @@
-﻿# Valorant 5v5 - frontend: the match room (chat + screenshots)
+﻿# Valorant 5v5 - frontend: live veto
 # Put this file in the repo root or in client\ and run it. It targets the client folder
 # automatically when it sees the solution next to it.
 #
-# Run this first, once, in the client folder:
-#     npm install @microsoft/signalr
+# Writes three files together (lib/matchChat.ts is renamed from connectMatchChat to
+# connectMatchRoom, so all three have to land at once):
+#     src/lib/matchChat.ts, src/pages/MatchPage.tsx, src/pages/VetoPage.tsx
 #
-# Then run this file and: npm run build
-# Run it together with the backend file (backend-chat.txt).
+# Run it together with the backend file (backend-veto-live.txt), then: npm run build
 
 $ErrorActionPreference = 'Stop'
 
@@ -25,370 +25,6 @@ function Write-Utf8File([string]$relative, [string]$content) {
 
 Write-Host "Writing into $base"
 
-Write-Utf8File 'src/types.ts' @'
-export type MapDTO = {
-  id: number
-  name: string
-  imageUrl: string
-  isActive: boolean
-}
-
-export type MapListResponse = {
-  isSuccess: boolean
-  message: string | null
-  maps: MapDTO[]
-}
-
-export type MapResponse = {
-  isSuccess: boolean
-  message: string | null
-  map: MapDTO | null
-}
-
-export type LoginResponse = {
-  id: string
-  userName: string
-  message: string
-  isAuthenticated: boolean
-  isVerified: boolean
-  email: string
-  role: string
-  token: string
-  expiresOn: string
-}
-
-export type AuthUser = {
-  id: string
-  userName: string
-  email: string
-  role: string
-  token: string
-  expiresOn: string
-}
-
-export type RegisterRequest = {
-  userName: string
-  discordId: string
-  riotId: string
-  email: string
-  password: string
-}
-
-export type RegisterResult = {
-  message: string
-  email: string
-  role: string
-}
-
-export type AddAdminRequest = RegisterRequest
-
-export type OtpResult = {
-  message: string
-  isVerified?: boolean
-  isSuccess?: boolean
-}
-
-export type ResetResult = {
-  message: string
-  isAuthenticated: boolean
-}
-
-export type TournamentStatus = 'Draft' | 'Registration' | 'Running' | 'Finished'
-
-export type Tournament = {
-  id: number
-  name: string
-  slug: string
-  hasLowerBracket: boolean
-  registrationOpenAt: string
-  registrationCloseAt: string
-  status: TournamentStatus
-  bracketGeneratedAt: string | null
-  teamCount: number
-  registrationOpen: boolean
-  createdAt: string
-}
-
-export type TournamentList = {
-  isSuccess: boolean
-  message: string | null
-  tournaments: Tournament[]
-}
-
-export type TournamentResult = {
-  isSuccess: boolean
-  message: string | null
-  tournament: Tournament | null
-}
-
-export type TeamMember = {
-  userId: string
-  userName: string
-  riotId: string
-  discordId: string
-  role: 'Captain' | 'Player'
-  joinedAt: string
-}
-
-export type TeamStatus = 'Incomplete' | 'Registered' | 'WithdrawalRequested' | 'Withdrawn'
-
-export type Team = {
-  id: number
-  tournamentId: number
-  tournamentName: string
-  name: string
-  captainUserId: string
-  status: TeamStatus
-  memberCount: number
-  minMembers: number
-  maxMembers: number
-  pendingInvites: number
-  inviteSlotsLeft: number
-  createdAt: string
-  members: TeamMember[]
-}
-
-export type TeamList = {
-  isSuccess: boolean
-  message: string | null
-  teams: Team[]
-}
-
-export type TeamResult = {
-  isSuccess: boolean
-  message: string | null
-  team: Team | null
-}
-
-export type Invite = {
-  id: number
-  teamId: number
-  teamName: string
-  tournamentId: number
-  tournamentName: string
-  invitedRiotId: string | null
-  invitedEmail: string | null
-  invitedUserName: string
-  status: 'Pending' | 'Accepted' | 'Declined' | 'Expired' | 'Cancelled'
-  createdAt: string
-  expiresAt: string
-  respondedAt: string | null
-}
-
-export type InviteList = {
-  isSuccess: boolean
-  message: string | null
-  invites: Invite[]
-}
-
-export type InviteResult = {
-  isSuccess: boolean
-  message: string | null
-  invite: Invite | null
-}
-
-export type MatchStatus = 'Scheduled' | 'AwaitingResult' | 'Done' | 'Bye' | 'Forfeit'
-
-export type MatchMap = {
-  mapNumber: number
-  mapId: number
-  mapName: string
-  sidePickedByTeamId: number | null
-  winnerTeamId: number | null
-  teamAScore: number | null
-  teamBScore: number | null
-  resultEnteredAt: string | null
-}
-
-export type Match = {
-  id: number
-  tournamentId: number
-  tournamentName: string
-  roundId: number
-  roundName: string
-  roundNumber: number
-  isLowerBracket: boolean
-  positionInRound: number
-  bestOf: number
-  teamAId: number | null
-  teamAName: string | null
-  teamBId: number | null
-  teamBName: string | null
-  scheduledAt: string | null
-  status: MatchStatus
-  winnerTeamId: number | null
-  winnerName: string | null
-  teamAScore: number
-  teamBScore: number
-  teamAMapWins: number
-  teamBMapWins: number
-  nextMatchId: number | null
-  loserNextMatchId: number | null
-  confirmedAt: string | null
-  resultLocked: boolean
-  maps: MatchMap[]
-}
-
-export type BracketRound = {
-  id: number
-  roundNumber: number
-  name: string
-  isLowerBracket: boolean
-  bestOf: number
-  scheduledAt: string | null
-  matches: Match[]
-}
-
-export type Bracket = {
-  tournamentId: number
-  tournamentName: string
-  hasLowerBracket: boolean
-  bracketGeneratedAt: string | null
-  teamCount: number
-  upperBracket: BracketRound[]
-  lowerBracket: BracketRound[]
-  grandFinal: Match | null
-}
-
-export type BracketResponse = {
-  isSuccess: boolean
-  message: string | null
-  bracket: Bracket | null
-}
-
-export type MatchListResponse = {
-  isSuccess: boolean
-  message: string | null
-  matches: Match[]
-}
-
-export type MatchResponse = {
-  isSuccess: boolean
-  message: string | null
-  match: Match | null
-}
-
-export type StandingRow = {
-  teamId: number
-  teamName: string
-  played: number
-  wins: number
-  losses: number
-  mapWins: number
-  mapLosses: number
-  mapDiff: number
-  status: string
-}
-
-export type StandingsResponse = {
-  isSuccess: boolean
-  message: string | null
-  standings: StandingRow[]
-}
-
-export type MatchResultLog = {
-  id: number
-  teamAScore: number
-  teamBScore: number
-  winnerTeamId: number | null
-  screenshotUrl: string | null
-  enteredByAdminId: string
-  createdAt: string
-}
-
-export type MatchResultLogListResponse = {
-  isSuccess: boolean
-  message: string | null
-  logs: MatchResultLog[]
-}
-
-export type VetoMap = {
-  id: number
-  name: string
-  imageUrl: string
-}
-
-export type VetoStep = {
-  stepNumber: number
-  teamId: number
-  teamName: string
-  action: 'Ban' | 'Pick'
-  mapId: number | null
-  mapName: string | null
-  actedAt: string | null
-  actedByAdmin: boolean
-}
-
-export type VetoMapResult = {
-  mapNumber: number
-  mapId: number
-  mapName: string
-  sidePickedByTeamId: number | null
-}
-
-export type Veto = {
-  id: number
-  matchId: number
-  bestOf: number
-  state: 'Pending' | 'InProgress' | 'Completed' | 'Cancelled'
-  firstPickTeamId: number
-  firstPickTeamName: string
-  otherTeamId: number
-  otherTeamName: string
-  currentStepNumber: number
-  totalSteps: number
-  currentStepTeamId: number | null
-  currentStepAction: 'Ban' | 'Pick' | null
-  startedAt: string
-  completedAt: string | null
-  steps: VetoStep[]
-  availableMaps: VetoMap[]
-  maps: VetoMapResult[]
-}
-
-export type VetoResponse = {
-  isSuccess: boolean
-  message: string | null
-  veto: Veto | null
-}
-
-export type ChatMessage = {
-  id: number
-  senderUserId: string
-  senderName: string
-  type: 'Text' | 'Image' | 'System'
-  body: string | null
-  imageUrl: string | null
-  sentAt: string
-}
-
-'@
-
-Write-Utf8File 'src/api/chat.ts' @'
-import { api, API_URL } from '../lib/api'
-import type { ApiEnvelope } from '../lib/api'
-import type { ChatMessage } from '../types'
-
-type ChatResponse = { isSuccess: boolean; message: string; messages: ChatMessage[] }
-type SendResponse = { isSuccess: boolean; message: string; sent: ChatMessage }
-
-export const CHAT_HUB_URL = `${API_URL}/hubs/match-chat`
-
-export async function getChat(matchId: number) {
-  const { data } = await api.get<ApiEnvelope<ChatResponse>>(`/api/match/${matchId}/chat`)
-  return data.data.messages
-}
-
-export async function sendChat(matchId: number, body: string, image?: File | null) {
-  const form = new FormData()
-  if (body.trim()) form.append('body', body.trim())
-  if (image) form.append('image', image)
-  const { data } = await api.post<ApiEnvelope<SendResponse>>(`/api/match/${matchId}/chat`, form)
-  return data.data.sent
-}
-
-'@
-
 Write-Utf8File 'src/lib/matchChat.ts' @'
 import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr'
 import type { HubConnection } from '@microsoft/signalr'
@@ -396,11 +32,16 @@ import { CHAT_HUB_URL } from '../api/chat'
 import { tokenStore } from './api'
 import type { ChatMessage } from '../types'
 
-// The hub only pushes messages; sending goes through the API so the screenshot upload and
-// the captain/admin checks live in one place.
-export async function connectMatchChat(
+export type MatchRoomHandlers = {
+  onMessage?: (message: ChatMessage) => void
+  onVetoChanged?: () => void
+}
+
+// One connection per open match room. The hub only pushes: every change still goes through
+// the API, so the captain/admin checks stay in one place.
+export async function connectMatchRoom(
   matchId: number,
-  onMessage: (message: ChatMessage) => void,
+  handlers: MatchRoomHandlers,
 ): Promise<HubConnection> {
   const connection = new HubConnectionBuilder()
     .withUrl(CHAT_HUB_URL, { accessTokenFactory: () => tokenStore.get() ?? '' })
@@ -408,7 +49,9 @@ export async function connectMatchChat(
     .configureLogging(LogLevel.Warning)
     .build()
 
-  connection.on('MessageReceived', onMessage)
+  if (handlers.onMessage) connection.on('MessageReceived', handlers.onMessage)
+  if (handlers.onVetoChanged) connection.on('VetoChanged', () => handlers.onVetoChanged?.())
+
   await connection.start()
   await connection.invoke('JoinMatch', matchId)
 
@@ -423,7 +66,7 @@ import { Link, useParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Field, Panel, SectionTitle } from '../components/ui'
 import { getMatch, enterMapResult, revertResult, setMatchTime } from '../api/matches'
 import { API_URL } from '../lib/api'
-import { connectMatchChat } from '../lib/matchChat'
+import { connectMatchRoom } from '../lib/matchChat'
 import { getChat, sendChat } from '../api/chat'
 import { getVeto, startVeto } from '../api/veto'
 import { session } from '../lib/session'
@@ -495,6 +138,15 @@ export default function MatchPage() {
     void load()
   }, [load])
 
+  const refresh = useCallback(async () => {
+    try {
+      const result = await getMatch(matchId)
+      setMatch(result.match)
+    } catch {
+      // A live refresh is best effort; the page keeps what it already shows.
+    }
+  }, [matchId])
+
   const addMessage = useCallback((message: ChatMessage) => {
     setChat((prev) => {
       if (!prev) return prev
@@ -519,7 +171,11 @@ export default function MatchPage() {
         setChat(messages)
 
         try {
-          const hub = await connectMatchChat(match.id, addMessage)
+          const hub = await connectMatchRoom(match.id, {
+            onMessage: addMessage,
+            // The veto finishing creates the maps, so the page refetches when it moves.
+            onVetoChanged: () => void refresh(),
+          })
           if (cancelled) {
             await hub.stop()
             return
@@ -539,7 +195,7 @@ export default function MatchPage() {
       cancelled = true
       void connection?.stop()
     }
-  }, [match, signedIn, addMessage])
+  }, [match, signedIn, addMessage, refresh])
 
   useEffect(() => {
     chatEnd.current?.scrollIntoView({ block: 'nearest' })
@@ -906,6 +562,296 @@ export default function MatchPage() {
                 </div>
               )}
             </Panel>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+'@
+
+Write-Utf8File 'src/pages/VetoPage.tsx' @'
+import { useCallback, useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { Button, Chip, EmptyState, Panel, SectionTitle } from '../components/ui'
+import { getMatch } from '../api/matches'
+import { listTeams } from '../api/teams'
+import { actVeto, getVeto, startVeto } from '../api/veto'
+import { connectMatchRoom } from '../lib/matchChat'
+import { session } from '../lib/session'
+import type { Match, Team, Veto } from '../types'
+
+export default function VetoPage() {
+  const { id } = useParams()
+  const matchId = Number(id)
+  // Read the session once: session.get() returns a fresh object each call, which would
+  // make the loader a new function on every render and loop forever.
+  const [user] = useState(() => session.get())
+  const isAdmin = session.isAdmin()
+
+  const [match, setMatch] = useState<Match | null>(null)
+  const [veto, setVeto] = useState<Veto | null>(null)
+  const [myTeamId, setMyTeamId] = useState<number | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true)
+    try {
+      const result = await getMatch(matchId)
+      setMatch(result.match)
+
+      if (result.match && user) {
+        const teams = await listTeams(result.match.tournamentId)
+        const mine = teams.find((t: Team) => t.captainUserId === user.id)
+        setMyTeamId(mine?.id ?? null)
+      }
+
+      try {
+        const vetoResult = await getVeto(matchId)
+        setVeto(vetoResult.veto)
+      } catch {
+        setVeto(null)
+      }
+    } catch {
+      setMatch(null)
+    } finally {
+      if (!silent) setLoading(false)
+    }
+  }, [matchId, user?.id])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  // Live veto: the other captain's pick lands here without a refresh.
+  useEffect(() => {
+    if (!user) return
+
+    let connection: { stop: () => Promise<void> } | null = null
+    let cancelled = false
+
+    const open = async () => {
+      try {
+        const hub = await connectMatchRoom(matchId, { onVetoChanged: () => void load(true) })
+        if (cancelled) {
+          await hub.stop()
+          return
+        }
+        connection = hub
+      } catch {
+        // Live updates are a bonus; the page still works with a manual refresh.
+      }
+    }
+
+    void open()
+
+    return () => {
+      cancelled = true
+      void connection?.stop()
+    }
+  }, [matchId, user?.id, load])
+
+  async function start() {
+    setBusy(true)
+    setError('')
+    try {
+      await startVeto(matchId)
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not start the veto.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function act(mapId: number) {
+    if (!veto) return
+    setBusy(true)
+    setError('')
+    try {
+      await actVeto(matchId, veto.currentStepNumber, mapId)
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'That action was refused.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-5xl px-5 py-20">
+        <EmptyState title="Loading" hint="Fetching the veto." />
+      </div>
+    )
+  }
+
+  if (!match) {
+    return (
+      <div className="mx-auto max-w-5xl px-5 py-20">
+        <h1 className="text-4xl">Match not found</h1>
+      </div>
+    )
+  }
+
+  const running = veto?.state === 'InProgress'
+  const myTurn = Boolean(running && myTeamId && veto?.currentStepTeamId === myTeamId)
+  const canAct = Boolean(running && (myTurn || isAdmin))
+
+  return (
+    <div className="mx-auto max-w-5xl px-5 py-12">
+      <Link
+        to={`/matches/${match.id}`}
+        className="text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
+      >
+        <span className="mr-2 inline-block h-2 w-2 -translate-y-px rotate-45 border-b border-l border-current" aria-hidden />
+        Back to the match
+      </Link>
+
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <Chip tone="live">Veto</Chip>
+        <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
+          {match.roundName} - BO{match.bestOf}
+        </span>
+      </div>
+
+      <h1 className="mt-4 text-4xl md:text-5xl">
+        {match.teamAName ?? 'TBD'} <span className="text-val-muted">vs</span> {match.teamBName ?? 'TBD'}
+      </h1>
+
+      {!veto && (
+        <Panel className="mt-8 p-6">
+          <p className="text-sm text-val-muted">
+            The veto needs exactly seven active maps. Both captains can start it, or the admin can.
+          </p>
+          <div className="mt-4">
+            <Button disabled={busy} onClick={start}>
+              Start veto
+            </Button>
+          </div>
+          {error && <p className="mt-3 text-sm text-val-red">{error}</p>}
+        </Panel>
+      )}
+
+      {veto && running && (
+        <Panel className="mt-8 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">
+                Step {veto.currentStepNumber} of {veto.totalSteps}
+              </p>
+              <p className="mt-2 font-display text-2xl">
+                {veto.steps[veto.currentStepNumber - 1]?.teamName}{' '}
+                <span className="text-val-red">
+                  {veto.currentStepAction === 'Ban' ? 'bans a map' : 'picks a map'}
+                </span>
+              </p>
+            </div>
+            <Chip tone={myTurn ? 'live' : 'done'}>
+              {myTurn ? 'Your turn' : isAdmin ? 'Admin override' : 'Waiting'}
+            </Chip>
+          </div>
+        </Panel>
+      )}
+
+      {veto && (running || veto.state === 'Completed') && (
+        <div className="mt-8">
+          <SectionTitle
+            label={running ? 'Map pool' : 'Final maps'}
+            title={running ? 'Click a map to act' : 'In play order'}
+          />
+
+          {running ? (
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {veto.availableMaps.map((map) => (
+                <button
+                  key={map.id}
+                  disabled={!canAct || busy}
+                  onClick={() => act(map.id)}
+                  className={[
+                    'cut-tl-br group relative h-24 overflow-hidden border border-line bg-surface/60 text-left transition-all duration-200',
+                    canAct
+                      ? 'hover:-translate-y-0.5 hover:border-val-red'
+                      : 'cursor-not-allowed opacity-60',
+                  ].join(' ')}
+                >
+                  {map.imageUrl && (
+                    <img
+                      src={map.imageUrl}
+                      alt=""
+                      className="absolute inset-0 h-full w-full object-cover opacity-40 transition-opacity duration-200 group-hover:opacity-55"
+                    />
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/60 to-transparent" />
+                  <div className="relative flex h-full flex-col justify-end p-4">
+                    <div className="flex items-end justify-between gap-2">
+                      <span className="font-display text-lg leading-none">{map.name}</span>
+                      <span className="text-[9px] uppercase tracking-[0.2em] text-val-muted">
+                        {veto.currentStepAction === 'Ban' ? 'Ban' : 'Pick'}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="mt-4 space-y-2">
+              {veto.maps.map((map) => (
+                <Panel key={map.mapNumber} className="flex items-center justify-between px-4 py-3">
+                  <div className="flex items-center gap-3">
+                    <span className="font-display text-lg text-val-muted tabular">M{map.mapNumber}</span>
+                    <span className="text-sm">{map.mapName}</span>
+                  </div>
+                  <span className="text-[10px] uppercase tracking-[0.16em] text-val-muted">
+                    {map.sidePickedByTeamId === match.teamAId
+                      ? `${match.teamAName} picks side`
+                      : map.sidePickedByTeamId === match.teamBId
+                        ? `${match.teamBName} picks side`
+                        : 'Side to be picked'}
+                  </span>
+                </Panel>
+              ))}
+            </div>
+          )}
+
+          {error && <p className="mt-4 text-sm text-val-red">{error}</p>}
+        </div>
+      )}
+
+      {veto && (
+        <div className="mt-10">
+          <SectionTitle label="History" title="Every step" />
+          <div className="mt-4 space-y-1.5">
+            {veto.steps.map((step) => (
+              <div
+                key={step.stepNumber}
+                className={[
+                  'flex items-center justify-between border-l-2 px-4 py-2 text-sm',
+                  step.actedAt ? 'border-line text-val-white/80' : 'border-val-red/50 text-val-muted',
+                ].join(' ')}
+              >
+                <div className="flex items-center gap-3">
+                  <span className="font-display text-xs text-val-muted tabular">
+                    {String(step.stepNumber).padStart(2, '0')}
+                  </span>
+                  <span>{step.teamName}</span>
+                  <span
+                    className={step.action === 'Ban' ? 'text-val-red/80' : 'text-val-white/60'}
+                  >
+                    {step.action}
+                  </span>
+                  {step.actedByAdmin && (
+                    <span className="text-[9px] uppercase tracking-[0.2em] text-val-muted">admin</span>
+                  )}
+                </div>
+                <span className={step.mapName ? 'text-val-white' : 'text-val-muted/60'}>
+                  {step.mapName ?? 'waiting'}
+                </span>
+              </div>
+            ))}
           </div>
         </div>
       )}

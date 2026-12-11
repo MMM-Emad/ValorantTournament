@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Field, Panel, SectionTitle } from '../components/ui'
 import { getMatch, enterMapResult, revertResult, setMatchTime } from '../api/matches'
 import { API_URL } from '../lib/api'
-import { connectMatchChat } from '../lib/matchChat'
+import { connectMatchRoom } from '../lib/matchChat'
 import { getChat, sendChat } from '../api/chat'
 import { getVeto, startVeto } from '../api/veto'
 import { session } from '../lib/session'
@@ -75,6 +75,15 @@ export default function MatchPage() {
     void load()
   }, [load])
 
+  const refresh = useCallback(async () => {
+    try {
+      const result = await getMatch(matchId)
+      setMatch(result.match)
+    } catch {
+      // A live refresh is best effort; the page keeps what it already shows.
+    }
+  }, [matchId])
+
   const addMessage = useCallback((message: ChatMessage) => {
     setChat((prev) => {
       if (!prev) return prev
@@ -99,7 +108,11 @@ export default function MatchPage() {
         setChat(messages)
 
         try {
-          const hub = await connectMatchChat(match.id, addMessage)
+          const hub = await connectMatchRoom(match.id, {
+            onMessage: addMessage,
+            // The veto finishing creates the maps, so the page refetches when it moves.
+            onVetoChanged: () => void refresh(),
+          })
           if (cancelled) {
             await hub.stop()
             return
@@ -119,7 +132,7 @@ export default function MatchPage() {
       cancelled = true
       void connection?.stop()
     }
-  }, [match, signedIn, addMessage])
+  }, [match, signedIn, addMessage, refresh])
 
   useEffect(() => {
     chatEnd.current?.scrollIntoView({ block: 'nearest' })

@@ -4,6 +4,7 @@ import { Button, Chip, EmptyState, Panel, SectionTitle } from '../components/ui'
 import { getMatch } from '../api/matches'
 import { listTeams } from '../api/teams'
 import { actVeto, getVeto, startVeto } from '../api/veto'
+import { connectMatchRoom } from '../lib/matchChat'
 import { session } from '../lib/session'
 import type { Match, Team, Veto } from '../types'
 
@@ -22,8 +23,8 @@ export default function VetoPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  const load = useCallback(async () => {
-    setLoading(true)
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true)
     try {
       const result = await getMatch(matchId)
       setMatch(result.match)
@@ -43,13 +44,41 @@ export default function VetoPage() {
     } catch {
       setMatch(null)
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [matchId, user?.id])
 
   useEffect(() => {
     void load()
   }, [load])
+
+  // Live veto: the other captain's pick lands here without a refresh.
+  useEffect(() => {
+    if (!user) return
+
+    let connection: { stop: () => Promise<void> } | null = null
+    let cancelled = false
+
+    const open = async () => {
+      try {
+        const hub = await connectMatchRoom(matchId, { onVetoChanged: () => void load(true) })
+        if (cancelled) {
+          await hub.stop()
+          return
+        }
+        connection = hub
+      } catch {
+        // Live updates are a bonus; the page still works with a manual refresh.
+      }
+    }
+
+    void open()
+
+    return () => {
+      cancelled = true
+      void connection?.stop()
+    }
+  }, [matchId, user?.id, load])
 
   async function start() {
     setBusy(true)
