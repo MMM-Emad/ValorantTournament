@@ -1,13 +1,19 @@
-﻿import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Field, Panel, SectionTitle } from '../components/ui'
 import { getMatch, enterMapResult, revertResult, setMatchTime } from '../api/matches'
+import { API_URL } from '../lib/api'
+import { connectMatchChat } from '../lib/matchChat'
+import { getChat, sendChat } from '../api/chat'
 import { getVeto, startVeto } from '../api/veto'
 import { session } from '../lib/session'
-import type { Match, Veto } from '../types'
+import type { ChatMessage, Match, Veto } from '../types'
 
 const statusTone = (status: Match['status']) =>
   status === 'AwaitingResult' ? 'live' : status === 'Done' || status === 'Forfeit' ? 'soon' : 'done'
+
+// Cloudinary returns a full URL; a locally stored screenshot comes back as /uploads/...
+const imageSrc = (url: string) => (/^https?:\/\//i.test(url) ? url : `${API_URL}${url}`)
 
 const toLocalInput = (value: string | null) => {
   if (!value) return ''
@@ -25,6 +31,11 @@ export default function MatchPage() {
   const [loading, setLoading] = useState(true)
 
   const [mapScores, setMapScores] = useState<Record<number, { a: string; b: string }>>({})
+  const [chat, setChat] = useState<ChatMessage[] | null>(null)
+  const [chatBody, setChatBody] = useState('')
+  const [chatFile, setChatFile] = useState<File | null>(null)
+  const [chatBusy, setChatBusy] = useState(false)
+  const chatEnd = useRef<HTMLDivElement | null>(null)
   const [time, setTime] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -63,6 +74,74 @@ export default function MatchPage() {
   useEffect(() => {
     void load()
   }, [load])
+
+  const addMessage = useCallback((message: ChatMessage) => {
+    setChat((prev) => {
+      if (!prev) return prev
+      if (prev.some((m) => m.id === message.id)) return prev
+      return [...prev, message]
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!match || !signedIn) {
+      setChat(null)
+      return
+    }
+
+    let connection: { stop: () => Promise<void> } | null = null
+    let cancelled = false
+
+    const open = async () => {
+      try {
+        const messages = await getChat(match.id)
+        if (cancelled) return
+        setChat(messages)
+
+        try {
+          const hub = await connectMatchChat(match.id, addMessage)
+          if (cancelled) {
+            await hub.stop()
+            return
+          }
+          connection = hub
+        } catch {
+          // Live updates are a bonus; the messages still load and send without them.
+        }
+      } catch {
+        if (!cancelled) setChat(null)
+      }
+    }
+
+    void open()
+
+    return () => {
+      cancelled = true
+      void connection?.stop()
+    }
+  }, [match, signedIn, addMessage])
+
+  useEffect(() => {
+    chatEnd.current?.scrollIntoView({ block: 'nearest' })
+  }, [chat])
+
+  const submitChat = async () => {
+    if (!match || chatBusy) return
+    if (!chatBody.trim() && !chatFile) return
+
+    setChatBusy(true)
+    setError('')
+    try {
+      const sent = await sendChat(match.id, chatBody, chatFile)
+      addMessage(sent)
+      setChatBody('')
+      setChatFile(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not send that.')
+    } finally {
+      setChatBusy(false)
+    }
+  }
 
   async function run(action: () => Promise<unknown>, done: string) {
     setBusy(true)
@@ -207,6 +286,73 @@ export default function MatchPage() {
 
       {note && <p className="mt-4 text-sm text-val-red">{note}</p>}
       {error && <p className="mt-4 text-sm text-val-red">{error}</p>}
+
+      {chat !== null && (
+        <div className="mt-10 border-t border-line-soft pt-8">
+          <SectionTitle label="Match room" title="Chat and screenshots" />
+
+          <Panel className="mt-4 p-4">
+            {chat.length === 0 ? (
+              <p className="text-xs text-val-muted">
+                Nothing here yet. The captain posts the result screenshot and the admin enters the score.
+              </p>
+            ) : (
+              <div className="max-h-[28rem] space-y-3 overflow-y-auto pr-1">
+                {chat.map((message) => (
+                  <div key={message.id} className="border border-line-soft px-3 py-2">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="font-display text-xs uppercase tracking-[0.16em] text-val-white/80">
+                        {message.senderName}
+                      </span>
+                      <span className="text-[10px] text-val-muted">
+                        {new Date(message.sentAt).toLocaleString()}
+                      </span>
+                    </div>
+                    {message.body && <p className="mt-1 whitespace-pre-wrap text-sm">{message.body}</p>}
+                    {message.imageUrl && (
+                      <a href={imageSrc(message.imageUrl)} target="_blank" rel="noreferrer">
+                        <img
+                          src={imageSrc(message.imageUrl)}
+                          alt="Result screenshot"
+                          className="mt-2 max-h-64 border border-line-soft"
+                        />
+                      </a>
+                    )}
+                  </div>
+                ))}
+                <div ref={chatEnd} />
+              </div>
+            )}
+
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <input
+                value={chatBody}
+                onChange={(e) => setChatBody(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    void submitChat()
+                  }
+                }}
+                placeholder="Party code, map result..."
+                className="min-w-0 flex-1 border border-line bg-ink px-3 py-2 text-sm outline-none placeholder:text-val-muted/60 focus:border-val-red"
+              />
+              <label className="cursor-pointer border border-line px-3 py-2 text-[10px] uppercase tracking-[0.16em] text-val-muted hover:text-val-white">
+                {chatFile ? chatFile.name.slice(0, 18) : 'Screenshot'}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => setChatFile(e.target.files?.[0] ?? null)}
+                />
+              </label>
+              <Button size="sm" disabled={chatBusy || (!chatBody.trim() && !chatFile)} onClick={() => void submitChat()}>
+                Send
+              </Button>
+            </div>
+          </Panel>
+        </div>
+      )}
 
       {isAdmin && (
         <div className="mt-10 border-t border-line-soft pt-8">

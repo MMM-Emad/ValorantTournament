@@ -1,5 +1,6 @@
 ﻿using Microsoft.OpenApi;
 using ValorantTournament.API.Middleware;
+using ValorantTournament.API.Hubs;
 using ValorantTournament.Infrastructure.DependencyInjection;
 
 namespace ValorantTournament.API
@@ -24,6 +25,7 @@ namespace ValorantTournament.API
             });
 
             builder.Services.AddControllers();
+            builder.Services.AddSignalR();
 
             builder.Services.AddSwaggerGen(c =>
             {
@@ -66,6 +68,7 @@ namespace ValorantTournament.API
 
 
             app.MapControllers();
+            app.MapHub<MatchChatHub>("/hubs/match-chat");
 
             app.Run();
         }

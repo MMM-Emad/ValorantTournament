@@ -81,6 +81,21 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
                 };
                 options.Events = new JwtBearerEvents
                 {
+                    // A SignalR client cannot send an Authorization header, so it passes the
+                    // token as access_token on the hub request.
+                    OnMessageReceived = context =>
+                    {
+                        var accessToken = context.Request.Query["access_token"];
+
+                        if (!string.IsNullOrEmpty(accessToken) &&
+                            context.HttpContext.Request.Path.StartsWithSegments("/hubs"))
+                        {
+                            context.Token = accessToken;
+                        }
+
+                        return Task.CompletedTask;
+                    },
+
                     // fires when no token is provided, or the token is invalid/expired
                     OnChallenge = async context =>
                     {
@@ -119,6 +134,7 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
             services.AddScoped<IBracketService, BracketService>();
             services.AddScoped<IMatchService, MatchService>();
             services.AddScoped<IVetoService, VetoService>();
+            services.AddScoped<IMatchChatService, MatchChatService>();
 
             return services;
         }

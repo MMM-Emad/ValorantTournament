@@ -323,3 +323,13 @@ export type VetoResponse = {
   message: string | null
   veto: Veto | null
 }
+
+export type ChatMessage = {
+  id: number
+  senderUserId: string
+  senderName: string
+  type: 'Text' | 'Image' | 'System'
+  body: string | null
+  imageUrl: string | null
+  sentAt: string
+}

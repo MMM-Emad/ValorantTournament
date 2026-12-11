@@ -1,8 +1,12 @@
-﻿# Valorant 5v5 - frontend: per-map result entry
+﻿# Valorant 5v5 - frontend: the match room (chat + screenshots)
 # Put this file in the repo root or in client\ and run it. It targets the client folder
 # automatically when it sees the solution next to it.
-# Writes three files: src/types.ts, src/api/matches.ts, src/pages/MatchPage.tsx
-# Run it together with the backend file (backend-map-results.txt).
+#
+# Run this first, once, in the client folder:
+#     npm install @microsoft/signalr
+#
+# Then run this file and: npm run build
+# Run it together with the backend file (backend-chat.txt).
 
 $ErrorActionPreference = 'Stop'
 
@@ -348,61 +352,88 @@ export type VetoResponse = {
   veto: Veto | null
 }
 
+export type ChatMessage = {
+  id: number
+  senderUserId: string
+  senderName: string
+  type: 'Text' | 'Image' | 'System'
+  body: string | null
+  imageUrl: string | null
+  sentAt: string
+}
+
 '@
 
-Write-Utf8File 'src/api/matches.ts' @'
-import { api } from '../lib/api'
+Write-Utf8File 'src/api/chat.ts' @'
+import { api, API_URL } from '../lib/api'
 import type { ApiEnvelope } from '../lib/api'
-import type { MatchListResponse, MatchResponse, MatchResultLogListResponse } from '../types'
+import type { ChatMessage } from '../types'
 
-export async function listMatches(tournamentId: number) {
-  const { data } = await api.get<ApiEnvelope<MatchListResponse>>(`/api/match/tournament/${tournamentId}`)
-  return data.data.matches
+type ChatResponse = { isSuccess: boolean; message: string; messages: ChatMessage[] }
+type SendResponse = { isSuccess: boolean; message: string; sent: ChatMessage }
+
+export const CHAT_HUB_URL = `${API_URL}/hubs/match-chat`
+
+export async function getChat(matchId: number) {
+  const { data } = await api.get<ApiEnvelope<ChatResponse>>(`/api/match/${matchId}/chat`)
+  return data.data.messages
 }
 
-export async function getMatch(id: number) {
-  const { data } = await api.get<ApiEnvelope<MatchResponse>>(`/api/match/${id}`)
-  return data.data
+export async function sendChat(matchId: number, body: string, image?: File | null) {
+  const form = new FormData()
+  if (body.trim()) form.append('body', body.trim())
+  if (image) form.append('image', image)
+  const { data } = await api.post<ApiEnvelope<SendResponse>>(`/api/match/${matchId}/chat`, form)
+  return data.data.sent
 }
 
-export async function setMatchTime(id: number, scheduledAt: string | null) {
-  const { data } = await api.patch<ApiEnvelope<MatchResponse>>(`/api/match/${id}/time`, { scheduledAt })
-  return data
-}
+'@
 
-export async function enterMapResult(id: number, mapNumber: number, teamAScore: number, teamBScore: number) {
-  const { data } = await api.post<ApiEnvelope<MatchResponse>>(
-    `/api/match/${id}/maps/${mapNumber}/result`,
-    { teamAScore, teamBScore },
-  )
-  return data
-}
+Write-Utf8File 'src/lib/matchChat.ts' @'
+import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr'
+import type { HubConnection } from '@microsoft/signalr'
+import { CHAT_HUB_URL } from '../api/chat'
+import { tokenStore } from './api'
+import type { ChatMessage } from '../types'
 
-export async function revertResult(id: number, reason?: string) {
-  const { data } = await api.post<ApiEnvelope<MatchResponse>>(`/api/match/${id}/result/revert`, {
-    reason: reason || null,
-  })
-  return data
-}
+// The hub only pushes messages; sending goes through the API so the screenshot upload and
+// the captain/admin checks live in one place.
+export async function connectMatchChat(
+  matchId: number,
+  onMessage: (message: ChatMessage) => void,
+): Promise<HubConnection> {
+  const connection = new HubConnectionBuilder()
+    .withUrl(CHAT_HUB_URL, { accessTokenFactory: () => tokenStore.get() ?? '' })
+    .withAutomaticReconnect()
+    .configureLogging(LogLevel.Warning)
+    .build()
 
-export async function getResultLog(id: number) {
-  const { data } = await api.get<ApiEnvelope<MatchResultLogListResponse>>(`/api/match/${id}/result-log`)
-  return data.data.logs
+  connection.on('MessageReceived', onMessage)
+  await connection.start()
+  await connection.invoke('JoinMatch', matchId)
+
+  return connection
 }
 
 '@
 
 Write-Utf8File 'src/pages/MatchPage.tsx' @'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Field, Panel, SectionTitle } from '../components/ui'
 import { getMatch, enterMapResult, revertResult, setMatchTime } from '../api/matches'
+import { API_URL } from '../lib/api'
+import { connectMatchChat } from '../lib/matchChat'
+import { getChat, sendChat } from '../api/chat'
 import { getVeto, startVeto } from '../api/veto'
 import { session } from '../lib/session'
-import type { Match, Veto } from '../types'
+import type { ChatMessage, Match, Veto } from '../types'
 
 const statusTone = (status: Match['status']) =>
   status === 'AwaitingResult' ? 'live' : status === 'Done' || status === 'Forfeit' ? 'soon' : 'done'
+
+// Cloudinary returns a full URL; a locally stored screenshot comes back as /uploads/...
+const imageSrc = (url: string) => (/^https?:\/\//i.test(url) ? url : `${API_URL}${url}`)
 
 const toLocalInput = (value: string | null) => {
   if (!value) return ''
@@ -420,6 +451,11 @@ export default function MatchPage() {
   const [loading, setLoading] = useState(true)
 
   const [mapScores, setMapScores] = useState<Record<number, { a: string; b: string }>>({})
+  const [chat, setChat] = useState<ChatMessage[] | null>(null)
+  const [chatBody, setChatBody] = useState('')
+  const [chatFile, setChatFile] = useState<File | null>(null)
+  const [chatBusy, setChatBusy] = useState(false)
+  const chatEnd = useRef<HTMLDivElement | null>(null)
   const [time, setTime] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -458,6 +494,74 @@ export default function MatchPage() {
   useEffect(() => {
     void load()
   }, [load])
+
+  const addMessage = useCallback((message: ChatMessage) => {
+    setChat((prev) => {
+      if (!prev) return prev
+      if (prev.some((m) => m.id === message.id)) return prev
+      return [...prev, message]
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!match || !signedIn) {
+      setChat(null)
+      return
+    }
+
+    let connection: { stop: () => Promise<void> } | null = null
+    let cancelled = false
+
+    const open = async () => {
+      try {
+        const messages = await getChat(match.id)
+        if (cancelled) return
+        setChat(messages)
+
+        try {
+          const hub = await connectMatchChat(match.id, addMessage)
+          if (cancelled) {
+            await hub.stop()
+            return
+          }
+          connection = hub
+        } catch {
+          // Live updates are a bonus; the messages still load and send without them.
+        }
+      } catch {
+        if (!cancelled) setChat(null)
+      }
+    }
+
+    void open()
+
+    return () => {
+      cancelled = true
+      void connection?.stop()
+    }
+  }, [match, signedIn, addMessage])
+
+  useEffect(() => {
+    chatEnd.current?.scrollIntoView({ block: 'nearest' })
+  }, [chat])
+
+  const submitChat = async () => {
+    if (!match || chatBusy) return
+    if (!chatBody.trim() && !chatFile) return
+
+    setChatBusy(true)
+    setError('')
+    try {
+      const sent = await sendChat(match.id, chatBody, chatFile)
+      addMessage(sent)
+      setChatBody('')
+      setChatFile(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not send that.')
+    } finally {
+      setChatBusy(false)
+    }
+  }
 
   async function run(action: () => Promise<unknown>, done: string) {
     setBusy(true)
@@ -602,6 +706,73 @@ export default function MatchPage() {
 
       {note && <p className="mt-4 text-sm text-val-red">{note}</p>}
       {error && <p className="mt-4 text-sm text-val-red">{error}</p>}
+
+      {chat !== null && (
+        <div className="mt-10 border-t border-line-soft pt-8">
+          <SectionTitle label="Match room" title="Chat and screenshots" />
+
+          <Panel className="mt-4 p-4">
+            {chat.length === 0 ? (
+              <p className="text-xs text-val-muted">
+                Nothing here yet. The captain posts the result screenshot and the admin enters the score.
+              </p>
+            ) : (
+              <div className="max-h-[28rem] space-y-3 overflow-y-auto pr-1">
+                {chat.map((message) => (
+                  <div key={message.id} className="border border-line-soft px-3 py-2">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="font-display text-xs uppercase tracking-[0.16em] text-val-white/80">
+                        {message.senderName}
+                      </span>
+                      <span className="text-[10px] text-val-muted">
+                        {new Date(message.sentAt).toLocaleString()}
+                      </span>
+                    </div>
+                    {message.body && <p className="mt-1 whitespace-pre-wrap text-sm">{message.body}</p>}
+                    {message.imageUrl && (
+                      <a href={imageSrc(message.imageUrl)} target="_blank" rel="noreferrer">
+                        <img
+                          src={imageSrc(message.imageUrl)}
+                          alt="Result screenshot"
+                          className="mt-2 max-h-64 border border-line-soft"
+                        />
+                      </a>
+                    )}
+                  </div>
+                ))}
+                <div ref={chatEnd} />
+              </div>
+            )}
+
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <input
+                value={chatBody}
+                onChange={(e) => setChatBody(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    void submitChat()
+                  }
+                }}
+                placeholder="Party code, map result..."
+                className="min-w-0 flex-1 border border-line bg-ink px-3 py-2 text-sm outline-none placeholder:text-val-muted/60 focus:border-val-red"
+              />
+              <label className="cursor-pointer border border-line px-3 py-2 text-[10px] uppercase tracking-[0.16em] text-val-muted hover:text-val-white">
+                {chatFile ? chatFile.name.slice(0, 18) : 'Screenshot'}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => setChatFile(e.target.files?.[0] ?? null)}
+                />
+              </label>
+              <Button size="sm" disabled={chatBusy || (!chatBody.trim() && !chatFile)} onClick={() => void submitChat()}>
+                Send
+              </Button>
+            </div>
+          </Panel>
+        </div>
+      )}
 
       {isAdmin && (
         <div className="mt-10 border-t border-line-soft pt-8">
