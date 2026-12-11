@@ -232,6 +232,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Message = "A later match has already been played. Revert that result first."
                 };
 
+            foreach (var playedMap in await _context.MatchMaps.Where(m => m.MatchId == match.Id).ToListAsync())
+            {
+                playedMap.TeamAScore = null;
+                playedMap.TeamBScore = null;
+                playedMap.WinnerTeamId = null;
+                playedMap.ResultEnteredByAdminId = null;
+                playedMap.ResultEnteredAt = null;
+            }
+
             var winnerId = match.WinnerTeamId;
             var loserId = winnerId == match.TeamAId ? match.TeamBId : match.TeamAId;
 
