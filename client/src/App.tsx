@@ -11,6 +11,8 @@ import ResetPasswordPage from './pages/ResetPasswordPage'
 import TournamentsPage from './pages/TournamentsPage'
 import TeamPage from './pages/TeamPage'
 import TournamentDetailPage from './pages/TournamentDetailPage'
+import MatchPage from './pages/MatchPage'
+import VetoPage from './pages/VetoPage'
 import TournamentsAdminPage from './pages/admin/TournamentsAdminPage'
 import MapsPage from './pages/admin/MapsPage'
 import AdminsPage from './pages/admin/AdminsPage'
@@ -22,6 +24,16 @@ export default function App() {
         <Route index element={<HomePage />} />
         <Route path="tournaments" element={<TournamentsPage />} />
         <Route path="tournaments/:slug" element={<TournamentDetailPage />} />
+        <Route path="matches/:id" element={<MatchPage />} />
+
+        <Route
+          path="matches/:id/veto"
+          element={
+            <ProtectedRoute>
+              <VetoPage />
+            </ProtectedRoute>
+          }
+        />
 
         <Route
           path="team"

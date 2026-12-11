@@ -1,0 +1,538 @@
+﻿using Microsoft.EntityFrameworkCore;
+using ValorantTournament.Application.DTOs.BracketDTOs;
+using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
+using ValorantTournament.Domain.Entites;
+using ValorantTournament.Domain.Enums;
+using ValorantTournament.Infrastructure.Persistence;
+
+namespace ValorantTournament.Infrastructure.Services.EntitiesServices
+{
+    public class BracketService : IBracketService
+    {
+        private readonly AppDbContext _context;
+
+        public BracketService(AppDbContext context)
+        {
+            _context = context;
+        }
+
+        public async Task<BracketResponseDTO> GetAsync(int tournamentId)
+        {
+            var tournament = await _context.Tournaments
+                .AsNoTracking()
+                .FirstOrDefaultAsync(t => t.Id == tournamentId);
+
+            if (tournament is null)
+                return new BracketResponseDTO { IsSuccess = false, Message = "Tournament not found." };
+
+            var rounds = await _context.Rounds
+                .AsNoTracking()
+                .Where(r => r.TournamentId == tournamentId)
+                .OrderBy(r => r.IsLowerBracket)
+                .ThenBy(r => r.RoundNumber)
+                .ToListAsync();
+
+            var matches = await _context.Matches
+                .AsNoTracking()
+                .Include(m => m.Maps)
+                .Include(m => m.Tournament)
+                .Where(m => m.TournamentId == tournamentId)
+                .OrderBy(m => m.PositionInRound)
+                .ToListAsync();
+
+            var teamNames = await _context.Teams
+                .AsNoTracking()
+                .Where(t => t.TournamentId == tournamentId)
+                .ToDictionaryAsync(t => t.Id, t => t.Name);
+
+            var logs = await _context.MatchResultLogs
+                .AsNoTracking()
+                .Where(l => l.Match!.TournamentId == tournamentId)
+                .ToListAsync();
+
+            return new BracketResponseDTO
+            {
+                IsSuccess = true,
+                Message = rounds.Count == 0 ? "Bracket has not been generated yet." : "Bracket loaded.",
+                Bracket = BuildDTO(tournament, rounds, matches, teamNames, MatchMapper.LatestScores(logs))
+            };
+        }
+
+        public async Task<BracketResponseDTO> GenerateAsync(int tournamentId, GenerateBracketDTO generateBracketDTO)
+        {
+            var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId);
+            if (tournament is null)
+                return new BracketResponseDTO { IsSuccess = false, Message = "Tournament not found." };
+
+            if (tournament.Status == TournamentStatus.Finished)
+                return new BracketResponseDTO { IsSuccess = false, Message = "This tournament is already finished." };
+
+            var existingRounds = await _context.Rounds
+                .Where(r => r.TournamentId == tournamentId)
+                .ToListAsync();
+
+            if (existingRounds.Count > 0)
+            {
+                if (!generateBracketDTO.Regenerate)
+                    return new BracketResponseDTO { IsSuccess = false, Message = "The bracket has already been generated." };
+
+                var anyPlayed = await _context.Matches.AnyAsync(m =>
+                    m.TournamentId == tournamentId &&
+                    (m.Status == MatchStatus.Done || m.Status == MatchStatus.Forfeit));
+
+                if (anyPlayed)
+                    return new BracketResponseDTO
+                    {
+                        IsSuccess = false,
+                        Message = "A match has already been played, so the bracket can no longer be redrawn."
+                    };
+
+                _context.Rounds.RemoveRange(existingRounds);
+                await _context.SaveChangesAsync();
+            }
+
+            var teamIds = await _context.Teams
+                .Where(t => t.TournamentId == tournamentId && t.Status == TeamStatus.Registered)
+                .Select(t => t.Id)
+                .ToListAsync();
+
+            if (teamIds.Count < 2)
+                return new BracketResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "At least two registered teams are needed to draw a bracket."
+                };
+
+            var random = Random.Shared;
+            var shuffled = teamIds.OrderBy(_ => random.Next()).ToList();
+
+            int size = 2;
+            while (size < shuffled.Count) size *= 2;
+
+            int upperRoundCount = 0;
+            for (int teams = size; teams >= 2; teams /= 2) upperRoundCount++;
+
+            bool hasLower = tournament.HasLowerBracket && size >= 4;
+
+            var upperRounds = new List<(Round Round, List<Match> Matches)>();
+            var lowerRounds = new List<(Round Round, List<Match> Matches, bool IsMixed)>();
+            var lowerFedFromUpperRound = new List<int>();
+
+            // ---- upper bracket rounds ----
+            int teamsLeft = size;
+            for (int number = 1; number <= upperRoundCount; number++)
+            {
+                bool isFinal = teamsLeft == 2;
+                var round = new Round
+                {
+                    TournamentId = tournamentId,
+                    RoundNumber = number,
+                    IsLowerBracket = false,
+                    Name = UpperRoundName(teamsLeft, isFinal, hasLower),
+                    BestOf = BestOfFor(teamsLeft, isFinal, hasLower, false)
+                };
+
+                _context.Rounds.Add(round);
+                await _context.SaveChangesAsync();
+
+                var roundMatches = new List<Match>();
+                int matchCount = teamsLeft / 2;
+                for (int position = 1; position <= matchCount; position++)
+                {
+                    var match = new Match
+                    {
+                        TournamentId = tournamentId,
+                        RoundId = round.Id,
+                        PositionInRound = position,
+                        BestOf = round.BestOf,
+                        Status = MatchStatus.Scheduled
+                    };
+                    _context.Matches.Add(match);
+                    roundMatches.Add(match);
+                }
+                await _context.SaveChangesAsync();
+
+                upperRounds.Add((round, roundMatches));
+                teamsLeft /= 2;
+            }
+
+            // ---- lower bracket rounds ----
+            if (hasLower)
+            {
+                int lowerNumber = 1;
+                int previousCount = size / 4;
+
+                var firstRound = new Round
+                {
+                    TournamentId = tournamentId,
+                    RoundNumber = lowerNumber,
+                    IsLowerBracket = true,
+                    Name = "Lower Round 1",
+                    BestOf = 1
+                };
+                _context.Rounds.Add(firstRound);
+                await _context.SaveChangesAsync();
+
+                var firstMatches = new List<Match>();
+                for (int position = 1; position <= previousCount; position++)
+                {
+                    var match = new Match
+                    {
+                        TournamentId = tournamentId,
+                        RoundId = firstRound.Id,
+                        PositionInRound = position,
+                        BestOf = 1,
+                        Status = MatchStatus.Scheduled
+                    };
+                    _context.Matches.Add(match);
+                    firstMatches.Add(match);
+                }
+                await _context.SaveChangesAsync();
+                lowerRounds.Add((firstRound, firstMatches, false));
+                lowerFedFromUpperRound.Add(0);
+
+                int upperRoundNumber = 2;
+                bool mixed = true;
+
+                while (true)
+                {
+                    lowerNumber++;
+                    int count = mixed ? previousCount : previousCount / 2;
+                    bool isLowerFinal = mixed && upperRoundNumber == upperRoundCount;
+
+                    var round = new Round
+                    {
+                        TournamentId = tournamentId,
+                        RoundNumber = lowerNumber,
+                        IsLowerBracket = true,
+                        Name = isLowerFinal ? "Lower Final" : $"Lower Round {lowerNumber}",
+                        BestOf = isLowerFinal ? 3 : 1
+                    };
+                    _context.Rounds.Add(round);
+                    await _context.SaveChangesAsync();
+
+                    var roundMatches = new List<Match>();
+                    for (int position = 1; position <= count; position++)
+                    {
+                        var match = new Match
+                        {
+                            TournamentId = tournamentId,
+                            RoundId = round.Id,
+                            PositionInRound = position,
+                            BestOf = round.BestOf,
+                            Status = MatchStatus.Scheduled
+                        };
+                        _context.Matches.Add(match);
+                        roundMatches.Add(match);
+                    }
+                    await _context.SaveChangesAsync();
+                    lowerRounds.Add((round, roundMatches, mixed));
+                    lowerFedFromUpperRound.Add(mixed ? upperRoundNumber : 0);
+
+                    if (isLowerFinal)
+                        break;
+
+                    previousCount = count;
+                    if (mixed) { upperRoundNumber++; mixed = false; }
+                    else mixed = true;
+                }
+            }
+
+            // ---- grand final ----
+            Match? grandFinal = null;
+            if (hasLower)
+            {
+                var finalRound = new Round
+                {
+                    TournamentId = tournamentId,
+                    RoundNumber = 1,
+                    IsLowerBracket = false,
+                    Name = "Grand Final",
+                    BestOf = 5
+                };
+                _context.Rounds.Add(finalRound);
+                await _context.SaveChangesAsync();
+
+                grandFinal = new Match
+                {
+                    TournamentId = tournamentId,
+                    RoundId = finalRound.Id,
+                    PositionInRound = 1,
+                    BestOf = 5,
+                    Status = MatchStatus.Scheduled
+                };
+                _context.Matches.Add(grandFinal);
+                await _context.SaveChangesAsync();
+            }
+
+            // ---- seed the first upper round ----
+            var firstUpper = upperRounds[0].Matches;
+            int byes = size - shuffled.Count;
+            var byeSlots = Enumerable.Range(0, firstUpper.Count)
+                .OrderBy(_ => random.Next())
+                .Take(byes)
+                .ToHashSet();
+
+            var pool = new Queue<int>(shuffled);
+            for (int i = 0; i < firstUpper.Count; i++)
+            {
+                var match = firstUpper[i];
+                if (pool.Count > 0) match.TeamAId = pool.Dequeue();
+                if (!byeSlots.Contains(i) && pool.Count > 0) match.TeamBId = pool.Dequeue();
+            }
+
+            // ---- wire winners and losers forward ----
+            for (int r = 0; r < upperRounds.Count; r++)
+            {
+                var matches = upperRounds[r].Matches;
+                for (int m = 0; m < matches.Count; m++)
+                {
+                    var match = matches[m];
+
+                    if (r + 1 < upperRounds.Count)
+                        match.NextMatchId = upperRounds[r + 1].Matches[m / 2].Id;
+                    else if (grandFinal is not null)
+                        match.NextMatchId = grandFinal.Id;
+
+                    if (!hasLower) continue;
+
+                    if (r == 0)
+                    {
+                        match.LoserNextMatchId = lowerRounds[0].Matches[m / 2].Id;
+                    }
+                    else if (r + 1 < upperRounds.Count)
+                    {
+                        int targetIndex = lowerFedFromUpperRound.IndexOf(r + 1);
+                        match.LoserNextMatchId = lowerRounds[targetIndex].Matches[m].Id;
+                    }
+                    else
+                    {
+                        match.LoserNextMatchId = lowerRounds[^1].Matches[0].Id;
+                    }
+                }
+            }
+
+            for (int k = 0; k < lowerRounds.Count; k++)
+            {
+                var matches = lowerRounds[k].Matches;
+                for (int m = 0; m < matches.Count; m++)
+                {
+                    var match = matches[m];
+                    if (k + 1 < lowerRounds.Count)
+                    {
+                        int nextIndex = lowerRounds[k + 1].IsMixed ? m : m / 2;
+                        match.NextMatchId = lowerRounds[k + 1].Matches[nextIndex].Id;
+                    }
+                    else if (grandFinal is not null)
+                    {
+                        match.NextMatchId = grandFinal.Id;
+                    }
+                }
+            }
+
+            await _context.SaveChangesAsync();
+
+            // ---- resolve the first round byes ----
+            await BracketResolver.ResolveAsync(_context, tournamentId);
+
+            tournament.BracketGeneratedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+
+            var allRounds = await _context.Rounds
+                .AsNoTracking()
+                .Where(r => r.TournamentId == tournamentId)
+                .OrderBy(r => r.IsLowerBracket)
+                .ThenBy(r => r.RoundNumber)
+                .ToListAsync();
+
+            var allMatches = await _context.Matches
+                .AsNoTracking()
+                .Include(m => m.Maps)
+                .Include(m => m.Tournament)
+                .Where(m => m.TournamentId == tournamentId)
+                .OrderBy(m => m.PositionInRound)
+                .ToListAsync();
+
+            var teamNames = await _context.Teams
+                .AsNoTracking()
+                .Where(t => t.TournamentId == tournamentId)
+                .ToDictionaryAsync(t => t.Id, t => t.Name);
+
+            var logs = await _context.MatchResultLogs
+                .AsNoTracking()
+                .Where(l => l.Match!.TournamentId == tournamentId)
+                .ToListAsync();
+
+            return new BracketResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Bracket generated.",
+                Bracket = BuildDTO(tournament, allRounds, allMatches, teamNames, MatchMapper.LatestScores(logs))
+            };
+        }
+
+        public async Task<BracketResponseDTO> SetRoundTimeAsync(int roundId, SetRoundTimeDTO setRoundTimeDTO)
+        {
+            var round = await _context.Rounds.FirstOrDefaultAsync(r => r.Id == roundId);
+            if (round is null)
+                return new BracketResponseDTO { IsSuccess = false, Message = "Round not found." };
+
+            round.ScheduledAt = setRoundTimeDTO.ScheduledAt;
+            await _context.SaveChangesAsync();
+
+            return await GetAsync(round.TournamentId);
+        }
+
+        public async Task<StandingsResponseDTO> GetStandingsAsync(int tournamentId)
+        {
+            var tournament = await _context.Tournaments
+                .AsNoTracking()
+                .FirstOrDefaultAsync(t => t.Id == tournamentId);
+
+            if (tournament is null)
+                return new StandingsResponseDTO { IsSuccess = false, Message = "Tournament not found." };
+
+            var teams = await _context.Teams
+                .AsNoTracking()
+                .Where(t => t.TournamentId == tournamentId)
+                .OrderBy(t => t.Name)
+                .ToListAsync();
+
+            var matches = await _context.Matches
+                .AsNoTracking()
+                .Where(m => m.TournamentId == tournamentId)
+                .ToListAsync();
+
+            var logs = await _context.MatchResultLogs
+                .AsNoTracking()
+                .Where(l => l.Match!.TournamentId == tournamentId)
+                .ToListAsync();
+
+            var scores = MatchMapper.LatestScores(logs);
+            var rows = teams.ToDictionary(t => t.Id, t => new StandingRowDTO
+            {
+                TeamId = t.Id,
+                TeamName = t.Name,
+                Status = t.Status.ToString()
+            });
+
+            foreach (var match in matches)
+            {
+                if (match.Status is not (MatchStatus.Done or MatchStatus.Forfeit)) continue;
+                if (match.WinnerTeamId is null || match.TeamAId is null || match.TeamBId is null) continue;
+
+                var loserId = match.WinnerTeamId == match.TeamAId ? match.TeamBId.Value : match.TeamAId.Value;
+
+                if (rows.TryGetValue(match.WinnerTeamId.Value, out var winner))
+                {
+                    winner.Played++;
+                    winner.Wins++;
+                }
+                if (rows.TryGetValue(loserId, out var loser))
+                {
+                    loser.Played++;
+                    loser.Losses++;
+                }
+
+                if (scores.TryGetValue(match.Id, out var score))
+                {
+                    bool winnerIsTeamA = match.WinnerTeamId == match.TeamAId;
+                    int winnerMaps = winnerIsTeamA ? score.TeamAScore : score.TeamBScore;
+                    int loserMaps = winnerIsTeamA ? score.TeamBScore : score.TeamAScore;
+
+                    if (rows.TryGetValue(match.WinnerTeamId.Value, out var w))
+                    {
+                        w.MapWins += winnerMaps;
+                        w.MapLosses += loserMaps;
+                    }
+                    if (rows.TryGetValue(loserId, out var l))
+                    {
+                        l.MapWins += loserMaps;
+                        l.MapLosses += winnerMaps;
+                    }
+                }
+            }
+
+            foreach (var row in rows.Values)
+                row.MapDiff = row.MapWins - row.MapLosses;
+
+            return new StandingsResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Standings loaded.",
+                Standings = rows.Values
+                    .OrderByDescending(r => r.Wins)
+                    .ThenByDescending(r => r.MapDiff)
+                    .ThenBy(r => r.TeamName)
+                    .ToList()
+            };
+        }
+
+        private static string UpperRoundName(int teamsLeft, bool isFinal, bool hasLower) => teamsLeft switch
+        {
+            2 => hasLower ? "Winners Final" : "Final",
+            4 => "Semifinals",
+            8 => "Quarterfinals",
+            16 => "Round of 16",
+            32 => "Round of 32",
+            _ => $"Round of {teamsLeft}"
+        };
+
+        private static int BestOfFor(int teamsLeft, bool isFinal, bool hasLower, bool isLowerBracket)
+        {
+            if (isLowerBracket) return isFinal ? 3 : 1;
+            if (isFinal) return hasLower ? 3 : 5;
+            if (teamsLeft <= 4) return 3;
+            return 1;
+        }
+
+        private static BracketDTO BuildDTO(
+            Tournament tournament,
+            List<Round> rounds,
+            List<Match> matches,
+            Dictionary<int, string> teamNames,
+            Dictionary<int, (int TeamAScore, int TeamBScore)> scores)
+        {
+            var locked = MatchMapper.LockedMatches(matches);
+
+            var roundDtos = rounds.Select(r => new BracketRoundDTO
+            {
+                Id = r.Id,
+                RoundNumber = r.RoundNumber,
+                Name = r.Name,
+                IsLowerBracket = r.IsLowerBracket,
+                BestOf = r.BestOf,
+                ScheduledAt = r.ScheduledAt,
+                Matches = matches
+                    .Where(m => m.RoundId == r.Id)
+                    .OrderBy(m => m.PositionInRound)
+                    .Select(m => MatchMapper.ToDTO(m, teamNames, scores, locked))
+                    .ToList()
+            }).ToList();
+
+            // Only a double-elimination bracket has a grand final of its own. In single
+            // elimination the last upper round is just the final.
+            bool hasLower = rounds.Any(r => r.IsLowerBracket);
+            var grandFinalRound = hasLower
+                ? rounds.FirstOrDefault(r => !r.IsLowerBracket && r.Name == "Grand Final")
+                : null;
+
+            return new BracketDTO
+            {
+                TournamentId = tournament.Id,
+                TournamentName = tournament.Name,
+                HasLowerBracket = hasLower,
+                BracketGeneratedAt = tournament.BracketGeneratedAt,
+                TeamCount = teamNames.Count,
+                UpperBracket = roundDtos
+                    .Where(r => !r.IsLowerBracket && (grandFinalRound is null || r.Id != grandFinalRound.Id))
+                    .ToList(),
+                LowerBracket = roundDtos.Where(r => r.IsLowerBracket).ToList(),
+                GrandFinal = grandFinalRound is null
+                    ? null
+                    : roundDtos.First(r => r.Id == grandFinalRound.Id).Matches.FirstOrDefault()
+            };
+        }
+    }
+
+}

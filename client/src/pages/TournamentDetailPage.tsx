@@ -1,13 +1,15 @@
 ﻿import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Panel, SectionTitle } from '../components/ui'
+import BracketView from '../components/BracketView'
 import { formatDate, formatOf } from '../components/TournamentCard'
 import { getTournamentBySlug } from '../api/tournaments'
 import { listTeams } from '../api/teams'
+import { generateBracket, getBracket, getStandings } from '../api/bracket'
 import { session } from '../lib/session'
-import type { Team, Tournament } from '../types'
+import type { Bracket, StandingRow, Team, Tournament } from '../types'
 
-const tabs = ['Overview', 'Teams'] as const
+const tabs = ['Overview', 'Bracket', 'Teams'] as const
 
 type Tab = (typeof tabs)[number]
 
@@ -23,7 +25,11 @@ export default function TournamentDetailPage() {
 
   const [tournament, setTournament] = useState<Tournament | null>(null)
   const [teams, setTeams] = useState<Team[]>([])
+  const [bracket, setBracket] = useState<Bracket | null>(null)
+  const [standings, setStandings] = useState<StandingRow[]>([])
   const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [bracketError, setBracketError] = useState('')
 
   useEffect(() => {
     let alive = true
@@ -35,6 +41,12 @@ export default function TournamentDetailPage() {
         if (found) {
           const list = await listTeams(found.id)
           if (alive) setTeams(list)
+
+          const drawn = await getBracket(found.id).catch(() => null)
+          if (alive) setBracket(drawn?.bracket ?? null)
+
+          const rows = await getStandings(found.id).catch(() => [])
+          if (alive) setStandings(rows)
         }
       })
       .catch(() => undefined)
@@ -69,6 +81,7 @@ export default function TournamentDetailPage() {
   }
 
   const signedIn = Boolean(session.get())
+  const isAdmin = session.isAdmin()
   const hue = [352, 196, 268, 32][tournament.id % 4]
 
   return (
@@ -190,6 +203,106 @@ export default function TournamentDetailPage() {
                   </ul>
                 </Panel>
               </div>
+            </div>
+          )}
+
+          {tab === 'Bracket' && (
+            <div className="space-y-10">
+              {bracketError && <p className="text-sm text-val-red">{bracketError}</p>}
+
+              {!bracket || bracket.upperBracket.length === 0 ? (
+                <div className="space-y-4">
+                  <EmptyState
+                    title="Not drawn yet"
+                    hint="The bracket is drawn at random once registration closes."
+                  />
+                  {isAdmin && (
+                    <Button
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true)
+                        setBracketError('')
+                        try {
+                          await generateBracket(tournament.id, false)
+                          const fresh = await getBracket(tournament.id)
+                          setBracket(fresh.bracket)
+                        } catch (e) {
+                          setBracketError(e instanceof Error ? e.message : 'Could not draw the bracket.')
+                        } finally {
+                          setBusy(false)
+                        }
+                      }}
+                    >
+                      Draw the bracket
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {isAdmin && (
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={async () => {
+                          if (!window.confirm('Redraw the whole bracket? This only works while no match has been played.')) return
+                          setBusy(true)
+                          setBracketError('')
+                          try {
+                            await generateBracket(tournament.id, true)
+                            const fresh = await getBracket(tournament.id)
+                            setBracket(fresh.bracket)
+                          } catch (e) {
+                            setBracketError(e instanceof Error ? e.message : 'Could not redraw the bracket.')
+                          } finally {
+                            setBusy(false)
+                          }
+                        }}
+                      >
+                        Redraw
+                      </Button>
+                      <span className="text-xs text-val-muted">
+                        Redrawing is refused once a match has been played.
+                      </span>
+                    </div>
+                  )}
+
+                  <BracketView bracket={bracket} />
+                </>
+              )}
+
+              {standings.length > 0 && (
+                <div>
+                  <SectionTitle label="Standings" title="From confirmed results" />
+                  <Panel className="mt-4 overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-line-soft text-left text-[10px] uppercase tracking-[0.2em] text-val-muted">
+                          <th className="px-4 py-3">Team</th>
+                          <th className="px-3 py-3 text-center">P</th>
+                          <th className="px-3 py-3 text-center">W</th>
+                          <th className="px-3 py-3 text-center">L</th>
+                          <th className="px-3 py-3 text-center">Maps</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {standings.map((row) => (
+                          <tr key={row.teamId} className="border-b border-line-soft/60 last:border-0">
+                            <td className="px-4 py-3">{row.teamName}</td>
+                            <td className="px-3 py-3 text-center tabular text-val-muted">{row.played}</td>
+                            <td className="px-3 py-3 text-center tabular">{row.wins}</td>
+                            <td className="px-3 py-3 text-center tabular text-val-muted">{row.losses}</td>
+                            <td className="px-3 py-3 text-center tabular text-val-muted">
+                              {row.mapWins}-{row.mapLosses}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </Panel>
+                </div>
+              )}
             </div>
           )}
 

@@ -420,6 +420,9 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.Property<int>("RoundNumber")
                         .HasColumnType("int");
 
+                    b.Property<DateTime?>("ScheduledAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<int>("TournamentId")
                         .HasColumnType("int");
 
@@ -665,6 +668,9 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     b.Property<DateTime?>("ActedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("ActedByAdminId")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<int>("Action")
                         .HasColumnType("int");

@@ -21,6 +21,9 @@ namespace ValorantTournament.Domain.Entites
 
         public bool IsLowerBracket { get; set; }
 
+        // Default time for every match in this round. A single match can override it.
+        public DateTime? ScheduledAt { get; set; }
+
         public List<Match> Matches { get; set; } = new List<Match>();
     }
 }

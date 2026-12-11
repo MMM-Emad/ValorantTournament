@@ -158,3 +158,163 @@ export type InviteResult = {
   message: string | null
   invite: Invite | null
 }
+
+export type MatchStatus = 'Scheduled' | 'AwaitingResult' | 'Done' | 'Bye' | 'Forfeit'
+
+export type MatchMap = {
+  mapNumber: number
+  mapId: number
+  mapName: string
+  sidePickedByTeamId: number | null
+  winnerTeamId: number | null
+}
+
+export type Match = {
+  id: number
+  tournamentId: number
+  tournamentName: string
+  roundId: number
+  roundName: string
+  roundNumber: number
+  isLowerBracket: boolean
+  positionInRound: number
+  bestOf: number
+  teamAId: number | null
+  teamAName: string | null
+  teamBId: number | null
+  teamBName: string | null
+  scheduledAt: string | null
+  status: MatchStatus
+  winnerTeamId: number | null
+  winnerName: string | null
+  teamAScore: number
+  teamBScore: number
+  nextMatchId: number | null
+  loserNextMatchId: number | null
+  confirmedAt: string | null
+  resultLocked: boolean
+  maps: MatchMap[]
+}
+
+export type BracketRound = {
+  id: number
+  roundNumber: number
+  name: string
+  isLowerBracket: boolean
+  bestOf: number
+  scheduledAt: string | null
+  matches: Match[]
+}
+
+export type Bracket = {
+  tournamentId: number
+  tournamentName: string
+  hasLowerBracket: boolean
+  bracketGeneratedAt: string | null
+  teamCount: number
+  upperBracket: BracketRound[]
+  lowerBracket: BracketRound[]
+  grandFinal: Match | null
+}
+
+export type BracketResponse = {
+  isSuccess: boolean
+  message: string | null
+  bracket: Bracket | null
+}
+
+export type MatchListResponse = {
+  isSuccess: boolean
+  message: string | null
+  matches: Match[]
+}
+
+export type MatchResponse = {
+  isSuccess: boolean
+  message: string | null
+  match: Match | null
+}
+
+export type StandingRow = {
+  teamId: number
+  teamName: string
+  played: number
+  wins: number
+  losses: number
+  mapWins: number
+  mapLosses: number
+  mapDiff: number
+  status: string
+}
+
+export type StandingsResponse = {
+  isSuccess: boolean
+  message: string | null
+  standings: StandingRow[]
+}
+
+export type MatchResultLog = {
+  id: number
+  teamAScore: number
+  teamBScore: number
+  winnerTeamId: number | null
+  screenshotUrl: string | null
+  enteredByAdminId: string
+  createdAt: string
+}
+
+export type MatchResultLogListResponse = {
+  isSuccess: boolean
+  message: string | null
+  logs: MatchResultLog[]
+}
+
+export type VetoMap = {
+  id: number
+  name: string
+  imageUrl: string
+}
+
+export type VetoStep = {
+  stepNumber: number
+  teamId: number
+  teamName: string
+  action: 'Ban' | 'Pick'
+  mapId: number | null
+  mapName: string | null
+  actedAt: string | null
+  actedByAdmin: boolean
+}
+
+export type VetoMapResult = {
+  mapNumber: number
+  mapId: number
+  mapName: string
+  sidePickedByTeamId: number | null
+}
+
+export type Veto = {
+  id: number
+  matchId: number
+  bestOf: number
+  state: 'Pending' | 'InProgress' | 'Completed' | 'Cancelled'
+  firstPickTeamId: number
+  firstPickTeamName: string
+  otherTeamId: number
+  otherTeamName: string
+  currentStepNumber: number
+  totalSteps: number
+  currentStepTeamId: number | null
+  currentStepAction: 'Ban' | 'Pick' | null
+  startedAt: string
+  completedAt: string | null
+  steps: VetoStep[]
+  availableMaps: VetoMap[]
+  maps: VetoMapResult[]
+}
+
+export type VetoResponse = {
+  isSuccess: boolean
+  message: string | null
+  veto: Veto | null
+}

@@ -1,0 +1,303 @@
+﻿import { useCallback, useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { Button, Chip, EmptyState, Field, Panel, SectionTitle } from '../components/ui'
+import { getMatch, enterResult, revertResult, setMatchTime } from '../api/matches'
+import { getVeto, startVeto } from '../api/veto'
+import { session } from '../lib/session'
+import type { Match, Veto } from '../types'
+
+const statusTone = (status: Match['status']) =>
+  status === 'AwaitingResult' ? 'live' : status === 'Done' || status === 'Forfeit' ? 'soon' : 'done'
+
+const toLocalInput = (value: string | null) => {
+  if (!value) return ''
+  const d = new Date(value)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+export default function MatchPage() {
+  const { id } = useParams()
+  const matchId = Number(id)
+
+  const [match, setMatch] = useState<Match | null>(null)
+  const [veto, setVeto] = useState<Veto | null>(null)
+  const [loading, setLoading] = useState(true)
+
+  const [scoreA, setScoreA] = useState('')
+  const [scoreB, setScoreB] = useState('')
+  const [screenshot, setScreenshot] = useState('')
+  const [time, setTime] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [note, setNote] = useState('')
+
+  const isAdmin = session.isAdmin()
+  const signedIn = Boolean(session.get())
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const result = await getMatch(matchId)
+      setMatch(result.match)
+      setTime(toLocalInput(result.match?.scheduledAt ?? null))
+      if (signedIn) {
+        try {
+          const vetoResult = await getVeto(matchId)
+          setVeto(vetoResult.veto)
+        } catch {
+          setVeto(null)
+        }
+      }
+    } catch {
+      setMatch(null)
+    } finally {
+      setLoading(false)
+    }
+  }, [matchId, signedIn])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  async function run(action: () => Promise<unknown>, done: string) {
+    setBusy(true)
+    setError('')
+    setNote('')
+    try {
+      await action()
+      setNote(done)
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Something went wrong.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-4xl px-5 py-20">
+        <EmptyState title="Loading" hint="Fetching the match." />
+      </div>
+    )
+  }
+
+  if (!match) {
+    return (
+      <div className="mx-auto max-w-4xl px-5 py-20">
+        <h1 className="text-4xl">Match not found</h1>
+        <Link to="/tournaments" className="mt-3 inline-block text-val-red hover:underline">
+          Back to tournaments
+        </Link>
+      </div>
+    )
+  }
+
+  const played = match.status === 'Done' || match.status === 'Forfeit'
+  const ready = match.teamAName && match.teamBName && !played
+
+  return (
+    <div className="mx-auto max-w-4xl px-5 py-12">
+      <Link
+        to="/tournaments"
+        className="text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
+      >
+        <span className="mr-2 inline-block h-2 w-2 -translate-y-px rotate-45 border-b border-l border-current" aria-hidden />
+        Tournaments
+      </Link>
+
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <Chip tone={statusTone(match.status)}>{match.status}</Chip>
+        <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
+          {match.roundName} - BO{match.bestOf}
+        </span>
+        {match.scheduledAt && (
+          <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
+            {new Date(match.scheduledAt).toLocaleString('en-GB', {
+              day: '2-digit',
+              month: 'short',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </span>
+        )}
+      </div>
+
+      <Panel className="mt-6 p-6">
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4">
+          <div className="text-right">
+            <p className="font-display text-2xl leading-tight">{match.teamAName ?? 'TBD'}</p>
+            {match.winnerTeamId === match.teamAId && played && (
+              <p className="mt-1 text-[10px] uppercase tracking-[0.2em] text-val-red">Winner</p>
+            )}
+          </div>
+          <div className="font-display text-4xl tabular text-val-white/80">
+            {played ? `${match.teamAScore} - ${match.teamBScore}` : 'vs'}
+          </div>
+          <div>
+            <p className="font-display text-2xl leading-tight">{match.teamBName ?? 'TBD'}</p>
+            {match.winnerTeamId === match.teamBId && played && (
+              <p className="mt-1 text-[10px] uppercase tracking-[0.2em] text-val-red">Winner</p>
+            )}
+          </div>
+        </div>
+      </Panel>
+
+      {match.maps.length > 0 && (
+        <div className="mt-8">
+          <SectionTitle label="Maps" title="In play order" />
+          <div className="mt-4 space-y-2">
+            {match.maps.map((map) => (
+              <Panel key={map.mapNumber} className="flex items-center justify-between px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <span className="font-display text-lg text-val-muted tabular">M{map.mapNumber}</span>
+                  <span className="text-sm">{map.mapName}</span>
+                </div>
+                <span className="text-[10px] uppercase tracking-[0.16em] text-val-muted">
+                  {map.sidePickedByTeamId === match.teamAId
+                    ? `${match.teamAName} picks side`
+                    : map.sidePickedByTeamId === match.teamBId
+                      ? `${match.teamBName} picks side`
+                      : 'Side to be picked'}
+                </span>
+              </Panel>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {signedIn && ready && (
+        <div className="mt-8 flex flex-wrap items-center gap-3">
+          {veto ? (
+            <Button to={`/matches/${match.id}/veto`} variant="ghost">
+              {veto.state === 'Completed' ? 'Veto result' : 'Open veto'}
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={() => run(() => startVeto(match.id), 'Veto started.')}
+            >
+              Start veto
+            </Button>
+          )}
+          <span className="text-xs text-val-muted">
+            {veto && veto.state === 'InProgress'
+              ? `Step ${veto.currentStepNumber} of ${veto.totalSteps}`
+              : 'Only the two captains and the admin can run the veto.'}
+          </span>
+        </div>
+      )}
+
+      {note && <p className="mt-4 text-sm text-val-red">{note}</p>}
+      {error && <p className="mt-4 text-sm text-val-red">{error}</p>}
+
+      {isAdmin && (
+        <div className="mt-10 border-t border-line-soft pt-8">
+          <SectionTitle label="Admin" title="Result and schedule" />
+
+          <div className="mt-5 grid gap-6 md:grid-cols-2">
+            <Panel className="p-5">
+              <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Match time</p>
+              <div className="mt-3 space-y-3">
+                <Field
+                  label="Scheduled at"
+                  type="datetime-local"
+                  value={time}
+                  onChange={(e) => setTime(e.target.value)}
+                />
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() =>
+                      run(
+                        () => setMatchTime(match.id, time ? new Date(time).toISOString() : null),
+                        'Time saved.',
+                      )
+                    }
+                  >
+                    Save time
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    disabled={busy}
+                    onClick={() => run(() => setMatchTime(match.id, null), 'Time cleared.')}
+                  >
+                    Clear
+                  </Button>
+                </div>
+              </div>
+            </Panel>
+
+            <Panel className="p-5">
+              <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">
+                Result {played ? '(confirmed)' : ''}
+              </p>
+
+              {match.resultLocked && (
+                <p className="mt-2 text-xs text-val-muted">
+                  A later match has been played, so this result is locked. Revert that one first.
+                </p>
+              )}
+
+              <div className="mt-3 flex items-end gap-3">
+                <Field
+                  label={match.teamAName ?? 'Team A'}
+                  type="number"
+                  min={0}
+                  value={scoreA}
+                  onChange={(e) => setScoreA(e.target.value)}
+                />
+                <span className="pb-3 font-display text-val-muted">-</span>
+                <Field
+                  label={match.teamBName ?? 'Team B'}
+                  type="number"
+                  min={0}
+                  value={scoreB}
+                  onChange={(e) => setScoreB(e.target.value)}
+                />
+              </div>
+
+              <div className="mt-3">
+                <Field
+                  label="Screenshot URL"
+                  placeholder="https://..."
+                  value={screenshot}
+                  onChange={(e) => setScreenshot(e.target.value)}
+                />
+              </div>
+
+              <div className="mt-4 flex gap-2">
+                <Button
+                  size="sm"
+                  disabled={busy || !scoreA || !scoreB || match.resultLocked}
+                  onClick={() =>
+                    run(
+                      () => enterResult(match.id, Number(scoreA), Number(scoreB), screenshot),
+                      'Result saved.',
+                    )
+                  }
+                >
+                  Save result
+                </Button>
+                {played && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy || match.resultLocked}
+                    onClick={() => run(() => revertResult(match.id), 'Result reverted.')}
+                  >
+                    Revert
+                  </Button>
+                )}
+              </div>
+            </Panel>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

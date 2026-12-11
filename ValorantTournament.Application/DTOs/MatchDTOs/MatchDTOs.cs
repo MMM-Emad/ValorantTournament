@@ -1,0 +1,98 @@
+﻿namespace ValorantTournament.Application.DTOs.MatchDTOs
+{
+    public class MatchMapDTO
+    {
+        public int MapNumber { get; set; }
+        public int MapId { get; set; }
+        public string MapName { get; set; } = null!;
+        public int? SidePickedByTeamId { get; set; }
+        public int? WinnerTeamId { get; set; }
+    }
+
+    public class MatchDTO
+    {
+        public int Id { get; set; }
+        public int TournamentId { get; set; }
+        public string TournamentName { get; set; } = null!;
+
+        public int RoundId { get; set; }
+        public string RoundName { get; set; } = null!;
+        public int RoundNumber { get; set; }
+        public bool IsLowerBracket { get; set; }
+        public int PositionInRound { get; set; }
+
+        public int BestOf { get; set; }
+
+        public int? TeamAId { get; set; }
+        public string? TeamAName { get; set; }
+        public int? TeamBId { get; set; }
+        public string? TeamBName { get; set; }
+
+        public DateTime? ScheduledAt { get; set; }
+        public string Status { get; set; } = null!;
+
+        public int? WinnerTeamId { get; set; }
+        public string? WinnerName { get; set; }
+
+        public int TeamAScore { get; set; }
+        public int TeamBScore { get; set; }
+
+        public int? NextMatchId { get; set; }
+        public int? LoserNextMatchId { get; set; }
+
+        public DateTime? ConfirmedAt { get; set; }
+        public bool ResultLocked { get; set; }
+
+        public List<MatchMapDTO> Maps { get; set; } = new();
+    }
+
+    public class MatchListResponseDTO
+    {
+        public bool IsSuccess { get; set; }
+        public string Message { get; set; } = string.Empty;
+        public List<MatchDTO> Matches { get; set; } = new();
+    }
+
+    public class MatchResponseDTO
+    {
+        public bool IsSuccess { get; set; }
+        public string Message { get; set; } = string.Empty;
+        public MatchDTO? Match { get; set; }
+    }
+
+    public class EnterMatchResultDTO
+    {
+        public int TeamAScore { get; set; }
+        public int TeamBScore { get; set; }
+        public string? ScreenshotUrl { get; set; }
+        public string? Note { get; set; }
+    }
+
+    public class SetMatchTimeDTO
+    {
+        public DateTime? ScheduledAt { get; set; }
+    }
+
+    public class RevertMatchDTO
+    {
+        public string? Reason { get; set; }
+    }
+
+    public class MatchResultLogListResponseDTO
+    {
+        public bool IsSuccess { get; set; }
+        public string Message { get; set; } = string.Empty;
+        public List<MatchResultLogDTO> Logs { get; set; } = new();
+    }
+
+    public class MatchResultLogDTO
+    {
+        public int Id { get; set; }
+        public int TeamAScore { get; set; }
+        public int TeamBScore { get; set; }
+        public int? WinnerTeamId { get; set; }
+        public string? ScreenshotUrl { get; set; }
+        public string EnteredByAdminId { get; set; } = null!;
+        public DateTime CreatedAt { get; set; }
+    }
+}

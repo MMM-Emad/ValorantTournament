@@ -1,0 +1,257 @@
+﻿import { useCallback, useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { Button, Chip, EmptyState, Panel, SectionTitle } from '../components/ui'
+import { getMatch } from '../api/matches'
+import { listTeams } from '../api/teams'
+import { actVeto, getVeto, startVeto } from '../api/veto'
+import { session } from '../lib/session'
+import type { Match, Team, Veto } from '../types'
+
+export default function VetoPage() {
+  const { id } = useParams()
+  const matchId = Number(id)
+  // Read the session once: session.get() returns a fresh object each call, which would
+  // make the loader a new function on every render and loop forever.
+  const [user] = useState(() => session.get())
+  const isAdmin = session.isAdmin()
+
+  const [match, setMatch] = useState<Match | null>(null)
+  const [veto, setVeto] = useState<Veto | null>(null)
+  const [myTeamId, setMyTeamId] = useState<number | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const result = await getMatch(matchId)
+      setMatch(result.match)
+
+      if (result.match && user) {
+        const teams = await listTeams(result.match.tournamentId)
+        const mine = teams.find((t: Team) => t.captainUserId === user.id)
+        setMyTeamId(mine?.id ?? null)
+      }
+
+      try {
+        const vetoResult = await getVeto(matchId)
+        setVeto(vetoResult.veto)
+      } catch {
+        setVeto(null)
+      }
+    } catch {
+      setMatch(null)
+    } finally {
+      setLoading(false)
+    }
+  }, [matchId, user?.id])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  async function start() {
+    setBusy(true)
+    setError('')
+    try {
+      await startVeto(matchId)
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not start the veto.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function act(mapId: number) {
+    if (!veto) return
+    setBusy(true)
+    setError('')
+    try {
+      await actVeto(matchId, veto.currentStepNumber, mapId)
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'That action was refused.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-5xl px-5 py-20">
+        <EmptyState title="Loading" hint="Fetching the veto." />
+      </div>
+    )
+  }
+
+  if (!match) {
+    return (
+      <div className="mx-auto max-w-5xl px-5 py-20">
+        <h1 className="text-4xl">Match not found</h1>
+      </div>
+    )
+  }
+
+  const running = veto?.state === 'InProgress'
+  const myTurn = Boolean(running && myTeamId && veto?.currentStepTeamId === myTeamId)
+  const canAct = Boolean(running && (myTurn || isAdmin))
+
+  return (
+    <div className="mx-auto max-w-5xl px-5 py-12">
+      <Link
+        to={`/matches/${match.id}`}
+        className="text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
+      >
+        <span className="mr-2 inline-block h-2 w-2 -translate-y-px rotate-45 border-b border-l border-current" aria-hidden />
+        Back to the match
+      </Link>
+
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <Chip tone="live">Veto</Chip>
+        <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
+          {match.roundName} - BO{match.bestOf}
+        </span>
+      </div>
+
+      <h1 className="mt-4 text-4xl md:text-5xl">
+        {match.teamAName ?? 'TBD'} <span className="text-val-muted">vs</span> {match.teamBName ?? 'TBD'}
+      </h1>
+
+      {!veto && (
+        <Panel className="mt-8 p-6">
+          <p className="text-sm text-val-muted">
+            The veto needs exactly seven active maps. Both captains can start it, or the admin can.
+          </p>
+          <div className="mt-4">
+            <Button disabled={busy} onClick={start}>
+              Start veto
+            </Button>
+          </div>
+          {error && <p className="mt-3 text-sm text-val-red">{error}</p>}
+        </Panel>
+      )}
+
+      {veto && running && (
+        <Panel className="mt-8 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">
+                Step {veto.currentStepNumber} of {veto.totalSteps}
+              </p>
+              <p className="mt-2 font-display text-2xl">
+                {veto.steps[veto.currentStepNumber - 1]?.teamName}{' '}
+                <span className="text-val-red">
+                  {veto.currentStepAction === 'Ban' ? 'bans a map' : 'picks a map'}
+                </span>
+              </p>
+            </div>
+            <Chip tone={myTurn ? 'live' : 'done'}>
+              {myTurn ? 'Your turn' : isAdmin ? 'Admin override' : 'Waiting'}
+            </Chip>
+          </div>
+        </Panel>
+      )}
+
+      {veto && (running || veto.state === 'Completed') && (
+        <div className="mt-8">
+          <SectionTitle
+            label={running ? 'Map pool' : 'Final maps'}
+            title={running ? 'Click a map to act' : 'In play order'}
+          />
+
+          {running ? (
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {veto.availableMaps.map((map) => (
+                <button
+                  key={map.id}
+                  disabled={!canAct || busy}
+                  onClick={() => act(map.id)}
+                  className={[
+                    'cut-tl-br group relative h-24 overflow-hidden border border-line bg-surface/60 text-left transition-all duration-200',
+                    canAct
+                      ? 'hover:-translate-y-0.5 hover:border-val-red'
+                      : 'cursor-not-allowed opacity-60',
+                  ].join(' ')}
+                >
+                  {map.imageUrl && (
+                    <img
+                      src={map.imageUrl}
+                      alt=""
+                      className="absolute inset-0 h-full w-full object-cover opacity-40 transition-opacity duration-200 group-hover:opacity-55"
+                    />
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/60 to-transparent" />
+                  <div className="relative flex h-full flex-col justify-end p-4">
+                    <div className="flex items-end justify-between gap-2">
+                      <span className="font-display text-lg leading-none">{map.name}</span>
+                      <span className="text-[9px] uppercase tracking-[0.2em] text-val-muted">
+                        {veto.currentStepAction === 'Ban' ? 'Ban' : 'Pick'}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="mt-4 space-y-2">
+              {veto.maps.map((map) => (
+                <Panel key={map.mapNumber} className="flex items-center justify-between px-4 py-3">
+                  <div className="flex items-center gap-3">
+                    <span className="font-display text-lg text-val-muted tabular">M{map.mapNumber}</span>
+                    <span className="text-sm">{map.mapName}</span>
+                  </div>
+                  <span className="text-[10px] uppercase tracking-[0.16em] text-val-muted">
+                    {map.sidePickedByTeamId === match.teamAId
+                      ? `${match.teamAName} picks side`
+                      : map.sidePickedByTeamId === match.teamBId
+                        ? `${match.teamBName} picks side`
+                        : 'Side to be picked'}
+                  </span>
+                </Panel>
+              ))}
+            </div>
+          )}
+
+          {error && <p className="mt-4 text-sm text-val-red">{error}</p>}
+        </div>
+      )}
+
+      {veto && (
+        <div className="mt-10">
+          <SectionTitle label="History" title="Every step" />
+          <div className="mt-4 space-y-1.5">
+            {veto.steps.map((step) => (
+              <div
+                key={step.stepNumber}
+                className={[
+                  'flex items-center justify-between border-l-2 px-4 py-2 text-sm',
+                  step.actedAt ? 'border-line text-val-white/80' : 'border-val-red/50 text-val-muted',
+                ].join(' ')}
+              >
+                <div className="flex items-center gap-3">
+                  <span className="font-display text-xs text-val-muted tabular">
+                    {String(step.stepNumber).padStart(2, '0')}
+                  </span>
+                  <span>{step.teamName}</span>
+                  <span
+                    className={step.action === 'Ban' ? 'text-val-red/80' : 'text-val-white/60'}
+                  >
+                    {step.action}
+                  </span>
+                  {step.actedByAdmin && (
+                    <span className="text-[9px] uppercase tracking-[0.2em] text-val-muted">admin</span>
+                  )}
+                </div>
+                <span className={step.mapName ? 'text-val-white' : 'text-val-muted/60'}>
+                  {step.mapName ?? 'waiting'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

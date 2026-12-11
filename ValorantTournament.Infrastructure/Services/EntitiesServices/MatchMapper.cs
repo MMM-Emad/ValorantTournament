@@ -1,0 +1,89 @@
+﻿using ValorantTournament.Application.DTOs.MatchDTOs;
+using ValorantTournament.Domain.Entites;
+using ValorantTournament.Domain.Enums;
+
+namespace ValorantTournament.Infrastructure.Services.EntitiesServices
+{
+    // Shared shape for the bracket, the match page and the admin screens, so a match
+    // looks the same everywhere it is returned.
+    internal static class MatchMapper
+    {
+        public static MatchDTO ToDTO(
+            Match match,
+            Dictionary<int, string> teamNames,
+            Dictionary<int, (int TeamAScore, int TeamBScore)> scores,
+            HashSet<int> lockedMatches)
+        {
+            var score = scores.TryGetValue(match.Id, out var s) ? s : (TeamAScore: 0, TeamBScore: 0);
+
+            return new MatchDTO
+            {
+                Id = match.Id,
+                TournamentId = match.TournamentId,
+                TournamentName = match.Tournament?.Name ?? string.Empty,
+                RoundId = match.RoundId,
+                RoundName = match.Round?.Name ?? string.Empty,
+                RoundNumber = match.Round?.RoundNumber ?? 0,
+                IsLowerBracket = match.Round?.IsLowerBracket ?? false,
+                PositionInRound = match.PositionInRound,
+                BestOf = match.BestOf,
+                TeamAId = match.TeamAId,
+                TeamAName = NameOf(teamNames, match.TeamAId),
+                TeamBId = match.TeamBId,
+                TeamBName = NameOf(teamNames, match.TeamBId),
+                ScheduledAt = match.ScheduledAt ?? match.Round?.ScheduledAt,
+                Status = match.Status.ToString(),
+                WinnerTeamId = match.WinnerTeamId,
+                WinnerName = NameOf(teamNames, match.WinnerTeamId),
+                TeamAScore = score.TeamAScore,
+                TeamBScore = score.TeamBScore,
+                NextMatchId = match.NextMatchId,
+                LoserNextMatchId = match.LoserNextMatchId,
+                ConfirmedAt = match.ConfirmedAt,
+                ResultLocked = lockedMatches.Contains(match.Id),
+                Maps = match.Maps
+                    .OrderBy(m => m.MapNumber)
+                    .Select(m => new MatchMapDTO
+                    {
+                        MapNumber = m.MapNumber,
+                        MapId = m.MapId,
+                        MapName = m.MapName,
+                        SidePickedByTeamId = m.SidePickedByTeamId,
+                        WinnerTeamId = m.WinnerTeamId
+                    })
+                    .ToList()
+            };
+        }
+
+        private static string? NameOf(Dictionary<int, string> names, int? teamId) =>
+            teamId is not null && names.TryGetValue(teamId.Value, out var name) ? name : null;
+
+        // A result is locked once a match that depends on it has been played: the admin
+        // has to revert those first, there is no silent cascade.
+        public static HashSet<int> LockedMatches(IEnumerable<Match> matches)
+        {
+            var played = matches
+                .Where(m => m.Status is MatchStatus.Done or MatchStatus.Forfeit)
+                .Select(m => m.Id)
+                .ToHashSet();
+
+            return matches
+                .Where(m => (m.NextMatchId is not null && played.Contains(m.NextMatchId.Value))
+                            || (m.LoserNextMatchId is not null && played.Contains(m.LoserNextMatchId.Value)))
+                .Select(m => m.Id)
+                .ToHashSet();
+        }
+
+        public static Dictionary<int, (int TeamAScore, int TeamBScore)> LatestScores(IEnumerable<MatchResultLog> logs) =>
+            logs
+                .GroupBy(l => l.MatchId)
+                .ToDictionary(
+                    g => g.Key,
+                    g =>
+                    {
+                        var last = g.OrderByDescending(l => l.CreatedAt).ThenByDescending(l => l.Id).First();
+                        return (TeamAScore: last.TeamAScore, TeamBScore: last.TeamBScore);
+                    });
+    }
+
+}

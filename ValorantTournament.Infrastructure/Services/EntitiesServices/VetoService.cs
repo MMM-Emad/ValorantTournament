@@ -1,0 +1,364 @@
+﻿using Microsoft.EntityFrameworkCore;
+using ValorantTournament.Application.DTOs.VetoDTOs;
+using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
+using ValorantTournament.Domain.Entites;
+using ValorantTournament.Domain.Enums;
+using ValorantTournament.Infrastructure.Persistence;
+
+namespace ValorantTournament.Infrastructure.Services.EntitiesServices
+{
+    public class VetoService : IVetoService
+    {
+        private const int RequiredActiveMaps = 7;
+
+        private readonly AppDbContext _context;
+
+        public VetoService(AppDbContext context)
+        {
+            _context = context;
+        }
+
+        public async Task<VetoResponseDTO> GetAsync(int matchId, string userId, bool isAdmin)
+        {
+            var match = await _context.Matches
+                .AsNoTracking()
+                .Include(m => m.Round)
+                .FirstOrDefaultAsync(m => m.Id == matchId);
+
+            if (match is null)
+                return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
+
+            var session = await _context.VetoSessions
+                .AsNoTracking()
+                .Include(s => s.Steps)
+                .FirstOrDefaultAsync(s => s.MatchId == matchId);
+
+            if (session is null)
+                return new VetoResponseDTO { IsSuccess = false, Message = "The veto has not started yet." };
+
+            if (!await CanViewAsync(match, userId, isAdmin))
+                return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can open the veto." };
+
+            return new VetoResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Veto loaded.",
+                Veto = await BuildDTOAsync(session, match)
+            };
+        }
+
+        public async Task<VetoResponseDTO> StartAsync(int matchId, string userId, bool isAdmin)
+        {
+            var match = await _context.Matches
+                .Include(m => m.Round)
+                .FirstOrDefaultAsync(m => m.Id == matchId);
+
+            if (match is null)
+                return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
+
+            if (match.TeamAId is null || match.TeamBId is null)
+                return new VetoResponseDTO { IsSuccess = false, Message = "Both teams must be known before the veto can start." };
+
+            if (match.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit)
+                return new VetoResponseDTO { IsSuccess = false, Message = "This match is already over." };
+
+            if (!await CanViewAsync(match, userId, isAdmin))
+                return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can start the veto." };
+
+            var existing = await _context.VetoSessions
+                .Include(s => s.Steps)
+                .FirstOrDefaultAsync(s => s.MatchId == matchId);
+
+            if (existing is not null && existing.State is VetoState.InProgress or VetoState.Completed)
+                return new VetoResponseDTO
+                {
+                    IsSuccess = true,
+                    Message = "The veto is already running.",
+                    Veto = await BuildDTOAsync(existing, match)
+                };
+
+            var activeMaps = await _context.Maps
+                .AsNoTracking()
+                .Where(m => m.IsActive)
+                .OrderBy(m => m.Name)
+                .ToListAsync();
+
+            if (activeMaps.Count != RequiredActiveMaps)
+                return new VetoResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = $"The veto needs exactly {RequiredActiveMaps} active maps, and there are {activeMaps.Count}."
+                };
+
+            if (match.BestOf is not (1 or 3 or 5))
+                return new VetoResponseDTO { IsSuccess = false, Message = "The veto supports best of 1, 3 and 5 only." };
+
+            if (existing is not null)
+            {
+                _context.VetoSteps.RemoveRange(existing.Steps);
+                _context.VetoSessions.Remove(existing);
+                await _context.SaveChangesAsync();
+            }
+
+            int firstPickTeamId = Random.Shared.Next(2) == 0 ? match.TeamAId.Value : match.TeamBId.Value;
+            int otherTeamId = firstPickTeamId == match.TeamAId ? match.TeamBId.Value : match.TeamAId.Value;
+
+            var session = new VetoSession
+            {
+                MatchId = matchId,
+                FirstPickTeamId = firstPickTeamId,
+                CurrentStepNumber = 1,
+                State = VetoState.InProgress,
+                StartedAt = DateTime.UtcNow
+            };
+
+            var order = OrderFor(match.BestOf);
+            for (int i = 0; i < order.Count; i++)
+            {
+                session.Steps.Add(new VetoStep
+                {
+                    StepNumber = i + 1,
+                    TeamId = order[i].IsFirstTeam ? firstPickTeamId : otherTeamId,
+                    Action = order[i].Action
+                });
+            }
+
+            _context.VetoSessions.Add(session);
+            await _context.SaveChangesAsync();
+
+            var created = await _context.VetoSessions
+                .Include(s => s.Steps)
+                .FirstAsync(s => s.Id == session.Id);
+
+            return new VetoResponseDTO { IsSuccess = true, Message = "The veto has started.", Veto = await BuildDTOAsync(created, match) };
+        }
+
+        public async Task<VetoResponseDTO> ActAsync(int matchId, int stepNumber, VetoActionDTO vetoActionDTO, string userId, bool isAdmin)
+        {
+            var match = await _context.Matches
+                .Include(m => m.Round)
+                .FirstOrDefaultAsync(m => m.Id == matchId);
+
+            if (match is null)
+                return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
+
+            var session = await _context.VetoSessions
+                .Include(s => s.Steps)
+                .FirstOrDefaultAsync(s => s.MatchId == matchId);
+
+            if (session is null)
+                return new VetoResponseDTO { IsSuccess = false, Message = "The veto has not started yet." };
+
+            if (session.State != VetoState.InProgress)
+                return new VetoResponseDTO { IsSuccess = false, Message = "The veto is not running." };
+
+            if (session.CurrentStepNumber != stepNumber)
+                return new VetoResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = $"It is step {session.CurrentStepNumber} now, not step {stepNumber}."
+                };
+
+            var step = session.Steps.FirstOrDefault(s => s.StepNumber == stepNumber);
+            if (step is null)
+                return new VetoResponseDTO { IsSuccess = false, Message = "Step not found." };
+
+            if (!isAdmin && !await IsCaptainOfAsync(step.TeamId, userId))
+                return new VetoResponseDTO { IsSuccess = false, Message = "This step belongs to the other team." };
+
+            var map = await _context.Maps.AsNoTracking().FirstOrDefaultAsync(m => m.Id == vetoActionDTO.MapId);
+            if (map is null)
+                return new VetoResponseDTO { IsSuccess = false, Message = "Map not found." };
+
+            if (!map.IsActive)
+                return new VetoResponseDTO { IsSuccess = false, Message = "That map is not in the active pool." };
+
+            bool taken = session.Steps.Any(s => s.MapId == map.Id);
+            if (taken)
+                return new VetoResponseDTO { IsSuccess = false, Message = "That map has already been used in this veto." };
+
+            step.MapId = map.Id;
+            step.MapName = map.Name;
+            step.ActedAt = DateTime.UtcNow;
+            step.ActedByAdminId = isAdmin ? userId : null;
+
+            session.CurrentStepNumber = stepNumber + 1;
+
+            bool finished = session.Steps.All(s => s.MapId is not null);
+            if (finished)
+            {
+                session.State = VetoState.Completed;
+                session.CompletedAt = DateTime.UtcNow;
+
+                await BuildMatchMapsAsync(match, session);
+            }
+
+            await _context.SaveChangesAsync();
+
+            return new VetoResponseDTO
+            {
+                IsSuccess = true,
+                Message = finished ? "The veto is done." : "Saved.",
+                Veto = await BuildDTOAsync(session, match)
+            };
+        }
+
+        // The maps in play order: every pick in the order it was picked, then the leftover
+        // map as the decider. Bans never become a played map.
+        private async Task BuildMatchMapsAsync(Match match, VetoSession session)
+        {
+            var existing = await _context.MatchMaps.Where(m => m.MatchId == match.Id).ToListAsync();
+            if (existing.Count > 0)
+                _context.MatchMaps.RemoveRange(existing);
+
+            var picks = session.Steps
+                .Where(s => s.Action == VetoAction.Pick && s.MapId is not null)
+                .OrderBy(s => s.StepNumber)
+                .ToList();
+
+            var usedMapIds = session.Steps.Where(s => s.MapId is not null).Select(s => s.MapId!.Value).ToHashSet();
+
+            var decider = await _context.Maps
+                .AsNoTracking()
+                .Where(m => m.IsActive && !usedMapIds.Contains(m.Id))
+                .FirstOrDefaultAsync();
+
+            int mapNumber = 1;
+
+            foreach (var pick in picks)
+            {
+                // The team that did not pick the map chooses its side.
+                int sideTeamId = pick.TeamId == match.TeamAId ? match.TeamBId!.Value : match.TeamAId!.Value;
+
+                _context.MatchMaps.Add(new MatchMap
+                {
+                    MatchId = match.Id,
+                    MapNumber = mapNumber++,
+                    MapId = pick.MapId!.Value,
+                    MapName = pick.MapName!,
+                    SidePickedByTeamId = sideTeamId
+                });
+            }
+
+            if (decider is not null)
+            {
+                int otherTeamId = session.FirstPickTeamId == match.TeamAId ? match.TeamBId!.Value : match.TeamAId!.Value;
+
+                _context.MatchMaps.Add(new MatchMap
+                {
+                    MatchId = match.Id,
+                    MapNumber = mapNumber,
+                    MapId = decider.Id,
+                    MapName = decider.Name,
+                    SidePickedByTeamId = otherTeamId
+                });
+            }
+        }
+
+        // ban, ban, pick, pick, ban, ban for BO1 and BO3, ban, ban, pick, pick, pick, pick for BO5.
+        private static List<(bool IsFirstTeam, VetoAction Action)> OrderFor(int bestOf) => bestOf switch
+        {
+            1 => new()
+            {
+                (true, VetoAction.Ban), (false, VetoAction.Ban),
+                (true, VetoAction.Ban), (false, VetoAction.Ban),
+                (true, VetoAction.Ban), (false, VetoAction.Ban)
+            },
+            3 => new()
+            {
+                (true, VetoAction.Ban), (false, VetoAction.Ban),
+                (true, VetoAction.Pick), (false, VetoAction.Pick),
+                (true, VetoAction.Ban), (false, VetoAction.Ban)
+            },
+            _ => new()
+            {
+                (true, VetoAction.Ban), (false, VetoAction.Ban),
+                (true, VetoAction.Pick), (false, VetoAction.Pick),
+                (true, VetoAction.Pick), (false, VetoAction.Pick)
+            }
+        };
+
+        private async Task<bool> CanViewAsync(Match match, string userId, bool isAdmin)
+        {
+            if (isAdmin) return true;
+            if (match.TeamAId is not null && await IsCaptainOfAsync(match.TeamAId.Value, userId)) return true;
+            if (match.TeamBId is not null && await IsCaptainOfAsync(match.TeamBId.Value, userId)) return true;
+            return false;
+        }
+
+        private async Task<bool> IsCaptainOfAsync(int teamId, string userId)
+        {
+            return await _context.Teams.AnyAsync(t => t.Id == teamId && t.CaptainUserId == userId);
+        }
+
+        private async Task<VetoDTO> BuildDTOAsync(VetoSession session, Match match)
+        {
+            var teamNames = await _context.Teams
+                .AsNoTracking()
+                .Where(t => t.Id == match.TeamAId || t.Id == match.TeamBId || t.Id == session.FirstPickTeamId)
+                .ToDictionaryAsync(t => t.Id, t => t.Name);
+
+            var activeMaps = await _context.Maps
+                .AsNoTracking()
+                .Where(m => m.IsActive)
+                .OrderBy(m => m.Name)
+                .ToListAsync();
+
+            var usedMapIds = session.Steps.Where(s => s.MapId is not null).Select(s => s.MapId!.Value).ToHashSet();
+
+            var maps = await _context.MatchMaps
+                .AsNoTracking()
+                .Where(m => m.MatchId == match.Id)
+                .OrderBy(m => m.MapNumber)
+                .ToListAsync();
+
+            var currentStep = session.Steps.FirstOrDefault(s => s.StepNumber == session.CurrentStepNumber);
+
+            return new VetoDTO
+            {
+                Id = session.Id,
+                MatchId = session.MatchId,
+                BestOf = match.BestOf,
+                State = session.State.ToString(),
+                FirstPickTeamId = session.FirstPickTeamId,
+                FirstPickTeamName = teamNames.TryGetValue(session.FirstPickTeamId, out var first) ? first : string.Empty,
+                OtherTeamId = session.FirstPickTeamId == match.TeamAId ? match.TeamBId ?? 0 : match.TeamAId ?? 0,
+                OtherTeamName = teamNames.TryGetValue(
+                    session.FirstPickTeamId == match.TeamAId ? match.TeamBId ?? 0 : match.TeamAId ?? 0, out var other)
+                    ? other
+                    : string.Empty,
+                CurrentStepNumber = session.CurrentStepNumber,
+                TotalSteps = session.Steps.Count,
+                CurrentStepTeamId = session.State == VetoState.InProgress ? currentStep?.TeamId : null,
+                CurrentStepAction = session.State == VetoState.InProgress ? currentStep?.Action.ToString() : null,
+                StartedAt = session.StartedAt,
+                CompletedAt = session.CompletedAt,
+                Steps = session.Steps
+                    .OrderBy(s => s.StepNumber)
+                    .Select(s => new VetoStepDTO
+                    {
+                        StepNumber = s.StepNumber,
+                        TeamId = s.TeamId,
+                        TeamName = teamNames.TryGetValue(s.TeamId, out var name) ? name : string.Empty,
+                        Action = s.Action.ToString(),
+                        MapId = s.MapId,
+                        MapName = s.MapName,
+                        ActedAt = s.ActedAt,
+                        ActedByAdmin = s.ActedByAdminId is not null
+                    })
+                    .ToList(),
+                AvailableMaps = activeMaps
+                    .Where(m => !usedMapIds.Contains(m.Id))
+                    .Select(m => new VetoMapDTO { Id = m.Id, Name = m.Name, ImageUrl = m.ImageUrl })
+                    .ToList(),
+                Maps = maps.Select(m => new VetoMapResultDTO
+                {
+                    MapNumber = m.MapNumber,
+                    MapId = m.MapId,
+                    MapName = m.MapName,
+                    SidePickedByTeamId = m.SidePickedByTeamId
+                }).ToList()
+            };
+        }
+    }
+}

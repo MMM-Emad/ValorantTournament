@@ -28,5 +28,8 @@ namespace ValorantTournament.Domain.Entites
         public string? MapName { get; set; } = null!;
 
         public DateTime? ActedAt { get; set; }
+
+        // Set only when the admin acted for a captain who did not show up.
+        public string? ActedByAdminId { get; set; }
     }
 }

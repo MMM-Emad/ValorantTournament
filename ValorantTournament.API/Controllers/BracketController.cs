@@ -1,0 +1,87 @@
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using System.Security.Claims;
+using ValorantTournament.API.Controllers;
+using ValorantTournament.Application.DTOs.BracketDTOs;
+using ValorantTournament.Application.DTOs.MatchDTOs;
+using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
+using ValorantTournament.Application.Wrappers;
+
+namespace ValorantTournament.API.Controllers
+{
+    [Route("api/[controller]")]
+    [ApiController]
+    public class BracketController : ControllerBase
+    {
+        private readonly IBracketService _bracketService;
+
+        public BracketController(IBracketService bracketService)
+        {
+            _bracketService = bracketService;
+        }
+
+        // Public page: the whole bracket, upper and lower, plus the grand final.
+        [HttpGet("{tournamentId:int}")]
+        public async Task<IActionResult> Get(int tournamentId)
+        {
+            var result = await _bracketService.GetAsync(tournamentId);
+
+            if (!result.IsSuccess)
+            {
+                var notFound = ApiResponse.NotFound(result.Message);
+                return NotFound(notFound);
+            }
+
+            var response = ApiResponse.Success(result);
+            return Ok(response);
+        }
+
+        [Authorize(Roles = "Admin")]
+        [HttpPost("{tournamentId:int}/generate")]
+        public async Task<IActionResult> Generate(int tournamentId, [FromBody] GenerateBracketDTO generateBracketDTO)
+        {
+            var result = await _bracketService.GenerateAsync(tournamentId, generateBracketDTO);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Created("Bracket generated successfully");
+            return Ok(response);
+        }
+
+        [Authorize(Roles = "Admin")]
+        [HttpPatch("round/{roundId:int}/time")]
+        public async Task<IActionResult> SetRoundTime(int roundId, [FromBody] SetRoundTimeDTO setRoundTimeDTO)
+        {
+            var result = await _bracketService.SetRoundTimeAsync(roundId, setRoundTimeDTO);
+
+            if (!result.IsSuccess)
+            {
+                var notFound = ApiResponse.NotFound(result.Message);
+                return NotFound(notFound);
+            }
+
+            var response = ApiResponse.Success(result, "Round time updated successfully");
+            return Ok(response);
+        }
+
+        [HttpGet("{tournamentId:int}/standings")]
+        public async Task<IActionResult> GetStandings(int tournamentId)
+        {
+            var result = await _bracketService.GetStandingsAsync(tournamentId);
+
+            if (!result.IsSuccess)
+            {
+                var notFound = ApiResponse.NotFound(result.Message);
+                return NotFound(notFound);
+            }
+
+            var response = ApiResponse.Success(result);
+            return Ok(response);
+        }
+    }
+}

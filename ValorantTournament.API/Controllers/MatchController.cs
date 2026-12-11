@@ -1,0 +1,116 @@
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using System.Security.Claims;
+using ValorantTournament.Application.DTOs.MatchDTOs;
+using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
+using ValorantTournament.Application.Wrappers;
+
+namespace ValorantTournament.API.Controllers
+{
+    [Route("api/[controller]")]
+    [ApiController]
+    public class MatchController : ControllerBase
+    {
+        private readonly IMatchService _matchService;
+
+        public MatchController(IMatchService matchService)
+        {
+            _matchService = matchService;
+        }
+
+        [HttpGet("tournament/{tournamentId:int}")]
+        public async Task<IActionResult> GetByTournament(int tournamentId)
+        {
+            var result = await _matchService.GetByTournamentAsync(tournamentId);
+            var response = ApiResponse.Success(result);
+            return Ok(response);
+        }
+
+        [HttpGet("{id:int}")]
+        public async Task<IActionResult> GetById(int id)
+        {
+            var result = await _matchService.GetByIdAsync(id);
+
+            if (!result.IsSuccess)
+            {
+                var notFound = ApiResponse.NotFound(result.Message);
+                return NotFound(notFound);
+            }
+
+            var response = ApiResponse.Success(result);
+            return Ok(response);
+        }
+
+        [Authorize(Roles = "Admin")]
+        [HttpPatch("{id:int}/time")]
+        public async Task<IActionResult> SetTime(int id, [FromBody] SetMatchTimeDTO setMatchTimeDTO)
+        {
+            var result = await _matchService.SetTimeAsync(id, setMatchTimeDTO);
+
+            if (!result.IsSuccess)
+            {
+                var notFound = ApiResponse.NotFound(result.Message);
+                return NotFound(notFound);
+            }
+
+            var response = ApiResponse.Success(result, "Match time updated successfully");
+            return Ok(response);
+        }
+
+        // The admin types the score and that confirms the result: no opponent confirmation.
+        [Authorize(Roles = "Admin")]
+        [HttpPost("{id:int}/result")]
+        public async Task<IActionResult> EnterResult(int id, [FromBody] EnterMatchResultDTO enterMatchResultDTO)
+        {
+            var result = await _matchService.EnterResultAsync(id, enterMatchResultDTO, CurrentUserId!);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Result saved");
+            return Ok(response);
+        }
+
+        [Authorize(Roles = "Admin")]
+        [HttpPost("{id:int}/result/revert")]
+        public async Task<IActionResult> RevertResult(int id, [FromBody] RevertMatchDTO revertMatchDTO)
+        {
+            var result = await _matchService.RevertResultAsync(id, revertMatchDTO, CurrentUserId!);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Result reverted");
+            return Ok(response);
+        }
+
+        [Authorize(Roles = "Admin")]
+        [HttpGet("{id:int}/result-log")]
+        public async Task<IActionResult> GetResultLog(int id)
+        {
+            var result = await _matchService.GetResultLogAsync(id);
+
+            if (!result.IsSuccess)
+            {
+                var notFound = ApiResponse.NotFound(result.Message);
+                return NotFound(notFound);
+            }
+
+            var response = ApiResponse.Success(result);
+            return Ok(response);
+        }
+
+        private string? CurrentUserId =>
+            User.FindFirstValue("uid")
+            ?? User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? User.FindFirstValue("sub")
+            ?? User.FindFirstValue("nameid");
+    }
+}
