@@ -278,7 +278,19 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.Property<int>("MatchId")
                         .HasColumnType("int");
 
+                    b.Property<DateTime?>("ResultEnteredAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ResultEnteredByAdminId")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<int?>("SidePickedByTeamId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("TeamAScore")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("TeamBScore")
                         .HasColumnType("int");
 
                     b.Property<int?>("WinnerTeamId")
