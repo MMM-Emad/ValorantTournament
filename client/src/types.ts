@@ -167,6 +167,9 @@ export type MatchMap = {
   mapName: string
   sidePickedByTeamId: number | null
   winnerTeamId: number | null
+  teamAScore: number | null
+  teamBScore: number | null
+  resultEnteredAt: string | null
 }
 
 export type Match = {
@@ -189,6 +192,8 @@ export type Match = {
   winnerName: string | null
   teamAScore: number
   teamBScore: number
+  teamAMapWins: number
+  teamBMapWins: number
   nextMatchId: number | null
   loserNextMatchId: number | null
   confirmedAt: string | null

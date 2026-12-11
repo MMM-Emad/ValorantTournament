@@ -7,6 +7,11 @@
         public string MapName { get; set; } = null!;
         public int? SidePickedByTeamId { get; set; }
         public int? WinnerTeamId { get; set; }
+
+        // Null until the admin approves this map's result.
+        public int? TeamAScore { get; set; }
+        public int? TeamBScore { get; set; }
+        public DateTime? ResultEnteredAt { get; set; }
     }
 
     public class MatchDTO
@@ -37,6 +42,10 @@
         public int TeamAScore { get; set; }
         public int TeamBScore { get; set; }
 
+        // Live series score while the match is still being played.
+        public int TeamAMapWins { get; set; }
+        public int TeamBMapWins { get; set; }
+
         public int? NextMatchId { get; set; }
         public int? LoserNextMatchId { get; set; }
 
@@ -60,12 +69,10 @@
         public MatchDTO? Match { get; set; }
     }
 
-    public class EnterMatchResultDTO
+    public class EnterMapResultDTO
     {
         public int TeamAScore { get; set; }
         public int TeamBScore { get; set; }
-        public string? ScreenshotUrl { get; set; }
-        public string? Note { get; set; }
     }
 
     public class SetMatchTimeDTO

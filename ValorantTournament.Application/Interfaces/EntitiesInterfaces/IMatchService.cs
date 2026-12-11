@@ -7,7 +7,7 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
         Task<MatchListResponseDTO> GetByTournamentAsync(int tournamentId);
         Task<MatchResponseDTO> GetByIdAsync(int matchId);
         Task<MatchResponseDTO> SetTimeAsync(int matchId, SetMatchTimeDTO setMatchTimeDTO);
-        Task<MatchResponseDTO> EnterResultAsync(int matchId, EnterMatchResultDTO enterMatchResultDTO, string adminUserId);
+        Task<MatchResponseDTO> EnterMapResultAsync(int matchId, int mapNumber, EnterMapResultDTO enterMapResultDTO, string adminUserId);
         Task<MatchResponseDTO> RevertResultAsync(int matchId, RevertMatchDTO revertMatchDTO, string adminUserId);
         Task<MatchResultLogListResponseDTO> GetResultLogAsync(int matchId);
     }

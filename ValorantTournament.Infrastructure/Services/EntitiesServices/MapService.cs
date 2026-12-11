@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿    using Microsoft.EntityFrameworkCore;
 using ValorantTournament.Application.DTOs.MapDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
@@ -8,6 +8,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 {
     public class MapService : IMapService
     {
+        // The veto needs exactly this many maps, so the pool cannot grow past it.
+        private const int MaxActiveMaps = 7;
         private readonly AppDbContext _context;
 
         public MapService(AppDbContext context)
@@ -43,18 +45,28 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (await _context.Maps.AnyAsync(m => m.Name == name))
                 return new MapResponseDTO { Message = "A map with this name already exists!" };
 
+            int activeCount = await _context.Maps.CountAsync(m => m.IsActive);
+            bool canActivate = activeCount < MaxActiveMaps;
+
             var map = new Map
             {
                 Name = name,
                 ImageUrl = createMapDTO.ImageUrl.Trim(),
-                IsActive = true,
+                IsActive = canActivate,
                 CreatedAt = DateTime.UtcNow
             };
 
             _context.Maps.Add(map);
             await _context.SaveChangesAsync();
 
-            return new MapResponseDTO { IsSuccess = true, Message = "Map added successfully", Map = ToDTO(map) };
+            return new MapResponseDTO
+            {
+                IsSuccess = true,
+                Message = canActivate
+                    ? "Map added successfully"
+                    : $"Map added but left inactive: {MaxActiveMaps} maps are already active and the veto uses exactly {MaxActiveMaps}.",
+                Map = ToDTO(map)
+            };
         }
 
         public async Task<MapResponseDTO> SetStatusAsync(int id, UpdateMapStatusDTO updateMapStatusDTO)
@@ -63,6 +75,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (map is null)
                 return new MapResponseDTO { Message = "Map not found!" };
+
+            if (updateMapStatusDTO.IsActive && !map.IsActive)
+            {
+                int activeCount = await _context.Maps.CountAsync(m => m.IsActive);
+
+                if (activeCount >= MaxActiveMaps)
+                    return new MapResponseDTO
+                    {
+                        Message = $"Only {MaxActiveMaps} maps can be active at a time. Turn one off first."
+                    };
+            }
 
             map.IsActive = updateMapStatusDTO.IsActive;
             await _context.SaveChangesAsync();

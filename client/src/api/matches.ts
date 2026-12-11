@@ -17,17 +17,11 @@ export async function setMatchTime(id: number, scheduledAt: string | null) {
   return data
 }
 
-export async function enterResult(
-  id: number,
-  teamAScore: number,
-  teamBScore: number,
-  screenshotUrl?: string | null,
-) {
-  const { data } = await api.post<ApiEnvelope<MatchResponse>>(`/api/match/${id}/result`, {
-    teamAScore,
-    teamBScore,
-    screenshotUrl: screenshotUrl || null,
-  })
+export async function enterMapResult(id: number, mapNumber: number, teamAScore: number, teamBScore: number) {
+  const { data } = await api.post<ApiEnvelope<MatchResponse>>(
+    `/api/match/${id}/maps/${mapNumber}/result`,
+    { teamAScore, teamBScore },
+  )
   return data
 }
 

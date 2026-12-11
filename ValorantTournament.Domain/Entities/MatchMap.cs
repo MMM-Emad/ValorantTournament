@@ -29,5 +29,14 @@ namespace ValorantTournament.Domain.Entites
         public int? WinnerTeamId { get; set; }
 
         public Team Winner { get; set; } = null!;
+
+        // Admin-entered map score. Null until the map result is approved.
+        public int? TeamAScore { get; set; }
+
+        public int? TeamBScore { get; set; }
+
+        public string? ResultEnteredByAdminId { get; set; }
+
+        public DateTime? ResultEnteredAt { get; set; }
     }
 }

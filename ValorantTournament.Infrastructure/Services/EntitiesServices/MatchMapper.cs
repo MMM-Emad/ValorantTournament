@@ -37,6 +37,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 WinnerName = NameOf(teamNames, match.WinnerTeamId),
                 TeamAScore = score.TeamAScore,
                 TeamBScore = score.TeamBScore,
+                TeamAMapWins = match.Maps.Count(m => m.WinnerTeamId is not null && m.WinnerTeamId == match.TeamAId),
+                TeamBMapWins = match.Maps.Count(m => m.WinnerTeamId is not null && m.WinnerTeamId == match.TeamBId),
                 NextMatchId = match.NextMatchId,
                 LoserNextMatchId = match.LoserNextMatchId,
                 ConfirmedAt = match.ConfirmedAt,
@@ -49,7 +51,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         MapId = m.MapId,
                         MapName = m.MapName,
                         SidePickedByTeamId = m.SidePickedByTeamId,
-                        WinnerTeamId = m.WinnerTeamId
+                        WinnerTeamId = m.WinnerTeamId,
+                        TeamAScore = m.TeamAScore,
+                        TeamBScore = m.TeamBScore,
+                        ResultEnteredAt = m.ResultEnteredAt
                     })
                     .ToList()
             };

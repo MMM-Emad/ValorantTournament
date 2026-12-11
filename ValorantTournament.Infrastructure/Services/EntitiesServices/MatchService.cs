@@ -100,10 +100,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return await GetByIdAsync(matchId);
         }
 
-        public async Task<MatchResponseDTO> EnterResultAsync(int matchId, EnterMatchResultDTO enterMatchResultDTO, string adminUserId)
+        public async Task<MatchResponseDTO> EnterMapResultAsync(int matchId, int mapNumber, EnterMapResultDTO enterMapResultDTO, string adminUserId)
         {
             var match = await _context.Matches
                 .Include(m => m.Round)
+                .Include(m => m.Maps)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
 
             if (match is null)
@@ -115,8 +116,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (match.TeamAId is null || match.TeamBId is null)
                 return new MatchResponseDTO { IsSuccess = false, Message = "Both teams must be known before a result can be entered." };
 
-            if (enterMatchResultDTO.TeamAScore < 0 || enterMatchResultDTO.TeamBScore < 0)
-                return new MatchResponseDTO { IsSuccess = false, Message = "A score cannot be negative." };
+            if (match.Status is MatchStatus.Done or MatchStatus.Forfeit)
+                return new MatchResponseDTO { IsSuccess = false, Message = "This match already has a result. Revert it first." };
 
             if (await IsLockedAsync(match))
                 return new MatchResponseDTO
@@ -125,22 +126,63 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Message = "A later match has already been played. Revert that result first."
                 };
 
-            int needed = match.BestOf / 2 + 1;
-            int a = enterMatchResultDTO.TeamAScore;
-            int b = enterMatchResultDTO.TeamBScore;
-
-            bool aWins = a == needed && b < needed;
-            bool bWins = b == needed && a < needed;
-
-            if (!aWins && !bWins)
+            if (mapNumber < 1 || mapNumber > match.BestOf)
                 return new MatchResponseDTO
                 {
                     IsSuccess = false,
-                    Message = $"A best of {match.BestOf} ends {needed}-0 up to {needed}-{needed - 1}."
+                    Message = $"This match is a best of {match.BestOf}, so it has maps 1 to {match.BestOf}."
                 };
 
-            int winnerId = aWins ? match.TeamAId.Value : match.TeamBId.Value;
-            int loserId = aWins ? match.TeamBId.Value : match.TeamAId.Value;
+            var map = match.Maps.FirstOrDefault(m => m.MapNumber == mapNumber);
+            if (map is null)
+                return new MatchResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "That map is not in this match yet. Finish the veto first."
+                };
+
+            if (map.TeamAScore is not null)
+                return new MatchResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = $"Map {mapNumber} already has a result."
+                };
+
+            int a = enterMapResultDTO.TeamAScore;
+            int b = enterMapResultDTO.TeamBScore;
+
+            if (a < 0 || b < 0)
+                return new MatchResponseDTO { IsSuccess = false, Message = "A score cannot be negative." };
+
+            int high = Math.Max(a, b);
+            int low = Math.Min(a, b);
+
+            if (a == b || high < 13 || high - low < 2)
+                return new MatchResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "A map ends at 13 with a two round lead, or in overtime (13-11, 14-12, 15-13...)."
+                };
+
+            map.TeamAScore = a;
+            map.TeamBScore = b;
+            map.WinnerTeamId = a > b ? match.TeamAId : match.TeamBId;
+            map.ResultEnteredByAdminId = adminUserId;
+            map.ResultEnteredAt = DateTime.UtcNow;
+
+            await _context.SaveChangesAsync();
+
+            // The series decides itself: the match is over the moment one side reaches the
+            // maps it needs. Until then it stays open for the next map.
+            int needed = match.BestOf / 2 + 1;
+            int mapsA = match.Maps.Count(m => m.WinnerTeamId is not null && m.WinnerTeamId == match.TeamAId);
+            int mapsB = match.Maps.Count(m => m.WinnerTeamId is not null && m.WinnerTeamId == match.TeamBId);
+
+            if (mapsA < needed && mapsB < needed)
+                return await GetByIdAsync(matchId);
+
+            int winnerId = mapsA >= needed ? match.TeamAId.Value : match.TeamBId.Value;
+            int loserId = mapsA >= needed ? match.TeamBId.Value : match.TeamAId.Value;
 
             match.WinnerTeamId = winnerId;
             match.ScoreEnteredByAdminId = adminUserId;
@@ -151,10 +193,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 MatchId = match.Id,
                 EnteredByAdminId = adminUserId,
-                TeamAScore = a,
-                TeamBScore = b,
+                TeamAScore = mapsA,
+                TeamBScore = mapsB,
                 WinnerTeamId = winnerId,
-                ScreenshotUrl = enterMatchResultDTO.ScreenshotUrl,
+                ScreenshotUrl = null,
                 CreatedAt = DateTime.UtcNow
             });
 

@@ -1,10 +1,12 @@
-﻿using Microsoft.AspNetCore.Authorization;
+﻿using CloudinaryDotNet.Actions;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
 using ValorantTournament.Application.DTOs.MatchDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Application.Wrappers;
+using ValorantTournament.Domain.Entites;
 
 namespace ValorantTournament.API.Controllers
 {
@@ -58,12 +60,13 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
-        // The admin types the score and that confirms the result: no opponent confirmation.
+        // The admin approves each map by entering its score.The series decides itself once a
+        // side reaches the maps it needs: no opponent confirmation.
         [Authorize(Roles = "Admin")]
-        [HttpPost("{id:int}/result")]
-        public async Task<IActionResult> EnterResult(int id, [FromBody] EnterMatchResultDTO enterMatchResultDTO)
+        [HttpPost("{id:int}/maps/{mapNumber:int}/result")]
+        public async Task<IActionResult> EnterMapResult(int id, int mapNumber, [FromBody] EnterMapResultDTO enterMapResultDTO)
         {
-            var result = await _matchService.EnterResultAsync(id, enterMatchResultDTO, CurrentUserId!);
+            var result = await _matchService.EnterMapResultAsync(id, mapNumber, enterMapResultDTO, CurrentUserId!);
 
             if (!result.IsSuccess)
             {
@@ -71,7 +74,7 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(badRequest);
             }
 
-            var response = ApiResponse.Success(result, "Result saved");
+            var response = ApiResponse.Success(result, "Map result saved");
             return Ok(response);
         }
 

@@ -1,7 +1,7 @@
 ﻿import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Field, Panel, SectionTitle } from '../components/ui'
-import { getMatch, enterResult, revertResult, setMatchTime } from '../api/matches'
+import { getMatch, enterMapResult, revertResult, setMatchTime } from '../api/matches'
 import { getVeto, startVeto } from '../api/veto'
 import { session } from '../lib/session'
 import type { Match, Veto } from '../types'
@@ -24,13 +24,17 @@ export default function MatchPage() {
   const [veto, setVeto] = useState<Veto | null>(null)
   const [loading, setLoading] = useState(true)
 
-  const [scoreA, setScoreA] = useState('')
-  const [scoreB, setScoreB] = useState('')
-  const [screenshot, setScreenshot] = useState('')
+  const [mapScores, setMapScores] = useState<Record<number, { a: string; b: string }>>({})
   const [time, setTime] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
+
+  const setMapScore = (mapNumber: number, side: 'a' | 'b', value: string) =>
+    setMapScores((prev) => ({
+      ...prev,
+      [mapNumber]: { a: prev[mapNumber]?.a ?? '', b: prev[mapNumber]?.b ?? '', [side]: value },
+    }))
 
   const isAdmin = session.isAdmin()
   const signedIn = Boolean(session.get())
@@ -133,7 +137,11 @@ export default function MatchPage() {
             )}
           </div>
           <div className="font-display text-4xl tabular text-val-white/80">
-            {played ? `${match.teamAScore} - ${match.teamBScore}` : 'vs'}
+            {played
+              ? `${match.teamAScore} - ${match.teamBScore}`
+              : match.teamAMapWins + match.teamBMapWins > 0
+                ? `${match.teamAMapWins} - ${match.teamBMapWins}`
+                : 'vs'}
           </div>
           <div>
             <p className="font-display text-2xl leading-tight">{match.teamBName ?? 'TBD'}</p>
@@ -154,13 +162,20 @@ export default function MatchPage() {
                   <span className="font-display text-lg text-val-muted tabular">M{map.mapNumber}</span>
                   <span className="text-sm">{map.mapName}</span>
                 </div>
-                <span className="text-[10px] uppercase tracking-[0.16em] text-val-muted">
-                  {map.sidePickedByTeamId === match.teamAId
-                    ? `${match.teamAName} picks side`
-                    : map.sidePickedByTeamId === match.teamBId
-                      ? `${match.teamBName} picks side`
-                      : 'Side to be picked'}
-                </span>
+                <div className="flex items-center gap-4">
+                  {map.teamAScore !== null && map.teamBScore !== null && (
+                    <span className="font-display text-lg tabular text-val-white/85">
+                      {map.teamAScore} - {map.teamBScore}
+                    </span>
+                  )}
+                  <span className="text-[10px] uppercase tracking-[0.16em] text-val-muted">
+                    {map.sidePickedByTeamId === match.teamAId
+                      ? `${match.teamAName} picks side`
+                      : map.sidePickedByTeamId === match.teamBId
+                        ? `${match.teamBName} picks side`
+                        : 'Side to be picked'}
+                  </span>
+                </div>
               </Panel>
             ))}
           </div>
@@ -233,9 +248,14 @@ export default function MatchPage() {
             </Panel>
 
             <Panel className="p-5">
-              <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">
-                Result {played ? '(confirmed)' : ''}
-              </p>
+              <div className="flex items-center justify-between">
+                <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">
+                  Maps {played ? '(confirmed)' : ''}
+                </p>
+                <span className="font-display text-sm tabular text-val-white/70">
+                  {match.teamAMapWins} - {match.teamBMapWins}
+                </span>
+              </div>
 
               {match.resultLocked && (
                 <p className="mt-2 text-xs text-val-muted">
@@ -243,47 +263,72 @@ export default function MatchPage() {
                 </p>
               )}
 
-              <div className="mt-3 flex items-end gap-3">
-                <Field
-                  label={match.teamAName ?? 'Team A'}
-                  type="number"
-                  min={0}
-                  value={scoreA}
-                  onChange={(e) => setScoreA(e.target.value)}
-                />
-                <span className="pb-3 font-display text-val-muted">-</span>
-                <Field
-                  label={match.teamBName ?? 'Team B'}
-                  type="number"
-                  min={0}
-                  value={scoreB}
-                  onChange={(e) => setScoreB(e.target.value)}
-                />
+              <p className="mt-2 text-[11px] text-val-muted">
+                Left box is {match.teamAName ?? 'team A'}, right is {match.teamBName ?? 'team B'}.
+              </p>
+
+              {match.maps.length === 0 && (
+                <p className="mt-3 text-xs text-val-muted">
+                  Finish the veto first. Each map then shows up here for its score.
+                </p>
+              )}
+
+              <div className="mt-3 space-y-2">
+                {match.maps.map((map) => {
+                  const entered = map.teamAScore !== null && map.teamBScore !== null
+                  const draft = mapScores[map.mapNumber] ?? { a: '', b: '' }
+                  return (
+                    <div key={map.mapNumber} className="border border-line-soft px-3 py-2.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="min-w-0 truncate text-sm">
+                          <span className="font-display tabular text-val-muted">M{map.mapNumber}</span>{' '}
+                          {map.mapName}
+                        </p>
+                        {entered && (
+                          <span className="font-display text-sm tabular text-val-white/85">
+                            {map.teamAScore} - {map.teamBScore}
+                          </span>
+                        )}
+                      </div>
+
+                      {!entered && (
+                        <div className="mt-2 flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={0}
+                            value={draft.a}
+                            onChange={(e) => setMapScore(map.mapNumber, 'a', e.target.value)}
+                            className="w-20 border border-line bg-ink px-2 py-2 text-center text-sm tabular outline-none focus:border-val-red"
+                          />
+                          <span className="font-display text-val-muted">-</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={draft.b}
+                            onChange={(e) => setMapScore(map.mapNumber, 'b', e.target.value)}
+                            className="w-20 border border-line bg-ink px-2 py-2 text-center text-sm tabular outline-none focus:border-val-red"
+                          />
+                          <Button
+                            size="sm"
+                            disabled={busy || draft.a === '' || draft.b === '' || match.resultLocked}
+                            onClick={() =>
+                              run(
+                                () => enterMapResult(match.id, map.mapNumber, Number(draft.a), Number(draft.b)),
+                                `Map ${map.mapNumber} saved.`,
+                              )
+                            }
+                          >
+                            Approve
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
 
-              <div className="mt-3">
-                <Field
-                  label="Screenshot URL"
-                  placeholder="https://..."
-                  value={screenshot}
-                  onChange={(e) => setScreenshot(e.target.value)}
-                />
-              </div>
-
-              <div className="mt-4 flex gap-2">
-                <Button
-                  size="sm"
-                  disabled={busy || !scoreA || !scoreB || match.resultLocked}
-                  onClick={() =>
-                    run(
-                      () => enterResult(match.id, Number(scoreA), Number(scoreB), screenshot),
-                      'Result saved.',
-                    )
-                  }
-                >
-                  Save result
-                </Button>
-                {played && (
+              {played && (
+                <div className="mt-4">
                   <Button
                     size="sm"
                     variant="ghost"
@@ -292,8 +337,8 @@ export default function MatchPage() {
                   >
                     Revert
                   </Button>
-                )}
-              </div>
+                </div>
+              )}
             </Panel>
           </div>
         </div>
