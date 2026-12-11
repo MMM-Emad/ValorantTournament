@@ -311,6 +311,53 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        [HttpPost("{id:int}/withdraw")]
+        public async Task<IActionResult> Withdraw(int id)
+        {
+            var result = await _teamService.RequestWithdrawalAsync(id, CurrentUserId!);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Withdrawal requested");
+            return Ok(response);
+        }
+
+        [Authorize(Roles = "Admin")]
+        [HttpPost("{id:int}/withdraw/approve")]
+        public async Task<IActionResult> ApproveWithdrawal(int id)
+        {
+            var result = await _teamService.ApproveWithdrawalAsync(id, CurrentUserId!);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Withdrawal approved");
+            return Ok(response);
+        }
+
+        [Authorize(Roles = "Admin")]
+        [HttpPost("{id:int}/withdraw/reject")]
+        public async Task<IActionResult> RejectWithdrawal(int id)
+        {
+            var result = await _teamService.RejectWithdrawalAsync(id, CurrentUserId!);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Withdrawal rejected");
+            return Ok(response);
+        }
+
         private string? CurrentUserId =>
             User.FindFirstValue("uid")
             ?? User.FindFirstValue(ClaimTypes.NameIdentifier)

@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using ValorantTournament.Domain.Enums;
+using ValorantTournament.Domain.Entites;
 using ValorantTournament.Infrastructure.Persistence;
 
 namespace ValorantTournament.Infrastructure.Services.EntitiesServices
@@ -37,8 +38,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         // A match with both teams waits to be played. A match whose feeders have all finished
         // with a side still empty is a bye, and its team moves on. Loops until nothing changes.
-        public static async Task ResolveAsync(AppDbContext context, int tournamentId)
+        public static async Task ResolveAsync(AppDbContext context, int tournamentId, string? actorUserId = null)
         {
+            // A team that withdrew counts as a loss, so its open matches go to the other side.
+            var withdrawn = await context.Teams
+                .Where(t => t.TournamentId == tournamentId && t.Status == TeamStatus.Withdrawn)
+                .Select(t => t.Id)
+                .ToListAsync();
+
             bool changed = true;
             int guard = 0;
 
@@ -57,6 +64,24 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     .Where(m => m.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit)
                     .Select(m => m.Id)
                     .ToHashSet();
+
+                var abandoned = withdrawn.Count == 0
+                    ? null
+                    : matches.FirstOrDefault(m =>
+                        (m.Status is MatchStatus.Scheduled or MatchStatus.AwaitingResult) &&
+                        m.TeamAId is not null && m.TeamBId is not null &&
+                        (withdrawn.Contains(m.TeamAId.Value) || withdrawn.Contains(m.TeamBId.Value)));
+
+                if (abandoned is not null)
+                {
+                    var survivorId = withdrawn.Contains(abandoned.TeamAId!.Value)
+                        ? abandoned.TeamBId!.Value
+                        : abandoned.TeamAId!.Value;
+
+                    await ForfeitAsync(context, abandoned, survivorId, actorUserId);
+                    changed = true;
+                    continue;
+                }
 
                 // A match with both teams is ready to be played, whoever put them there.
                 var playableNow = matches.FirstOrDefault(m =>
@@ -112,6 +137,35 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             return statuses.Count > 0 && statuses.All(s => s is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit);
         }
-    }
 
+        private static async Task ForfeitAsync(AppDbContext context, Match match, int winnerTeamId, string? actorUserId)
+        {
+            // A forfeit is a clean sweep: 1-0 in a BO1, 2-0 in a BO3, 3-0 in a BO5.
+            int needed = match.BestOf / 2 + 1;
+            bool winnerIsTeamA = match.TeamAId == winnerTeamId;
+
+            match.Status = MatchStatus.Forfeit;
+            match.WinnerTeamId = winnerTeamId;
+            match.ConfirmedAt = DateTime.UtcNow;
+            match.ScoreEnteredByAdminId = actorUserId;
+
+            if (actorUserId is not null)
+            {
+                context.MatchResultLogs.Add(new MatchResultLog
+                {
+                    MatchId = match.Id,
+                    EnteredByAdminId = actorUserId,
+                    TeamAScore = winnerIsTeamA ? needed : 0,
+                    TeamBScore = winnerIsTeamA ? 0 : needed,
+                    WinnerTeamId = winnerTeamId,
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
+
+            if (match.NextMatchId is not null)
+                await PlaceTeamAsync(context, match.NextMatchId.Value, winnerTeamId);
+
+            await context.SaveChangesAsync();
+        }
+    }
 }

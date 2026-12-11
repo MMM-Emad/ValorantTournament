@@ -534,6 +534,105 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
+        public async Task<TeamResponseDTO> RequestWithdrawalAsync(int teamId, string userId)
+        {
+            var team = await LoadTeamAsync(teamId);
+
+            if (team is null)
+                return new TeamResponseDTO { Message = "Team not found!" };
+
+            if (team.CaptainUserId != userId)
+                return new TeamResponseDTO { Message = "Only the captain can withdraw the team!" };
+
+            if (team.Status == TeamStatus.Withdrawn)
+                return new TeamResponseDTO { Message = "This team has already withdrawn." };
+
+            if (team.Status == TeamStatus.WithdrawalRequested)
+                return new TeamResponseDTO { Message = "The withdrawal is already waiting for the admin." };
+
+            if (team.Status != TeamStatus.Registered)
+                return new TeamResponseDTO { Message = "Only a registered team can withdraw." };
+
+            team.Status = TeamStatus.WithdrawalRequested;
+            team.WithdrawalRequestedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+
+            var users = await LoadUsersAsync(new List<Team> { team });
+
+            return new TeamResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Withdrawal requested. The admin has to approve it.",
+                Team = ToDTO(team, users)
+            };
+        }
+
+        public async Task<TeamResponseDTO> ApproveWithdrawalAsync(int teamId, string adminUserId)
+        {
+            var team = await LoadTeamAsync(teamId);
+
+            if (team is null)
+                return new TeamResponseDTO { Message = "Team not found!" };
+
+            if (team.Status != TeamStatus.WithdrawalRequested)
+                return new TeamResponseDTO { Message = "This team has no withdrawal waiting." };
+
+            team.Status = TeamStatus.Withdrawn;
+            team.WithdrawalApprovedByUserId = adminUserId;
+            await _context.SaveChangesAsync();
+
+            // A withdrawal counts as a loss: the bracket resolves every open match to the
+            // other team, and the tournament may be over as a result.
+            await BracketResolver.ResolveAsync(_context, team.TournamentId, adminUserId);
+            await SyncTournamentStatusAsync(team.TournamentId);
+
+            var users = await LoadUsersAsync(new List<Team> { team });
+
+            return new TeamResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Withdrawal approved. The team is out and its open matches are forfeits.",
+                Team = ToDTO(team, users)
+            };
+        }
+
+        public async Task<TeamResponseDTO> RejectWithdrawalAsync(int teamId, string adminUserId)
+        {
+            var team = await LoadTeamAsync(teamId);
+
+            if (team is null)
+                return new TeamResponseDTO { Message = "Team not found!" };
+
+            if (team.Status != TeamStatus.WithdrawalRequested)
+                return new TeamResponseDTO { Message = "This team has no withdrawal waiting." };
+
+            team.Status = TeamStatus.Registered;
+            team.WithdrawalRequestedAt = null;
+            await _context.SaveChangesAsync();
+
+            var users = await LoadUsersAsync(new List<Team> { team });
+
+            return new TeamResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Withdrawal rejected. The team stays in.",
+                Team = ToDTO(team, users)
+            };
+        }
+
+        private async Task SyncTournamentStatusAsync(int tournamentId)
+        {
+            var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId);
+            if (tournament is null) return;
+
+            if (await BracketResolver.AllMatchesFinishedAsync(_context, tournamentId) &&
+                tournament.Status != TournamentStatus.Finished)
+            {
+                tournament.Status = TournamentStatus.Finished;
+                await _context.SaveChangesAsync();
+            }
+        }
+
         private async Task<Team?> LoadTeamAsync(int id) =>
             await _context.Teams
                 .Include(t => t.Tournament)

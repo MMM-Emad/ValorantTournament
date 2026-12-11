@@ -209,7 +209,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 await BracketResolver.PlaceTeamAsync(_context, match.LoserNextMatchId.Value, loserId);
 
             await _context.SaveChangesAsync();
-            await BracketResolver.ResolveAsync(_context, match.TournamentId);
+            await BracketResolver.ResolveAsync(_context, match.TournamentId, adminUserId);
             await SyncTournamentStatusAsync(match.TournamentId);
 
             return await GetByIdAsync(matchId);

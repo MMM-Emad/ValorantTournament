@@ -62,3 +62,15 @@ export async function removeMember(teamId: number, userId: string) {
 export async function leaveTeam(teamId: number) {
   return post<TeamResult>(`/api/team/${teamId}/leave`)
 }
+
+export async function withdrawTeam(teamId: number) {
+  return post<TeamResult>(`/api/team/${teamId}/withdraw`)
+}
+
+export async function approveWithdrawal(teamId: number) {
+  return post<TeamResult>(`/api/team/${teamId}/withdraw/approve`)
+}
+
+export async function rejectWithdrawal(teamId: number) {
+  return post<TeamResult>(`/api/team/${teamId}/withdraw/reject`)
+}

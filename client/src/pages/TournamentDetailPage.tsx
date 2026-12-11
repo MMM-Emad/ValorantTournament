@@ -1,6 +1,7 @@
 ﻿import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Panel, SectionTitle } from '../components/ui'
+import { approveWithdrawal, rejectWithdrawal } from '../api/teams'
 import BracketView from '../components/BracketView'
 import { formatDate, formatOf } from '../components/TournamentCard'
 import { getTournamentBySlug } from '../api/tournaments'
@@ -30,6 +31,8 @@ export default function TournamentDetailPage() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [bracketError, setBracketError] = useState('')
+  const [teamError, setTeamError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     let alive = true
@@ -56,7 +59,7 @@ export default function TournamentDetailPage() {
     return () => {
       alive = false
     }
-  }, [slug])
+  }, [slug, reloadKey])
 
   if (loading) {
     return (
@@ -78,6 +81,20 @@ export default function TournamentDetailPage() {
         </p>
       </div>
     )
+  }
+
+  const decideWithdrawal = async (teamId: number, approve: boolean) => {
+    setBusy(true)
+    setTeamError('')
+    try {
+      if (approve) await approveWithdrawal(teamId)
+      else await rejectWithdrawal(teamId)
+      setReloadKey((key) => key + 1)
+    } catch (e) {
+      setTeamError(e instanceof Error ? e.message : 'That did not work.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const signedIn = Boolean(session.get())
@@ -307,7 +324,9 @@ export default function TournamentDetailPage() {
           )}
 
           {tab === 'Teams' && (
-            teams.length === 0 ? (
+            teamError ? (
+              <p className="text-sm text-val-red">{teamError}</p>
+            ) : teams.length === 0 ? (
               <EmptyState title="No teams yet" hint="The first team to register shows up here." />
             ) : (
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -321,6 +340,32 @@ export default function TournamentDetailPage() {
                         {team.memberCount}/{team.maxMembers}
                       </span>
                     </div>
+
+                    {team.status !== 'Registered' && team.status !== 'Incomplete' && (
+                      <p className="mt-2 text-[10px] uppercase tracking-[0.2em] text-val-red">
+                        {team.status === 'WithdrawalRequested' ? 'Withdrawal waiting' : 'Withdrawn'}
+                      </p>
+                    )}
+
+                    {isAdmin && team.status === 'WithdrawalRequested' && (
+                      <div className="mt-3 flex gap-2">
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => void decideWithdrawal(team.id, true)}
+                        >
+                          Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => void decideWithdrawal(team.id, false)}
+                        >
+                          Reject
+                        </Button>
+                      </div>
+                    )}
                     <ul className="mt-4 space-y-1.5 border-t border-line-soft pt-3 text-xs text-val-white/55">
                       {team.members.map((player) => (
                         <li key={player.userId} className="flex items-center justify-between">

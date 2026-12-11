@@ -11,6 +11,7 @@ import {
   deleteTeam,
   invitePlayer,
   leaveTeam,
+  withdrawTeam,
   listMyInvites,
   listMyTeams,
   listTeamInvites,
@@ -173,7 +174,9 @@ export default function TeamPage() {
                     </span>
                   )}
                 </p>
-                <p className="text-xs uppercase tracking-[0.2em] text-val-muted">{team.status}</p>
+                <p className="text-xs uppercase tracking-[0.2em] text-val-muted">
+                  {team.status === 'WithdrawalRequested' ? 'Withdrawal waiting for the admin' : team.status}
+                </p>
               </div>
 
               <ul className="mt-4 space-y-2">
@@ -298,6 +301,21 @@ export default function TeamPage() {
                     onClick={() => run(() => leaveTeam(team.id), 'You left the team.')}
                   >
                     Leave team
+                  </Button>
+                )}
+                {isCaptain && team.status === 'Registered' && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      run(
+                        () => withdrawTeam(team.id),
+                        'Withdrawal requested. The admin has to approve it.',
+                      )
+                    }
+                  >
+                    Withdraw
                   </Button>
                 )}
                 <Button to={`/tournaments/${team.tournamentId}`} size="sm" variant="ghost">
