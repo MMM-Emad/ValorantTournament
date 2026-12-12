@@ -15,6 +15,7 @@ using ValorantTournament.Application.Exceptions;
 using ValorantTournament.Application.Interfaces.AuthenticationInterfaces;
 using ValorantTournament.Application.Interfaces.EmailVerficaionInterfaces;
 using ValorantTournament.Infrastructure.Persistence;
+using ValorantTournament.Infrastructure.Services.EmailVerficationServices;
 using ValorantTournament.Infrastructure.Settings;
 
 namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
@@ -77,7 +78,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
             try
             {
-                await SendOTPtoEmailAsync(user.Email, "Verify Your Email");
+                await SendOTPtoEmailAsync(user.Email, OtpPurpose.EmailVerification);
             }
             catch (Exception ex)
             {
@@ -107,7 +108,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
             if (!user.EmailConfirmed)
             {
-                await SendOTPtoEmailAsync(user.Email, "Verify Your Email");
+                await SendOTPtoEmailAsync(user.Email, OtpPurpose.EmailVerification);
                 throw new ForbiddenException("Email is not verified. Please verify your email before logging in.");
             }
 
@@ -204,7 +205,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
             try
             {
-                await SendOTPtoEmailAsync(user.Email, "Reset Your Password");
+                await SendOTPtoEmailAsync(user.Email, OtpPurpose.PasswordReset);
             }
             catch (Exception ex)
             {
@@ -283,7 +284,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
             try
             {
-                await SendOTPtoEmailAsync(user.Email, "Verify Your Email");
+                await SendOTPtoEmailAsync(user.Email, OtpPurpose.EmailVerification);
             }
             catch (Exception ex)
             {
@@ -329,7 +330,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
             try
             {
-                await SendOTPtoEmailAsync(user.Email, "Verify Your Email");
+                await SendOTPtoEmailAsync(user.Email, OtpPurpose.EmailVerification);
             }
             catch (Exception ex)
             {
@@ -415,20 +416,12 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             };
         }
 
-        private async Task SendOTPtoEmailAsync(string email, string subject)
+        private async Task SendOTPtoEmailAsync(string email, OtpPurpose purpose)
         {
             var otp = _OTPService.GenerateAndStoreOtp(email);
-            string emailBody = $@"
-                <div style='font-family: Arial, sans-serif; padding: 20px; border: 1px solid #ddd; border-radius: 10px; max-width: 600px;'>
-                    <h2 style='color: #333;'>Password Reset Request</h2>
-                    <p>We received a request to reset your password. Please use the following 6-digit code:</p>
-                    <div style='background-color: #f4f4f4; padding: 15px; text-align: center; border-radius: 5px; margin: 20px 0;'>
-                        <span style='font-size: 24px; font-weight: bold; letter-spacing: 5px; color: #dc3545;'>{otp}</span>
-                    </div>
-                    <p style='font-size: 12px; color: #777;'>This code expires in 10 minutes. If you did not request a password reset, please ignore this email.</p>
-                </div>";
+            var (subject, htmlBody) = EmailTemplates.Otp(purpose, otp);
 
-            await _emailService.SendEmailAsync(email, subject, emailBody);
+            await _emailService.SendEmailAsync(email, subject, htmlBody);
         }
     }
 }

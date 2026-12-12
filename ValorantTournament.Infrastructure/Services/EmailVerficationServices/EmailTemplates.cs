@@ -1,0 +1,71 @@
+﻿namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
+{
+    public enum OtpPurpose
+    {
+        EmailVerification,
+        PasswordReset
+    }
+
+    public static class EmailTemplates
+    {
+        public static (string Subject, string Html) Otp(OtpPurpose purpose, string otp, int expiresInMinutes = 10)
+        {
+            var isReset = purpose == OtpPurpose.PasswordReset;
+
+            var subject = isReset ? "Reset your password" : "Verify your email";
+
+            var heading = isReset
+                ? "Reset your password"
+                : "Verify your email";
+
+            var intro = isReset
+                ? "We received a request to reset your password. Enter this code to choose a new one."
+                : "Welcome to the tournament. Enter this code to confirm your email address and activate your account.";
+
+            var outro = isReset
+                ? "If you didn't ask for a password reset, you can ignore this email. Your password stays the same."
+                : "If you didn't create an account, you can ignore this email. Nobody can sign in with your address until this code is used.";
+
+            var preheader = isReset
+                ? $"Your reset code is {otp}. It expires in {expiresInMinutes} minutes."
+                : $"Your code is {otp}. It expires in {expiresInMinutes} minutes.";
+
+            var html = $$"""
+            <!doctype html>
+            <html>
+            <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+            <body style="margin:0;padding:0;background:#0b131b;">
+            <div style="display:none;max-height:0;overflow:hidden;opacity:0;">{{preheader}}</div>
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#0b131b;padding:32px 12px;">
+            <tr><td align="center">
+            <table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0" style="width:560px;max-width:560px;background:#16212b;border:1px solid #2a3641;border-radius:6px;">
+            <tr><td style="height:4px;background:#ff4655;font-size:0;line-height:0;">&nbsp;</td></tr>
+            <tr><td style="padding:28px 32px 0 32px;">
+            <div style="font-family:Impact,'Arial Black',sans-serif;font-size:20px;letter-spacing:2px;color:#ece8e1;text-transform:uppercase;">Valorant 5v5</div>
+            <div style="font-family:Arial,sans-serif;font-size:11px;letter-spacing:3px;color:#8494a0;text-transform:uppercase;margin-top:4px;">Tournaments</div>
+            </td></tr>
+            <tr><td style="padding:24px 32px 0 32px;">
+            <h1 style="margin:0;font-family:Impact,'Arial Black',sans-serif;font-size:26px;letter-spacing:1px;color:#ece8e1;text-transform:uppercase;">{{heading}}</h1>
+            <p style="margin:14px 0 0 0;font-family:Arial,sans-serif;font-size:15px;line-height:23px;color:#c7d0d8;">{{intro}}</p>
+            </td></tr>
+            <tr><td style="padding:22px 32px 0 32px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#070d12;border:1px solid #2a3641;border-radius:4px;">
+            <tr><td align="center" style="padding:22px 12px;font-family:'Courier New',monospace;font-size:34px;font-weight:bold;letter-spacing:10px;color:#ff4655;">{{otp}}</td></tr>
+            </table>
+            </td></tr>
+            <tr><td style="padding:18px 32px 0 32px;font-family:Arial,sans-serif;font-size:13px;color:#8494a0;line-height:20px;">The code expires in {{expiresInMinutes}} minutes.</td></tr>
+            <tr><td style="padding:22px 32px 28px 32px;">
+            <div style="height:1px;background:#2a3641;font-size:0;line-height:0;">&nbsp;</div>
+            <p style="margin:16px 0 0 0;font-family:Arial,sans-serif;font-size:12px;line-height:19px;color:#6f7d88;">{{outro}}</p>
+            </td></tr>
+            </table>
+            <div style="font-family:Arial,sans-serif;font-size:11px;color:#4d5a64;margin-top:16px;">Valorant 5v5 Tournaments</div>
+            </td></tr></table>
+            </body></html>
+            """;
+
+            return (subject, html);
+        }
+    }
+
+}
