@@ -43,6 +43,7 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
 
             services.Configure<JWT>(configuration.GetSection("JWT"));
             services.Configure<ResendSettings>(configuration.GetSection("ResendSettings"));
+            services.Configure<BrevoSettings>(configuration.GetSection("BrevoSettings"));
 
             // Configure global model state validation response
             services.Configure<ApiBehaviorOptions>(options =>
@@ -124,7 +125,8 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
             });
 
             services.AddScoped<IAuthService, AuthService>();
-            services.AddScoped<IEmailService, EmailService>();
+            //services.AddScoped<IEmailService, EmailService>();
+            services.AddScoped<IEmailService, BrevoEmailService>();
             services.AddScoped<IOTPService, OTPService>();
             services.AddScoped<ISaveFileService, SaveFileService>();
 

@@ -20,7 +20,7 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
 
             var resp = await resend.EmailSendAsync(new EmailMessage()
             {
-                From = "elattal <support@elattal.social>",
+                From = "Sherlock <Sherlock@elattal.social>",
                 To = toEmail,
                 Subject = subject,
                 HtmlBody = htmlBody,
