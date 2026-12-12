@@ -7,10 +7,11 @@ import { formatDate, formatOf } from '../components/TournamentCard'
 import { getTournamentBySlug } from '../api/tournaments'
 import { listTeams } from '../api/teams'
 import { generateBracket, getBracket, getStandings } from '../api/bracket'
+import { listMatches } from '../api/matches'
 import { session } from '../lib/session'
-import type { Bracket, StandingRow, Team, Tournament } from '../types'
+import type { Bracket, Match, StandingRow, Team, Tournament } from '../types'
 
-const tabs = ['Overview', 'Bracket', 'Teams'] as const
+const tabs = ['Overview', 'Bracket', 'Matches', 'Teams'] as const
 
 type Tab = (typeof tabs)[number]
 
@@ -28,6 +29,8 @@ export default function TournamentDetailPage() {
   const [teams, setTeams] = useState<Team[]>([])
   const [bracket, setBracket] = useState<Bracket | null>(null)
   const [standings, setStandings] = useState<StandingRow[]>([])
+  const [matches, setMatches] = useState<Match[]>([])
+  const [onlyMine, setOnlyMine] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [bracketError, setBracketError] = useState('')
@@ -50,6 +53,9 @@ export default function TournamentDetailPage() {
 
           const rows = await getStandings(found.id).catch(() => [])
           if (alive) setStandings(rows)
+
+          const played = await listMatches(found.id).catch(() => [] as Match[])
+          if (alive) setMatches(played)
         }
       })
       .catch(() => undefined)
@@ -99,6 +105,25 @@ export default function TournamentDetailPage() {
 
   const signedIn = Boolean(session.get())
   const isAdmin = session.isAdmin()
+  const me = session.get()
+
+  const myTeamIds = me
+    ? teams.filter((t) => t.members.some((m) => m.userId === me.id)).map((t) => t.id)
+    : []
+
+  const shownMatches =
+    onlyMine && myTeamIds.length > 0
+      ? matches.filter((m) => (m.teamAId !== null && myTeamIds.includes(m.teamAId)) || (m.teamBId !== null && myTeamIds.includes(m.teamBId)))
+      : matches
+
+  const matchesByRound = shownMatches.reduce<Record<string, Match[]>>((groups, match) => {
+    const key = `${match.isLowerBracket ? 'Lower' : 'Upper'} / ${match.roundName}`
+    groups[key] = [...(groups[key] ?? []), match]
+    return groups
+  }, {})
+
+  const toneOf = (status: Match['status']): 'live' | 'soon' | 'done' | 'muted' =>
+    status === 'AwaitingResult' ? 'live' : status === 'Done' || status === 'Forfeit' ? 'done' : 'muted'
   const hue = [352, 196, 268, 32][tournament.id % 4]
 
   return (
@@ -321,6 +346,77 @@ export default function TournamentDetailPage() {
                 </div>
               )}
             </div>
+          )}
+
+          {tab === 'Matches' && (
+            matches.length === 0 ? (
+              <EmptyState title="No matches yet" hint="They show up here once the bracket is drawn." />
+            ) : (
+              <div>
+                {signedIn && myTeamIds.length > 0 && (
+                  <div className="mb-6 flex flex-wrap items-center gap-3">
+                    <button
+                      onClick={() => setOnlyMine(false)}
+                      className={`px-3 py-1.5 font-display text-[10px] uppercase tracking-[0.2em] ${onlyMine ? 'text-val-muted hover:text-val-white' : 'bg-val-red text-ink-deep'}`}
+                    >
+                      All matches
+                    </button>
+                    <button
+                      onClick={() => setOnlyMine(true)}
+                      className={`px-3 py-1.5 font-display text-[10px] uppercase tracking-[0.2em] ${onlyMine ? 'bg-val-red text-ink-deep' : 'text-val-muted hover:text-val-white'}`}
+                    >
+                      My matches
+                    </button>
+                  </div>
+                )}
+
+                {shownMatches.length === 0 && (
+                  <EmptyState title="Nothing for your team yet" hint="Your matches appear here once they are drawn." />
+                )}
+
+                <div className="space-y-8">
+                  {Object.entries(matchesByRound).map(([round, list]) => (
+                    <section key={round}>
+                      <SectionTitle label={round.split(' / ')[0]} title={round.split(' / ')[1]} />
+                      <div className="mt-3 space-y-2">
+                        {list.map((match) => (
+                          <Link key={match.id} to={`/matches/${match.id}`} className="block">
+                            <Panel className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:border-val-red/60">
+                              <div className="flex min-w-0 items-center gap-3">
+                                <span className="font-display text-sm tabular text-val-muted">
+                                  M{match.positionInRound}
+                                </span>
+                                <span className="truncate text-sm">
+                                  <span className={match.winnerTeamId === match.teamAId && match.winnerTeamId !== null ? 'text-val-white' : 'text-val-white/75'}>
+                                    {match.teamAName ?? 'TBD'}
+                                  </span>
+                                  <span className="mx-2 font-display text-val-muted">
+                                    {match.status === 'Done' || match.status === 'Forfeit'
+                                      ? `${match.teamAScore} - ${match.teamBScore}`
+                                      : 'vs'}
+                                  </span>
+                                  <span className={match.winnerTeamId === match.teamBId && match.winnerTeamId !== null ? 'text-val-white' : 'text-val-white/75'}>
+                                    {match.teamBName ?? 'TBD'}
+                                  </span>
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-3">
+                                <span className="text-[10px] uppercase tracking-[0.16em] text-val-muted">
+                                  BO{match.bestOf}
+                                  {match.scheduledAt ? ` - ${formatDate(match.scheduledAt)}` : ''}
+                                </span>
+                                <Chip tone={toneOf(match.status)}>{match.status}</Chip>
+                              </div>
+                            </Panel>
+                          </Link>
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              </div>
+            )
           )}
 
           {tab === 'Teams' && (
