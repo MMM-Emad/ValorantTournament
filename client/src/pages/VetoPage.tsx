@@ -5,6 +5,7 @@ import { getMatch } from '../api/matches'
 import { listTeams } from '../api/teams'
 import { actVeto, getVeto, startVeto } from '../api/veto'
 import { connectMatchRoom } from '../lib/matchChat'
+import type { MatchRoomStatus } from '../lib/matchChat'
 import { session } from '../lib/session'
 import type { Match, Team, Veto } from '../types'
 
@@ -22,6 +23,7 @@ export default function VetoPage() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [live, setLive] = useState<MatchRoomStatus>('connecting')
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true)
@@ -61,7 +63,7 @@ export default function VetoPage() {
 
     const open = async () => {
       try {
-        const hub = await connectMatchRoom(matchId, { onVetoChanged: () => void load(true) })
+        const hub = await connectMatchRoom(matchId, { onVetoChanged: () => void load(true), onStatus: setLive })
         if (cancelled) {
           await hub.stop()
           return
@@ -147,6 +149,14 @@ export default function VetoPage() {
       <h1 className="mt-4 text-4xl md:text-5xl">
         {match.teamAName ?? 'TBD'} <span className="text-val-muted">vs</span> {match.teamBName ?? 'TBD'}
       </h1>
+
+      {live !== 'live' && (
+        <p className="mt-3 text-xs uppercase tracking-[0.2em] text-val-muted">
+          {live === 'offline'
+            ? 'Live updates are off, refresh to see the other captain.'
+            : 'Connecting live updates...'}
+        </p>
+      )}
 
       {!veto && (
         <Panel className="mt-8 p-6">
@@ -284,3 +294,4 @@ export default function VetoPage() {
     </div>
   )
 }
+

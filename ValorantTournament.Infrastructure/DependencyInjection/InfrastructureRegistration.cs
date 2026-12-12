@@ -43,6 +43,7 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
 
             services.Configure<JWT>(configuration.GetSection("JWT"));
             services.Configure<ResendSettings>(configuration.GetSection("ResendSettings"));
+            services.Configure<CloudinarySettings>(configuration.GetSection("CloudinarySettings"));
             services.Configure<BrevoSettings>(configuration.GetSection("BrevoSettings"));
 
             // Configure global model state validation response
