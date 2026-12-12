@@ -1,5 +1,13 @@
-﻿namespace ValorantTournament.Application.DTOs.ChatDTOs
+﻿using Microsoft.AspNetCore.Http;
+
+namespace ValorantTournament.Application.DTOs.ChatDTOs
 {
+    public class SendMatchMessageForm
+    {
+        public string? Body { get; set; }
+        public IFormFile? Image { get; set; }
+    }
+
     public class MatchMessageDTO
     {
         public int Id { get; set; }

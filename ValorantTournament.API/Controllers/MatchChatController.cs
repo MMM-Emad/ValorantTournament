@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using System.Security.Claims;
 using ValorantTournament.API.Hubs;
+using ValorantTournament.Application.DTOs.ChatDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Application.Wrappers;
 
@@ -41,9 +42,9 @@ namespace ValorantTournament.API.Controllers
         }
 
         [HttpPost]
-        public async Task<IActionResult> Send(int matchId, [FromForm] string? body, [FromForm] IFormFile? image)
+        public async Task<IActionResult> Send(int matchId, [FromForm] SendMatchMessageForm form)
         {
-            var result = await _matchChatService.SendAsync(matchId, CurrentUserId!, IsAdmin, body, image);
+            var result = await _matchChatService.SendAsync(matchId, CurrentUserId!, IsAdmin, form.Body, form.Image);
 
             if (!result.IsSuccess)
             {
