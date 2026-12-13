@@ -1,0 +1,33 @@
+import { useEffect } from 'react'
+import { Panel } from './ui'
+
+// Shown instead of the match room until the round time arrives. Reloads itself the moment
+// the match opens, so nobody has to sit on refresh.
+export default function MatchLock({ scheduledAt }: { scheduledAt: string | null }) {
+  useEffect(() => {
+    if (!scheduledAt) return
+
+    const opensIn = new Date(scheduledAt).getTime() - Date.now()
+    if (opensIn <= 0) return
+
+    const timer = window.setTimeout(() => window.location.reload(), opensIn + 1000)
+    return () => window.clearTimeout(timer)
+  }, [scheduledAt])
+
+  return (
+    <Panel className="mt-8 p-8 text-center">
+      <p className="text-[10px] uppercase tracking-[0.3em] text-val-muted">Closed</p>
+      <h2 className="mt-3 font-display text-3xl uppercase">This match has not opened yet</h2>
+      <p className="mx-auto mt-4 max-w-md text-sm text-val-muted">
+        {scheduledAt
+          ? `It opens on ${new Date(scheduledAt).toLocaleString('en-GB', {
+              day: '2-digit',
+              month: 'short',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}.`
+          : 'The admin has not set a time for this round yet.'}
+      </p>
+    </Panel>
+  )
+}

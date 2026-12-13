@@ -1,6 +1,7 @@
-﻿import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Field, Panel, SectionTitle } from '../components/ui'
+import MatchLock from '../components/MatchLock'
 import { getMatch, enterMapResult, revertResult, setMatchTime } from '../api/matches'
 import { API_URL } from '../lib/api'
 import { connectMatchRoom } from '../lib/matchChat'
@@ -186,6 +187,34 @@ export default function MatchPage() {
         <Link to="/tournaments" className="mt-3 inline-block text-val-red hover:underline">
           Back to tournaments
         </Link>
+      </div>
+    )
+  }
+
+  // Players wait for the round time; the admin keeps working.
+  if (match.isLocked && !isAdmin) {
+    return (
+      <div className="mx-auto max-w-4xl px-5 py-12">
+        <Link
+          to="/tournaments"
+          className="text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
+        >
+          <span className="mr-2 inline-block h-2 w-2 -translate-y-px rotate-45 border-b border-l border-current" aria-hidden />
+          Tournaments
+        </Link>
+
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <Chip tone="soon">{match.status}</Chip>
+          <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
+            {match.roundName} - BO{match.bestOf}
+          </span>
+        </div>
+
+        <h1 className="mt-4 text-4xl md:text-5xl">
+          {match.teamAName ?? 'TBD'} <span className="text-val-muted">vs</span> {match.teamBName ?? 'TBD'}
+        </h1>
+
+        <MatchLock scheduledAt={match.scheduledAt} />
       </div>
     )
   }

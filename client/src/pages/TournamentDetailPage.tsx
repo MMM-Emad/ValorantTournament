@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Panel, SectionTitle } from '../components/ui'
 import { approveWithdrawal, rejectWithdrawal } from '../api/teams'
@@ -310,7 +310,13 @@ export default function TournamentDetailPage() {
                     </div>
                   )}
 
-                  <BracketView bracket={bracket} />
+                  <BracketView
+                    bracket={bracket}
+                    onSaved={async () => {
+                      const fresh = await getBracket(tournament.id).catch(() => null)
+                      if (fresh?.bracket) setBracket(fresh.bracket)
+                    }}
+                  />
                 </>
               )}
 

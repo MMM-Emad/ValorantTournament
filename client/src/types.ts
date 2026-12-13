@@ -1,4 +1,4 @@
-﻿export type MapDTO = {
+export type MapDTO = {
   id: number
   name: string
   imageUrl: string
@@ -198,6 +198,7 @@ export type Match = {
   loserNextMatchId: number | null
   confirmedAt: string | null
   resultLocked: boolean
+  isLocked: boolean
   maps: MatchMap[]
 }
 

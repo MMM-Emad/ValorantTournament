@@ -29,10 +29,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         {
             var match = await _context.Matches
                 .AsNoTracking()
+                .Include(m => m.Round)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
 
             if (match is null) return false;
             if (isAdmin) return true;
+
+            // The room stays shut until the match opens, same as the veto.
+            if (MatchSchedule.IsLocked(match, DateTime.UtcNow)) return false;
 
             var teamIds = new List<int>();
             if (match.TeamAId is not null) teamIds.Add(match.TeamAId.Value);

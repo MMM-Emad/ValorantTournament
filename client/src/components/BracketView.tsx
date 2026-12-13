@@ -1,7 +1,16 @@
-﻿import { useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Chip, Panel } from './ui'
+import { setRoundTime } from '../api/bracket'
+import { session } from '../lib/session'
 import type { Bracket, BracketRound, Match } from '../types'
+
+const toLocalInput = (value: string | null) => {
+  if (!value) return ''
+  const d = new Date(value)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 
 const tone = (status: Match['status']) =>
   status === 'AwaitingResult' ? 'live' : status === 'Done' || status === 'Forfeit' ? 'soon' : 'done'
@@ -110,7 +119,27 @@ function MatchCard({ match }: { match: Match }) {
   )
 }
 
-function RoundColumn({ round }: { round: BracketRound }) {
+function RoundColumn({ round, onSaved }: { round: BracketRound; onSaved: () => void }) {
+  const isAdmin = session.isAdmin()
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(toLocalInput(round.scheduledAt))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function save(next: string | null) {
+    setBusy(true)
+    setError('')
+    try {
+      await setRoundTime(round.id, next)
+      setEditing(false)
+      onSaved()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save the time.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="w-64 shrink-0">
       <div className="mb-3 border-b border-line-soft pb-2">
@@ -126,6 +155,51 @@ function RoundColumn({ round }: { round: BracketRound }) {
               })}`
             : ''}
         </p>
+
+        {isAdmin && round.id > 0 && (
+          <div className="mt-2">
+            {editing ? (
+              <div className="space-y-1">
+                <input
+                  type="datetime-local"
+                  value={value}
+                  onChange={(event) => setValue(event.target.value)}
+                  className="w-full rounded border border-line bg-ink-deep px-2 py-1 text-[11px] text-val-white"
+                />
+                <div className="flex gap-2 text-[10px] uppercase tracking-[0.2em]">
+                  <button
+                    disabled={busy}
+                    onClick={() => void save(value ? new Date(value).toISOString() : null)}
+                    className="text-val-red disabled:opacity-50"
+                  >
+                    Save
+                  </button>
+                  <button disabled={busy} onClick={() => void save(null)} className="text-val-muted">
+                    Clear
+                  </button>
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      setEditing(false)
+                      setValue(toLocalInput(round.scheduledAt))
+                    }}
+                    className="text-val-muted"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                {error && <p className="text-[10px] text-val-red">{error}</p>}
+              </div>
+            ) : (
+              <button
+                onClick={() => setEditing(true)}
+                className="text-[10px] uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
+              >
+                {round.scheduledAt ? 'Change round time' : 'Set round time'}
+              </button>
+            )}
+          </div>
+        )}
       </div>
       <div className="space-y-3">
         {round.matches.map((match) => (
@@ -159,7 +233,8 @@ function Tab({
   )
 }
 
-export default function BracketView({ bracket }: { bracket: Bracket }) {
+export default function BracketView({ bracket, onSaved }: { bracket: Bracket; onSaved?: () => void }) {
+  const afterSave = onSaved ?? (() => window.location.reload())
   const hasLower = bracket.hasLowerBracket && bracket.lowerBracket.length > 0
 
   const [side, setSide] = useState<'upper' | 'lower'>('upper')
@@ -218,7 +293,7 @@ export default function BracketView({ bracket }: { bracket: Bracket }) {
         <div className="-mx-1 overflow-x-auto pb-2">
           <div className="flex min-w-max gap-4 px-1">
             {rounds.map((round) => (
-              <RoundColumn key={round.id} round={round} />
+              <RoundColumn key={round.id} round={round} onSaved={afterSave} />
             ))}
           </div>
         </div>

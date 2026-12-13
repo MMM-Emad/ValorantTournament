@@ -34,6 +34,9 @@
         public string? TeamBName { get; set; }
 
         public DateTime? ScheduledAt { get; set; }
+
+        // Closed until the match (or its round) has a time that has arrived.
+        public bool IsLocked { get; set; }
         public string Status { get; set; } = null!;
 
         public int? WinnerTeamId { get; set; }

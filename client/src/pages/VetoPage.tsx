@@ -1,9 +1,10 @@
-﻿import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Panel, SectionTitle } from '../components/ui'
 import { getMatch } from '../api/matches'
 import { listTeams } from '../api/teams'
 import { actVeto, getVeto, startVeto } from '../api/veto'
+import MatchLock from '../components/MatchLock'
 import { connectMatchRoom } from '../lib/matchChat'
 import type { MatchRoomStatus } from '../lib/matchChat'
 import { session } from '../lib/session'
@@ -121,6 +122,33 @@ export default function VetoPage() {
     return (
       <div className="mx-auto max-w-5xl px-5 py-20">
         <h1 className="text-4xl">Match not found</h1>
+      </div>
+    )
+  }
+
+  if (match.isLocked && !isAdmin) {
+    return (
+      <div className="mx-auto max-w-5xl px-5 py-12">
+        <Link
+          to={`/matches/${match.id}`}
+          className="text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
+        >
+          <span className="mr-2 inline-block h-2 w-2 -translate-y-px rotate-45 border-b border-l border-current" aria-hidden />
+          Back to the match
+        </Link>
+
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <Chip tone="soon">Veto</Chip>
+          <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
+            {match.roundName} - BO{match.bestOf}
+          </span>
+        </div>
+
+        <h1 className="mt-4 text-4xl md:text-5xl">
+          {match.teamAName ?? 'TBD'} <span className="text-val-muted">vs</span> {match.teamBName ?? 'TBD'}
+        </h1>
+
+        <MatchLock scheduledAt={match.scheduledAt} />
       </div>
     )
   }
@@ -294,4 +322,3 @@ export default function VetoPage() {
     </div>
   )
 }
-

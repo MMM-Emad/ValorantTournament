@@ -32,6 +32,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 TeamBId = match.TeamBId,
                 TeamBName = NameOf(teamNames, match.TeamBId),
                 ScheduledAt = match.ScheduledAt ?? match.Round?.ScheduledAt,
+                IsLocked = MatchSchedule.IsLocked(match, DateTime.UtcNow),
                 Status = match.Status.ToString(),
                 WinnerTeamId = match.WinnerTeamId,
                 WinnerName = NameOf(teamNames, match.WinnerTeamId),

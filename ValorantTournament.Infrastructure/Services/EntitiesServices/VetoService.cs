@@ -28,6 +28,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (match is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
 
+            if (!isAdmin && MatchSchedule.IsLocked(match, DateTime.UtcNow))
+                return new VetoResponseDTO { IsSuccess = false, Message = MatchSchedule.LockedMessage(match) };
+
             var session = await _context.VetoSessions
                 .AsNoTracking()
                 .Include(s => s.Steps)
@@ -55,6 +58,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (match is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
+
+            if (!isAdmin && MatchSchedule.IsLocked(match, DateTime.UtcNow))
+                return new VetoResponseDTO { IsSuccess = false, Message = MatchSchedule.LockedMessage(match) };
 
             if (match.TeamAId is null || match.TeamBId is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Both teams must be known before the veto can start." };
@@ -141,6 +147,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (match is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
+
+            if (!isAdmin && MatchSchedule.IsLocked(match, DateTime.UtcNow))
+                return new VetoResponseDTO { IsSuccess = false, Message = MatchSchedule.LockedMessage(match) };
 
             var session = await _context.VetoSessions
                 .Include(s => s.Steps)
