@@ -17,7 +17,7 @@ namespace ValorantTournament.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -184,7 +184,7 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasIndex("Name")
                         .IsUnique();
 
-                    b.ToTable("Maps", (string)null);
+                    b.ToTable("Maps");
                 });
 
             modelBuilder.Entity("ValorantTournament.Domain.Entites.Match", b =>
@@ -253,7 +253,7 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasIndex("RoundId", "PositionInRound")
                         .IsUnique();
 
-                    b.ToTable("Matches", (string)null);
+                    b.ToTable("Matches");
                 });
 
             modelBuilder.Entity("ValorantTournament.Domain.Entites.MatchMap", b =>
@@ -307,7 +307,7 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasIndex("MatchId", "MapNumber")
                         .IsUnique();
 
-                    b.ToTable("MatchMaps", (string)null);
+                    b.ToTable("MatchMaps");
                 });
 
             modelBuilder.Entity("ValorantTournament.Domain.Entites.MatchMessage", b =>
@@ -345,7 +345,7 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     b.HasIndex("MatchRoomId", "SentAt");
 
-                    b.ToTable("MatchMessages", (string)null);
+                    b.ToTable("MatchMessages");
                 });
 
             modelBuilder.Entity("ValorantTournament.Domain.Entites.MatchResultLog", b =>
@@ -385,7 +385,7 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     b.HasIndex("MatchId", "CreatedAt");
 
-                    b.ToTable("MatchResultLogs", (string)null);
+                    b.ToTable("MatchResultLogs");
                 });
 
             modelBuilder.Entity("ValorantTournament.Domain.Entites.MatchRoom", b =>
@@ -407,7 +407,7 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasIndex("MatchId")
                         .IsUnique();
 
-                    b.ToTable("MatchRooms", (string)null);
+                    b.ToTable("MatchRooms");
                 });
 
             modelBuilder.Entity("ValorantTournament.Domain.Entites.Round", b =>
@@ -443,7 +443,7 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasIndex("TournamentId", "RoundNumber")
                         .IsUnique();
 
-                    b.ToTable("Rounds", (string)null);
+                    b.ToTable("Rounds");
                 });
 
             modelBuilder.Entity("ValorantTournament.Domain.Entites.Team", b =>
@@ -491,7 +491,7 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasIndex("TournamentId", "Name")
                         .IsUnique();
 
-                    b.ToTable("Teams", (string)null);
+                    b.ToTable("Teams");
                 });
 
             modelBuilder.Entity("ValorantTournament.Domain.Entites.TeamInvite", b =>
@@ -544,7 +544,7 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     b.HasIndex("TeamId", "InvitedUserId");
 
-                    b.ToTable("TeamInvites", (string)null);
+                    b.ToTable("TeamInvites");
                 });
 
             modelBuilder.Entity("ValorantTournament.Domain.Entites.TeamMember", b =>
@@ -581,7 +581,7 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasIndex("TournamentId", "UserId")
                         .IsUnique();
 
-                    b.ToTable("TeamMembers", (string)null);
+                    b.ToTable("TeamMembers");
                 });
 
             modelBuilder.Entity("ValorantTournament.Domain.Entites.Tournament", b =>
@@ -593,6 +593,9 @@ namespace ValorantTournament.Infrastructure.Migrations
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
                     b.Property<DateTime?>("BracketGeneratedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("BracketPublishedAt")
                         .HasColumnType("datetime2");
 
                     b.Property<DateTime>("CreatedAt")
@@ -631,7 +634,7 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasIndex("Slug")
                         .IsUnique();
 
-                    b.ToTable("Tournaments", (string)null);
+                    b.ToTable("Tournaments");
                 });
 
             modelBuilder.Entity("ValorantTournament.Domain.Entites.VetoSession", b =>
@@ -667,7 +670,7 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasIndex("MatchId")
                         .IsUnique();
 
-                    b.ToTable("VetoSessions", (string)null);
+                    b.ToTable("VetoSessions");
                 });
 
             modelBuilder.Entity("ValorantTournament.Domain.Entites.VetoStep", b =>
@@ -712,7 +715,7 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasIndex("VetoSessionId", "StepNumber")
                         .IsUnique();
 
-                    b.ToTable("VetoSteps", (string)null);
+                    b.ToTable("VetoSteps");
                 });
 
             modelBuilder.Entity("ValorantTournament.Infrastructure.Persistence.AppUser", b =>
@@ -1133,7 +1136,7 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                             b1.HasKey("AppUserId", "Id");
 
-                            b1.ToTable("RefreshTokenModel", (string)null);
+                            b1.ToTable("RefreshTokenModel");
 
                             b1.WithOwner()
                                 .HasForeignKey("AppUserId");

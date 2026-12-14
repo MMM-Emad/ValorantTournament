@@ -16,7 +16,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             _context = context;
         }
 
-        public async Task<BracketResponseDTO> GetAsync(int tournamentId)
+        public async Task<BracketResponseDTO> GetAsync(int tournamentId, bool isAdmin)
         {
             var tournament = await _context.Tournaments
                 .AsNoTracking()
@@ -24,6 +24,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (tournament is null)
                 return new BracketResponseDTO { IsSuccess = false, Message = "Tournament not found." };
+
+            if (!isAdmin && tournament.BracketPublishedAt is null)
+               return new BracketResponseDTO
+               {
+                  IsSuccess = true,
+                  Message = tournament.BracketGeneratedAt is null
+                      ? "The bracket has not been drawn yet."
+                      : "The bracket has not been published yet.",
+                  Bracket = null
+               };
 
             var rounds = await _context.Rounds
                 .AsNoTracking()
@@ -66,6 +76,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (tournament.Status == TournamentStatus.Finished)
                 return new BracketResponseDTO { IsSuccess = false, Message = "This tournament is already finished." };
+
+            if (tournament.BracketPublishedAt is not null)
+              return new BracketResponseDTO
+              {
+                  IsSuccess = false,
+                  Message = "The bracket is published, so it can no longer be redrawn."
+              };
 
             var existingRounds = await _context.Rounds
                 .Where(r => r.TournamentId == tournamentId)
@@ -371,6 +388,29 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
+        public async Task<BracketResponseDTO> PublishAsync(int tournamentId)
+        {
+            var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId);
+
+            if (tournament is null)
+                return new BracketResponseDTO { IsSuccess = false, Message = "Tournament not found." };
+
+            if (tournament.BracketPublishedAt is not null)
+                return new BracketResponseDTO { IsSuccess = false, Message = "The bracket is already published." };
+
+            var hasRounds = await _context.Rounds.AnyAsync(r => r.TournamentId == tournamentId);
+
+            if (!hasRounds)
+                return new BracketResponseDTO { IsSuccess = false, Message = "Draw the bracket before publishing it." };
+
+            tournament.BracketPublishedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+
+            var published = await GetAsync(tournamentId, isAdmin: true);
+            published.Message = "Bracket published.";
+            return published;
+        }
+
         public async Task<BracketResponseDTO> SetRoundTimeAsync(int roundId, SetRoundTimeDTO setRoundTimeDTO)
         {
             var round = await _context.Rounds.FirstOrDefaultAsync(r => r.Id == roundId);
@@ -380,7 +420,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             round.ScheduledAt = setRoundTimeDTO.ScheduledAt;
             await _context.SaveChangesAsync();
 
-            return await GetAsync(round.TournamentId);
+            return await GetAsync(round.TournamentId, isAdmin: true);
         }
 
         public async Task<StandingsResponseDTO> GetStandingsAsync(int tournamentId)
@@ -523,6 +563,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 TournamentName = tournament.Name,
                 HasLowerBracket = hasLower,
                 BracketGeneratedAt = tournament.BracketGeneratedAt,
+                BracketPublishedAt = tournament.BracketPublishedAt,
                 TeamCount = teamNames.Count,
                 UpperBracket = roundDtos
                     .Where(r => !r.IsLowerBracket && (grandFinalRound is null || r.Id != grandFinalRound.Id))

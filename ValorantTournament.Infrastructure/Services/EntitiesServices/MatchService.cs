@@ -16,8 +16,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             _context = context;
         }
 
-        public async Task<MatchListResponseDTO> GetByTournamentAsync(int tournamentId)
+        public async Task<MatchListResponseDTO> GetByTournamentAsync(int tournamentId, bool isAdmin)
         {
+            if (!isAdmin && !await IsBracketPublishedAsync(tournamentId))
+                return new MatchListResponseDTO
+                {
+                    IsSuccess = true,
+                    Message = "The bracket has not been published yet.",
+                    Matches = new List<MatchDTO>()
+                };
+
             var matches = await _context.Matches
                 .AsNoTracking()
                 .Include(m => m.Round)
@@ -53,7 +61,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<MatchResponseDTO> GetByIdAsync(int matchId)
+        public async Task<MatchResponseDTO> GetByIdAsync(int matchId, bool isAdmin)
         {
             var match = await _context.Matches
                 .AsNoTracking()
@@ -64,6 +72,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (match is null)
                 return new MatchResponseDTO { IsSuccess = false, Message = "Match not found." };
+
+            if (!isAdmin && match.Tournament is not null && match.Tournament.BracketPublishedAt is null)
+                return new MatchResponseDTO { IsSuccess = false, Message = "The bracket has not been published yet." };
 
             var siblings = await _context.Matches
                 .AsNoTracking()
@@ -97,7 +108,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             match.ScheduledAt = setMatchTimeDTO.ScheduledAt;
             await _context.SaveChangesAsync();
 
-            return await GetByIdAsync(matchId);
+            return await GetByIdAsync(matchId, true);
         }
 
         public async Task<MatchResponseDTO> EnterMapResultAsync(int matchId, int mapNumber, EnterMapResultDTO enterMapResultDTO, string adminUserId)
@@ -179,7 +190,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             int mapsB = match.Maps.Count(m => m.WinnerTeamId is not null && m.WinnerTeamId == match.TeamBId);
 
             if (mapsA < needed && mapsB < needed)
-                return await GetByIdAsync(matchId);
+                return await GetByIdAsync(matchId, true);
 
             int winnerId = mapsA >= needed ? match.TeamAId.Value : match.TeamBId.Value;
             int loserId = mapsA >= needed ? match.TeamBId.Value : match.TeamAId.Value;
@@ -212,7 +223,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await BracketResolver.ResolveAsync(_context, match.TournamentId, adminUserId);
             await SyncTournamentStatusAsync(match.TournamentId);
 
-            return await GetByIdAsync(matchId);
+            return await GetByIdAsync(matchId, true);
         }
 
         public async Task<MatchResponseDTO> RevertResultAsync(int matchId, RevertMatchDTO revertMatchDTO, string adminUserId)
@@ -272,7 +283,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await _context.SaveChangesAsync();
             await SyncTournamentStatusAsync(match.TournamentId);
 
-            return await GetByIdAsync(matchId);
+            return await GetByIdAsync(matchId, true);
         }
 
         public async Task<MatchResultLogListResponseDTO> GetResultLogAsync(int matchId)
@@ -299,6 +310,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .ToListAsync();
 
             return new MatchResultLogListResponseDTO { IsSuccess = true, Message = "History loaded.", Logs = logs };
+        }
+
+        private async Task<bool> IsBracketPublishedAsync(int tournamentId)
+        {
+            var publishedAt = await _context.Tournaments
+                .AsNoTracking()
+                .Where(t => t.Id == tournamentId)
+                .Select(t => t.BracketPublishedAt)
+                .FirstOrDefaultAsync();
+
+            return publishedAt is not null;
         }
 
         // Locked once a match fed by this one has been played: no silent cascade.

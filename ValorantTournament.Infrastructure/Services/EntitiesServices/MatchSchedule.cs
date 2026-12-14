@@ -19,6 +19,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return opensAtUtc <= utcNow;
         }
 
+        public static bool IsPublished(Match match) => match.Tournament?.BracketPublishedAt is not null;
+
+        // Why a player cannot open this match right now, or null when they can.
+        public static string? BlockedReason(Match match, DateTime utcNow)
+        {
+            if (match.Tournament is not null && match.Tournament.BracketPublishedAt is null)
+                return "The bracket has not been published yet.";
+
+            return IsLocked(match, utcNow) ? LockedMessage(match) : null;
+        }
+
         public static bool IsLocked(Match match, DateTime utcNow) =>
             match.Status is not (MatchStatus.Done or MatchStatus.Forfeit or MatchStatus.Bye)
             && !IsOpen(match, utcNow);

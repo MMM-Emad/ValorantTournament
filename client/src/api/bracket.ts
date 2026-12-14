@@ -1,4 +1,4 @@
-﻿import { api } from '../lib/api'
+import { api } from '../lib/api'
 import type { ApiEnvelope } from '../lib/api'
 import type { BracketResponse, StandingsResponse } from '../types'
 
@@ -11,6 +11,11 @@ export async function generateBracket(tournamentId: number, regenerate = false) 
   const { data } = await api.post<ApiEnvelope<BracketResponse>>(`/api/bracket/${tournamentId}/generate`, {
     regenerate,
   })
+  return data
+}
+
+export async function publishBracket(tournamentId: number) {
+  const { data } = await api.post<ApiEnvelope<BracketResponse>>(`/api/bracket/${tournamentId}/publish`)
   return data
 }
 

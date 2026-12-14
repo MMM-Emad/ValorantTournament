@@ -23,13 +23,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var match = await _context.Matches
                 .AsNoTracking()
                 .Include(m => m.Round)
+                .Include(m => m.Tournament)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
 
             if (match is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
 
-            if (!isAdmin && MatchSchedule.IsLocked(match, DateTime.UtcNow))
-                return new VetoResponseDTO { IsSuccess = false, Message = MatchSchedule.LockedMessage(match) };
+            if (!isAdmin)
+            {
+                var blocked = MatchSchedule.BlockedReason(match, DateTime.UtcNow);
+                if (blocked is not null)
+                    return new VetoResponseDTO { IsSuccess = false, Message = blocked };
+            }
 
             var session = await _context.VetoSessions
                 .AsNoTracking()
@@ -54,13 +59,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         {
             var match = await _context.Matches
                 .Include(m => m.Round)
+                .Include(m => m.Tournament)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
 
             if (match is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
 
-            if (!isAdmin && MatchSchedule.IsLocked(match, DateTime.UtcNow))
-                return new VetoResponseDTO { IsSuccess = false, Message = MatchSchedule.LockedMessage(match) };
+            if (!isAdmin)
+            {
+                var blocked = MatchSchedule.BlockedReason(match, DateTime.UtcNow);
+                if (blocked is not null)
+                    return new VetoResponseDTO { IsSuccess = false, Message = blocked };
+            }
 
             if (match.TeamAId is null || match.TeamBId is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Both teams must be known before the veto can start." };
@@ -143,13 +153,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         {
             var match = await _context.Matches
                 .Include(m => m.Round)
+                .Include(m => m.Tournament)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
 
             if (match is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
 
-            if (!isAdmin && MatchSchedule.IsLocked(match, DateTime.UtcNow))
-                return new VetoResponseDTO { IsSuccess = false, Message = MatchSchedule.LockedMessage(match) };
+            if (!isAdmin)
+            {
+                var blocked = MatchSchedule.BlockedReason(match, DateTime.UtcNow);
+                if (blocked is not null)
+                    return new VetoResponseDTO { IsSuccess = false, Message = blocked };
+            }
 
             var session = await _context.VetoSessions
                 .Include(s => s.Steps)

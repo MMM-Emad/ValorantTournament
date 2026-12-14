@@ -24,6 +24,9 @@ namespace ValorantTournament.Domain.Entites
 
         public DateTime? BracketGeneratedAt { get; set; }
 
+        // Null until the admin publishes the draw. Players see nothing before that.
+        public DateTime? BracketPublishedAt { get; set; }
+
         public string CreatedByUserId { get; set; } = null!;
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

@@ -6,7 +6,7 @@ import BracketView from '../components/BracketView'
 import { formatDate, formatOf } from '../components/TournamentCard'
 import { getTournamentBySlug } from '../api/tournaments'
 import { listTeams } from '../api/teams'
-import { generateBracket, getBracket, getStandings } from '../api/bracket'
+import { generateBracket, getBracket, getStandings, publishBracket } from '../api/bracket'
 import { listMatches } from '../api/matches'
 import { session } from '../lib/session'
 import type { Bracket, Match, StandingRow, Team, Tournament } from '../types'
@@ -34,6 +34,8 @@ export default function TournamentDetailPage() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [bracketError, setBracketError] = useState('')
+  const [bracketNote, setBracketNote] = useState('')
+  const [bracketPublished, setBracketPublished] = useState(true)
   const [teamError, setTeamError] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
 
@@ -49,7 +51,11 @@ export default function TournamentDetailPage() {
           if (alive) setTeams(list)
 
           const drawn = await getBracket(found.id).catch(() => null)
-          if (alive) setBracket(drawn?.bracket ?? null)
+          if (alive) {
+            setBracket(drawn?.bracket ?? null)
+            setBracketNote(drawn?.bracket ? '' : drawn?.message ?? '')
+            setBracketPublished(Boolean(drawn?.bracket?.bracketPublishedAt))
+          }
 
           const rows = await getStandings(found.id).catch(() => [])
           if (alive) setStandings(rows)
@@ -255,8 +261,8 @@ export default function TournamentDetailPage() {
               {!bracket || bracket.upperBracket.length === 0 ? (
                 <div className="space-y-4">
                   <EmptyState
-                    title="Not drawn yet"
-                    hint="The bracket is drawn at random once registration closes."
+                    title={bracketNote ? 'Not published yet' : 'Not drawn yet'}
+                    hint={bracketNote || 'The bracket is drawn at random once registration closes.'}
                   />
                   {isAdmin && (
                     <Button
@@ -281,7 +287,7 @@ export default function TournamentDetailPage() {
                 </div>
               ) : (
                 <>
-                  {isAdmin && (
+                  {isAdmin && !bracketPublished && (
                     <div className="flex flex-wrap items-center gap-3">
                       <Button
                         size="sm"
@@ -306,6 +312,38 @@ export default function TournamentDetailPage() {
                       </Button>
                       <span className="text-xs text-val-muted">
                         Redrawing is refused once a match has been played.
+                      </span>
+                    </div>
+                  )}
+
+                  {isAdmin && !bracketPublished && (
+                    <div className="flex flex-wrap items-center gap-3 border border-val-red/40 bg-val-red/5 px-4 py-3">
+                      <Button
+                        size="sm"
+                        disabled={busy}
+                        onClick={async () => {
+                          if (!window.confirm('Publish the bracket? Players will see it, and it can no longer be redrawn.')) return
+                          setBusy(true)
+                          setBracketError('')
+                          try {
+                            await publishBracket(tournament.id)
+                            const fresh = await getBracket(tournament.id)
+                            setBracket(fresh.bracket)
+                            setBracketPublished(Boolean(fresh.bracket?.bracketPublishedAt))
+                            setBracketNote('')
+                            const played = await listMatches(tournament.id).catch(() => [] as Match[])
+                            setMatches(played)
+                          } catch (e) {
+                            setBracketError(e instanceof Error ? e.message : 'Could not publish the bracket.')
+                          } finally {
+                            setBusy(false)
+                          }
+                        }}
+                      >
+                        Publish bracket
+                      </Button>
+                      <span className="text-xs text-val-muted">
+                        Players cannot see the bracket or the matches until you publish, and redrawing stops after that.
                       </span>
                     </div>
                   )}
@@ -356,7 +394,7 @@ export default function TournamentDetailPage() {
 
           {tab === 'Matches' && (
             matches.length === 0 ? (
-              <EmptyState title="No matches yet" hint="They show up here once the bracket is drawn." />
+              <EmptyState title="No matches yet" hint={bracketNote || 'They show up here once the bracket is drawn.'} />
             ) : (
               <div>
                 {signedIn && myTeamIds.length > 0 && (

@@ -19,6 +19,7 @@ namespace ValorantTournament.Application.DTOs.BracketDTOs
         public string TournamentName { get; set; } = null!;
         public bool HasLowerBracket { get; set; }
         public DateTime? BracketGeneratedAt { get; set; }
+        public DateTime? BracketPublishedAt { get; set; }
         public int TeamCount { get; set; }
         public List<BracketRoundDTO> UpperBracket { get; set; } = new();
         public List<BracketRoundDTO> LowerBracket { get; set; } = new();

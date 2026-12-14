@@ -24,7 +24,7 @@ namespace ValorantTournament.API.Controllers
         [HttpGet("tournament/{tournamentId:int}")]
         public async Task<IActionResult> GetByTournament(int tournamentId)
         {
-            var result = await _matchService.GetByTournamentAsync(tournamentId);
+            var result = await _matchService.GetByTournamentAsync(tournamentId, User.IsInRole("Admin"));
             var response = ApiResponse.Success(result);
             return Ok(response);
         }
@@ -32,7 +32,7 @@ namespace ValorantTournament.API.Controllers
         [HttpGet("{id:int}")]
         public async Task<IActionResult> GetById(int id)
         {
-            var result = await _matchService.GetByIdAsync(id);
+            var result = await _matchService.GetByIdAsync(id, User.IsInRole("Admin"));
 
             if (!result.IsSuccess)
             {

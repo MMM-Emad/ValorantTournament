@@ -25,7 +25,7 @@ namespace ValorantTournament.API.Controllers
         [HttpGet("{tournamentId:int}")]
         public async Task<IActionResult> Get(int tournamentId)
         {
-            var result = await _bracketService.GetAsync(tournamentId);
+            var result = await _bracketService.GetAsync(tournamentId, User.IsInRole("Admin"));
 
             if (!result.IsSuccess)
             {
@@ -82,6 +82,21 @@ namespace ValorantTournament.API.Controllers
 
             var response = ApiResponse.Success(result);
             return Ok(response);
+        }
+
+        [Authorize(Roles = "Admin")]
+        [HttpPost("{tournamentId:int}/publish")]
+        public async Task<IActionResult> Publish(int tournamentId)
+        {
+            var result = await _bracketService.PublishAsync(tournamentId);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            return Ok(ApiResponse.Success(result, "Bracket published."));
         }
     }
 }

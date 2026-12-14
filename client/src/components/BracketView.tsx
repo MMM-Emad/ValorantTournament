@@ -121,6 +121,9 @@ function MatchCard({ match }: { match: Match }) {
 
 function RoundColumn({ round, onSaved }: { round: BracketRound; onSaved: () => void }) {
   const isAdmin = session.isAdmin()
+  // The grand final is drawn as its own column with a synthetic id, so its real round id
+  // comes from the match itself.
+  const roundId = round.id > 0 ? round.id : round.matches[0]?.roundId
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(toLocalInput(round.scheduledAt))
   const [busy, setBusy] = useState(false)
@@ -130,7 +133,7 @@ function RoundColumn({ round, onSaved }: { round: BracketRound; onSaved: () => v
     setBusy(true)
     setError('')
     try {
-      await setRoundTime(round.id, next)
+      await setRoundTime(roundId!, next)
       setEditing(false)
       onSaved()
     } catch (e) {
@@ -156,7 +159,7 @@ function RoundColumn({ round, onSaved }: { round: BracketRound; onSaved: () => v
             : ''}
         </p>
 
-        {isAdmin && round.id > 0 && (
+        {isAdmin && roundId !== undefined && (
           <div className="mt-2">
             {editing ? (
               <div className="space-y-1">
