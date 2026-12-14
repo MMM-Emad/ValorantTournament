@@ -109,6 +109,7 @@ export type Team = {
   id: number
   tournamentId: number
   tournamentName: string
+  tournamentStatus: string
   name: string
   captainUserId: string
   status: TeamStatus

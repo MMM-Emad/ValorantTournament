@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Alert } from '../components/AuthShell'
 import { Button, EmptyState, Field, Panel, SectionTitle } from '../components/ui'
@@ -157,6 +157,8 @@ export default function TeamPage() {
 
       {teams.map((team) => {
         const isCaptain = team.captainUserId === user?.id
+        // Once the tournament leaves registration the roster is frozen.
+        const rosterOpen = team.tournamentStatus === 'Registration'
         const pending = teamInvites[team.id] ?? []
         const empty = team.maxMembers - team.memberCount
 
@@ -192,7 +194,7 @@ export default function TeamPage() {
                       <span className="text-[10px] uppercase tracking-[0.2em] text-val-muted">
                         {player.role}
                       </span>
-                      {isCaptain && player.userId !== user?.id && (
+                      {isCaptain && rosterOpen && player.userId !== user?.id && (
                         <button
                           className="text-[10px] uppercase tracking-[0.2em] text-val-red hover:underline"
                           disabled={busy}
@@ -284,7 +286,12 @@ export default function TeamPage() {
               )}
 
               <div className="mt-6 flex flex-wrap gap-2 border-t border-line-soft pt-5">
-                {isCaptain ? (
+                {!rosterOpen && (
+                  <p className="w-full text-xs text-val-muted">
+                    The roster is locked because the tournament has started. No adding, removing or leaving.
+                  </p>
+                )}
+                {isCaptain && rosterOpen && (
                   <Button
                     size="sm"
                     variant="ghost"
@@ -293,7 +300,8 @@ export default function TeamPage() {
                   >
                     Remove team
                   </Button>
-                ) : (
+                )}
+                {!isCaptain && rosterOpen && (
                   <Button
                     size="sm"
                     variant="ghost"

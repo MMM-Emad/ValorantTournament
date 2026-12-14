@@ -2,43 +2,65 @@ $ErrorActionPreference = 'Stop'
 $root = (Get-Location).Path
 
 $client = $root
-if (-not (Test-Path (Join-Path $client 'src/pages/TournamentDetailPage.tsx'))) {
+if (-not (Test-Path (Join-Path $client 'src/pages/TeamPage.tsx'))) {
     $client = Join-Path $root 'client'
 }
-if (-not (Test-Path (Join-Path $client 'src/pages/TournamentDetailPage.tsx'))) {
+if (-not (Test-Path (Join-Path $client 'src/pages/TeamPage.tsx'))) {
     throw 'Run this from the repo root or from the client folder.'
+}
+
+function Apply-Edit {
+    param([string]$Path, [string]$Label, [string]$Old, [string]$New)
+
+    if (-not (Test-Path $Path)) { Write-Host "  MISS $Label (file not found)"; return $false }
+
+    $text = [System.IO.File]::ReadAllText($Path)
+    $crlf = $text.Contains("`r`n")
+
+    # Compare on normalised line endings: the repo is LF, a Windows checkout is CRLF.
+    $lf = $text.Replace("`r`n", "`n")
+    $oldLf = $Old.Replace("`r`n", "`n")
+    $newLf = $New.Replace("`r`n", "`n")
+
+    if ($lf.Contains($newLf)) { Write-Host "  skip $Label (already applied)"; return $true }
+    if (-not $lf.Contains($oldLf)) { Write-Host "  MISS $Label"; return $false }
+
+    $result = $lf.Replace($oldLf, $newLf)
+    if ($crlf) { $result = $result.Replace("`n", "`r`n") }
+
+    [System.IO.File]::WriteAllText($Path, $result)
+    Write-Host "  ok   $Label"
+    return $true
 }
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backup = Join-Path $client ".backup-$stamp"
-foreach ($relative in @('src/types.ts', 'src/api/bracket.ts', 'src/pages/TournamentDetailPage.tsx')) {
+foreach ($relative in @('src/types.ts', 'src/api/bracket.ts', 'src/pages/TournamentDetailPage.tsx', 'src/pages/TeamPage.tsx', 'src/components/BracketView.tsx')) {
+    $source = Join-Path $client $relative
+    if (-not (Test-Path $source)) { continue }
     $destination = Join-Path $backup $relative
     New-Item -ItemType Directory -Force -Path (Split-Path $destination) | Out-Null
-    Copy-Item (Join-Path $client $relative) $destination
+    Copy-Item $source $destination
 }
 Write-Host "Originals saved in .backup-$stamp"
 Write-Host ''
-$old = @'
+
+$failed = @()
+$ok = Apply-Edit -Path (Join-Path $client 'src/types.ts') -Label 'types: bracketPublishedAt' -Old @'
   bracketGeneratedAt: string | null
   teamCount: number
-'@
-$new = @'
+  upperBracket: BracketRound[]
+'@ -New @'
   bracketGeneratedAt: string | null
   bracketPublishedAt: string | null
   teamCount: number
+  upperBracket: BracketRound[]
 '@
-$path = Join-Path $client 'src/types.ts'
-$text = [System.IO.File]::ReadAllText($path)
-if (-not $text.Contains($old)) {
-    throw "Edit 1 no longer matches src/types.ts. Nothing else was changed, restore from .backup-$stamp."
-}
-[System.IO.File]::WriteAllText($path, $text.Replace($old, $new))
-Write-Host '  edit 1 applied to src/types.ts'
+if (-not $ok) { $failed += 'types: bracketPublishedAt' }
 
-$old = @'
+$ok = Apply-Edit -Path (Join-Path $client 'src/api/bracket.ts') -Label 'api/bracket: publishBracket' -Old @'
 export async function setRoundTime(
-'@
-$new = @'
+'@ -New @'
 export async function publishBracket(tournamentId: number) {
   const { data } = await api.post<ApiEnvelope<BracketResponse>>(`/api/bracket/${tournamentId}/publish`)
   return data
@@ -46,49 +68,28 @@ export async function publishBracket(tournamentId: number) {
 
 export async function setRoundTime(
 '@
-$path = Join-Path $client 'src/api/bracket.ts'
-$text = [System.IO.File]::ReadAllText($path)
-if (-not $text.Contains($old)) {
-    throw "Edit 2 no longer matches src/api/bracket.ts. Nothing else was changed, restore from .backup-$stamp."
-}
-[System.IO.File]::WriteAllText($path, $text.Replace($old, $new))
-Write-Host '  edit 2 applied to src/api/bracket.ts'
+if (-not $ok) { $failed += 'api/bracket: publishBracket' }
 
-$old = @'
+$ok = Apply-Edit -Path (Join-Path $client 'src/pages/TournamentDetailPage.tsx') -Label 'page: import publishBracket' -Old @'
 import { generateBracket, getBracket, getStandings } from '../api/bracket'
-'@
-$new = @'
+'@ -New @'
 import { generateBracket, getBracket, getStandings, publishBracket } from '../api/bracket'
 '@
-$path = Join-Path $client 'src/pages/TournamentDetailPage.tsx'
-$text = [System.IO.File]::ReadAllText($path)
-if (-not $text.Contains($old)) {
-    throw "Edit 3 no longer matches src/pages/TournamentDetailPage.tsx. Nothing else was changed, restore from .backup-$stamp."
-}
-[System.IO.File]::WriteAllText($path, $text.Replace($old, $new))
-Write-Host '  edit 3 applied to src/pages/TournamentDetailPage.tsx'
+if (-not $ok) { $failed += 'page: import publishBracket' }
 
-$old = @'
+$ok = Apply-Edit -Path (Join-Path $client 'src/pages/TournamentDetailPage.tsx') -Label 'page: bracket state' -Old @'
   const [bracketError, setBracketError] = useState('')
-'@
-$new = @'
+'@ -New @'
   const [bracketError, setBracketError] = useState('')
   const [bracketNote, setBracketNote] = useState('')
   const [bracketPublished, setBracketPublished] = useState(true)
 '@
-$path = Join-Path $client 'src/pages/TournamentDetailPage.tsx'
-$text = [System.IO.File]::ReadAllText($path)
-if (-not $text.Contains($old)) {
-    throw "Edit 4 no longer matches src/pages/TournamentDetailPage.tsx. Nothing else was changed, restore from .backup-$stamp."
-}
-[System.IO.File]::WriteAllText($path, $text.Replace($old, $new))
-Write-Host '  edit 4 applied to src/pages/TournamentDetailPage.tsx'
+if (-not $ok) { $failed += 'page: bracket state' }
 
-$old = @'
+$ok = Apply-Edit -Path (Join-Path $client 'src/pages/TournamentDetailPage.tsx') -Label 'page: loader note' -Old @'
           const drawn = await getBracket(found.id).catch(() => null)
           if (alive) setBracket(drawn?.bracket ?? null)
-'@
-$new = @'
+'@ -New @'
           const drawn = await getBracket(found.id).catch(() => null)
           if (alive) {
             setBracket(drawn?.bracket ?? null)
@@ -96,35 +97,22 @@ $new = @'
             setBracketPublished(Boolean(drawn?.bracket?.bracketPublishedAt))
           }
 '@
-$path = Join-Path $client 'src/pages/TournamentDetailPage.tsx'
-$text = [System.IO.File]::ReadAllText($path)
-if (-not $text.Contains($old)) {
-    throw "Edit 5 no longer matches src/pages/TournamentDetailPage.tsx. Nothing else was changed, restore from .backup-$stamp."
-}
-[System.IO.File]::WriteAllText($path, $text.Replace($old, $new))
-Write-Host '  edit 5 applied to src/pages/TournamentDetailPage.tsx'
+if (-not $ok) { $failed += 'page: loader note' }
 
-$old = @'
+$ok = Apply-Edit -Path (Join-Path $client 'src/pages/TournamentDetailPage.tsx') -Label 'page: empty state text' -Old @'
                   <EmptyState
                     title="Not drawn yet"
                     hint="The bracket is drawn at random once registration closes."
                   />
-'@
-$new = @'
+'@ -New @'
                   <EmptyState
                     title={bracketNote ? 'Not published yet' : 'Not drawn yet'}
                     hint={bracketNote || 'The bracket is drawn at random once registration closes.'}
                   />
 '@
-$path = Join-Path $client 'src/pages/TournamentDetailPage.tsx'
-$text = [System.IO.File]::ReadAllText($path)
-if (-not $text.Contains($old)) {
-    throw "Edit 6 no longer matches src/pages/TournamentDetailPage.tsx. Nothing else was changed, restore from .backup-$stamp."
-}
-[System.IO.File]::WriteAllText($path, $text.Replace($old, $new))
-Write-Host '  edit 6 applied to src/pages/TournamentDetailPage.tsx'
+if (-not $ok) { $failed += 'page: empty state text' }
 
-$old = @'
+$ok = Apply-Edit -Path (Join-Path $client 'src/pages/TournamentDetailPage.tsx') -Label 'page: redraw only while unpublished' -Old @'
                   {isAdmin && (
                     <div className="flex flex-wrap items-center gap-3">
                       <Button
@@ -133,8 +121,7 @@ $old = @'
                         disabled={busy}
                         onClick={async () => {
                           if (!window.confirm('Redraw the whole bracket? This only works while no match has been played.')) return
-'@
-$new = @'
+'@ -New @'
                   {isAdmin && !bracketPublished && (
                     <div className="flex flex-wrap items-center gap-3">
                       <Button
@@ -144,22 +131,15 @@ $new = @'
                         onClick={async () => {
                           if (!window.confirm('Redraw the whole bracket? This only works while no match has been played.')) return
 '@
-$path = Join-Path $client 'src/pages/TournamentDetailPage.tsx'
-$text = [System.IO.File]::ReadAllText($path)
-if (-not $text.Contains($old)) {
-    throw "Edit 7 no longer matches src/pages/TournamentDetailPage.tsx. Nothing else was changed, restore from .backup-$stamp."
-}
-[System.IO.File]::WriteAllText($path, $text.Replace($old, $new))
-Write-Host '  edit 7 applied to src/pages/TournamentDetailPage.tsx'
+if (-not $ok) { $failed += 'page: redraw only while unpublished' }
 
-$old = @'
+$ok = Apply-Edit -Path (Join-Path $client 'src/pages/TournamentDetailPage.tsx') -Label 'page: publish button' -Old @'
                       <span className="text-xs text-val-muted">
                         Redrawing is refused once a match has been played.
                       </span>
                     </div>
                   )}
-'@
-$new = @'
+'@ -New @'
                       <span className="text-xs text-val-muted">
                         Redrawing is refused once a match has been played.
                       </span>
@@ -198,27 +178,127 @@ $new = @'
                     </div>
                   )}
 '@
-$path = Join-Path $client 'src/pages/TournamentDetailPage.tsx'
-$text = [System.IO.File]::ReadAllText($path)
-if (-not $text.Contains($old)) {
-    throw "Edit 8 no longer matches src/pages/TournamentDetailPage.tsx. Nothing else was changed, restore from .backup-$stamp."
-}
-[System.IO.File]::WriteAllText($path, $text.Replace($old, $new))
-Write-Host '  edit 8 applied to src/pages/TournamentDetailPage.tsx'
+if (-not $ok) { $failed += 'page: publish button' }
 
-$old = @'
+$ok = Apply-Edit -Path (Join-Path $client 'src/pages/TournamentDetailPage.tsx') -Label 'page: matches empty hint' -Old @'
               <EmptyState title="No matches yet" hint="They show up here once the bracket is drawn." />
-'@
-$new = @'
+'@ -New @'
               <EmptyState title="No matches yet" hint={bracketNote || 'They show up here once the bracket is drawn.'} />
 '@
-$path = Join-Path $client 'src/pages/TournamentDetailPage.tsx'
-$text = [System.IO.File]::ReadAllText($path)
-if (-not $text.Contains($old)) {
-    throw "Edit 9 no longer matches src/pages/TournamentDetailPage.tsx. Nothing else was changed, restore from .backup-$stamp."
-}
-[System.IO.File]::WriteAllText($path, $text.Replace($old, $new))
-Write-Host '  edit 9 applied to src/pages/TournamentDetailPage.tsx'
+if (-not $ok) { $failed += 'page: matches empty hint' }
+
+$ok = Apply-Edit -Path (Join-Path $client 'src/types.ts') -Label 'types: tournamentStatus' -Old @'
+  tournamentId: number
+  tournamentName: string
+  name: string
+'@ -New @'
+  tournamentId: number
+  tournamentName: string
+  tournamentStatus: string
+  name: string
+'@
+if (-not $ok) { $failed += 'types: tournamentStatus' }
+
+$ok = Apply-Edit -Path (Join-Path $client 'src/pages/TeamPage.tsx') -Label 'team page: rosterOpen' -Old @'
+        const isCaptain = team.captainUserId === user?.id
+'@ -New @'
+        const isCaptain = team.captainUserId === user?.id
+        // Once the tournament leaves registration the roster is frozen.
+        const rosterOpen = team.tournamentStatus === 'Registration'
+'@
+if (-not $ok) { $failed += 'team page: rosterOpen' }
+
+$ok = Apply-Edit -Path (Join-Path $client 'src/pages/TeamPage.tsx') -Label 'team page: hide member remove' -Old @'
+                      {isCaptain && player.userId !== user?.id && (
+'@ -New @'
+                      {isCaptain && rosterOpen && player.userId !== user?.id && (
+'@
+if (-not $ok) { $failed += 'team page: hide member remove' }
+
+$ok = Apply-Edit -Path (Join-Path $client 'src/pages/TeamPage.tsx') -Label 'team page: lock note and buttons' -Old @'
+              <div className="mt-6 flex flex-wrap gap-2 border-t border-line-soft pt-5">
+                {isCaptain ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => run(() => deleteTeam(team.id), 'Team removed.')}
+                  >
+                    Remove team
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => run(() => leaveTeam(team.id), 'You left the team.')}
+                  >
+                    Leave team
+                  </Button>
+                )}
+'@ -New @'
+              <div className="mt-6 flex flex-wrap gap-2 border-t border-line-soft pt-5">
+                {!rosterOpen && (
+                  <p className="w-full text-xs text-val-muted">
+                    The roster is locked because the tournament has started. No adding, removing or leaving.
+                  </p>
+                )}
+                {isCaptain && rosterOpen && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => run(() => deleteTeam(team.id), 'Team removed.')}
+                  >
+                    Remove team
+                  </Button>
+                )}
+                {!isCaptain && rosterOpen && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => run(() => leaveTeam(team.id), 'You left the team.')}
+                  >
+                    Leave team
+                  </Button>
+                )}
+'@
+if (-not $ok) { $failed += 'team page: lock note and buttons' }
+
+$ok = Apply-Edit -Path (Join-Path $client 'src/components/BracketView.tsx') -Label 'bracket: grand final round id' -Old @'
+function RoundColumn({ round, onSaved }: { round: BracketRound; onSaved: () => void }) {
+  const isAdmin = session.isAdmin()
+'@ -New @'
+function RoundColumn({ round, onSaved }: { round: BracketRound; onSaved: () => void }) {
+  const isAdmin = session.isAdmin()
+  // The grand final is drawn as its own column with a synthetic id, so its real round id
+  // comes from the match itself.
+  const roundId = round.id > 0 ? round.id : round.matches[0]?.roundId
+'@
+if (-not $ok) { $failed += 'bracket: grand final round id' }
+
+$ok = Apply-Edit -Path (Join-Path $client 'src/components/BracketView.tsx') -Label 'bracket: save uses real round id' -Old @'
+      await setRoundTime(round.id, next)
+'@ -New @'
+      await setRoundTime(roundId!, next)
+'@
+if (-not $ok) { $failed += 'bracket: save uses real round id' }
+
+$ok = Apply-Edit -Path (Join-Path $client 'src/components/BracketView.tsx') -Label 'bracket: editor shows for grand final' -Old @'
+        {isAdmin && round.id > 0 && (
+'@ -New @'
+        {isAdmin && roundId !== undefined && (
+'@
+if (-not $ok) { $failed += 'bracket: editor shows for grand final' }
 
 Write-Host ''
-Write-Host 'Done. Run npm run build, then restart the dev server if it is running.'
+if ($failed.Count -gt 0) {
+    Write-Host 'Some edits did not match:'
+    $failed | ForEach-Object { Write-Host "  - $_" }
+    Write-Host ''
+    Write-Host "Everything else was applied. Send me this list and I will adjust the missing ones. Backups are in .backup-$stamp."
+    exit 1
+}
+
+Write-Host 'All edits applied. Run npm run build.'

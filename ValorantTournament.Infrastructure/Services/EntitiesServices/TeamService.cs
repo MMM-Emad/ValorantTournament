@@ -193,6 +193,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.Status == TeamStatus.Withdrawn)
                 return new TeamResponseDTO { Message = "This team has already withdrawn!" };
 
+            // Once the tournament is running the roster is frozen, for the admin too.
+            if (!IsRegistrationOpen(team.Tournament))
+                return new TeamResponseDTO { Message = RosterLockedMessage };
+
             _context.Teams.Remove(team);
             await _context.SaveChangesAsync();
 
@@ -482,6 +486,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (memberUserId == actorUserId)
                 return new TeamResponseDTO { Message = "The captain cannot remove themselves, hand over the team instead!" };
 
+            if (!IsRegistrationOpen(team.Tournament))
+                return new TeamResponseDTO { Message = RosterLockedMessage };
+
             var member = team.Members.FirstOrDefault(m => m.UserId == memberUserId);
 
             if (member is null)
@@ -512,6 +519,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (team.CaptainUserId == userId)
                 return new TeamResponseDTO { Message = "The captain cannot leave the team, remove the team instead!" };
+
+            if (!IsRegistrationOpen(team.Tournament))
+                return new TeamResponseDTO { Message = RosterLockedMessage };
 
             var member = team.Members.FirstOrDefault(m => m.UserId == userId);
 
@@ -698,6 +708,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             team.Status = team.Members.Count >= MinTeamSize ? TeamStatus.Registered : TeamStatus.Incomplete;
         }
 
+        private const string RosterLockedMessage =
+            "The roster is locked because the tournament has started. Players can no longer be added, removed, or leave.";
+
         private static bool IsRegistrationOpen(Tournament tournament)
         {
             var now = DateTime.UtcNow;
@@ -785,6 +798,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             Id = team.Id,
             TournamentId = team.TournamentId,
             TournamentName = team.Tournament?.Name ?? string.Empty,
+            TournamentStatus = team.Tournament?.Status.ToString() ?? string.Empty,
             Name = team.Name,
             CaptainUserId = team.CaptainUserId,
             Status = team.Status.ToString(),
