@@ -233,7 +233,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
                 if (decider is not null && !session.Steps.Any(s => s.IsDeciderSide))
                 {
-                    var deciderTeamId = session.FirstPickTeamId == match.TeamAId ? match.TeamBId!.Value : match.TeamAId!.Value;
+                    var deciderTeamId = session.FirstPickTeamId;
 
                     session.Steps.Add(new VetoStep
                     {
@@ -352,7 +352,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (decider is not null)
             {
-                int otherTeamId = session.FirstPickTeamId == match.TeamAId ? match.TeamBId!.Value : match.TeamAId!.Value;
+                int otherTeamId = session.FirstPickTeamId;
                 var deciderSide = session.Steps.FirstOrDefault(s => s.IsDeciderSide);
 
                 _context.MatchMaps.Add(new MatchMap
