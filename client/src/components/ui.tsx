@@ -1,4 +1,4 @@
-﻿import type { ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 type ButtonProps = {
@@ -13,17 +13,34 @@ type ButtonProps = {
 }
 
 const sizes = {
-  sm: 'px-4 py-2 text-xs',
-  md: 'px-6 py-3 text-sm',
-  lg: 'px-8 py-4 text-base',
+  sm: 'h-[38px] px-4 text-[11px]',
+  md: 'h-[46px] px-6 text-[12px]',
+  lg: 'h-[54px] px-8 text-[13px]',
 }
 
 const variants = {
-  primary:
-    'bg-val-red text-ink-deep hover:bg-val-white hover:text-ink-deep shadow-[0_10px_30px_-12px_rgba(255,70,85,0.9)]',
+  primary: 'bg-val-red text-white hover:bg-val-red-dark',
   ghost:
-    'border border-line text-val-white hover:border-val-red hover:text-val-red bg-transparent',
-  quiet: 'text-val-muted hover:text-val-white bg-transparent',
+    'text-val-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)] hover:text-val-red hover:shadow-[inset_0_0_0_1px_var(--color-val-red)]',
+  quiet: 'text-val-red hover:text-val-white',
+}
+
+function Arrow() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      className="h-3 w-3 shrink-0 transition-transform duration-200 group-hover:translate-x-1"
+      aria-hidden
+    >
+      <path
+        d="M1.5 8h12M9 3.5l4.5 4.5L9 12.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="square"
+      />
+    </svg>
+  )
 }
 
 export function Button({
@@ -37,24 +54,32 @@ export function Button({
   className = '',
 }: ButtonProps) {
   const cls = [
-    'cut-tr inline-flex items-center justify-center gap-2 font-display uppercase tracking-[0.16em] transition-all duration-200',
+    'group inline-flex items-center justify-center gap-2.5 font-display font-bold uppercase tracking-[0.12em] transition-colors duration-200',
     sizes[size],
     variants[variant],
+    variant === 'quiet' ? 'h-auto px-0' : 'cut-btn',
     disabled ? 'opacity-40 pointer-events-none' : '',
     className,
   ].join(' ')
 
+  const body = (
+    <>
+      {children}
+      {variant === 'quiet' && <Arrow />}
+    </>
+  )
+
   if (to) {
     return (
       <Link to={to} className={cls}>
-        {children}
+        {body}
       </Link>
     )
   }
 
   return (
     <button type={type} onClick={onClick} disabled={disabled} className={cls}>
-      {children}
+      {body}
     </button>
   )
 }
@@ -67,16 +92,16 @@ export function Chip({
   tone?: 'live' | 'soon' | 'done' | 'muted'
 }) {
   const tones = {
-    live: 'bg-val-red text-ink-deep',
-    soon: 'bg-val-white text-ink-deep',
+    live: 'bg-val-red text-white',
+    soon: 'text-val-muted shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)]',
     done: 'bg-surface-2 text-val-muted',
     muted: 'bg-surface-2 text-val-muted',
   }
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 font-display text-[10px] uppercase tracking-[0.2em] ${tones[tone]}`}
+      className={`inline-flex items-center gap-1.5 px-[9px] py-[5px] font-display text-[10px] font-bold uppercase tracking-[0.14em] ${tones[tone]}`}
     >
-      {tone === 'live' && <span className="h-1.5 w-1.5 rounded-full bg-ink-deep animate-pulse" />}
+      {tone === 'live' && <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />}
       {children}
     </span>
   )
@@ -92,10 +117,10 @@ export function SectionTitle({
   action?: ReactNode
 }) {
   return (
-    <div className="flex items-end justify-between gap-6 border-b border-line-soft pb-4">
-      <div>
-        {label && <p className="label mb-2">{label}</p>}
-        <h2 className="text-3xl md:text-4xl">{title}</h2>
+    <div className="flex items-end justify-between gap-8 border-b border-line pb-[18px]">
+      <div className="flex flex-col gap-2.5">
+        {label && <p className="label">{label}</p>}
+        <h2 className="text-[26px] leading-none tracking-[-0.015em] md:text-[30px]">{title}</h2>
       </div>
       {action}
     </div>
@@ -105,18 +130,16 @@ export function SectionTitle({
 export function Stat({ value, label }: { value: string; label: string }) {
   return (
     <div className="border-l border-line pl-4">
-      <div className="font-display text-3xl tabular md:text-4xl">{value}</div>
-      <div className="mt-1 text-[11px] uppercase tracking-[0.22em] text-val-muted">{label}</div>
+      <div className="font-display text-[32px] font-bold leading-none tracking-[-0.02em] tabular md:text-[38px]">
+        {value}
+      </div>
+      <div className="mt-2 text-[11px] font-bold uppercase tracking-[0.12em] text-val-muted">{label}</div>
     </div>
   )
 }
 
 export function Panel({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return (
-    <div className={`cut-tl-br border border-line bg-surface/60 backdrop-blur-sm ${className}`}>
-      {children}
-    </div>
-  )
+  return <div className={`cut-tl-br border border-line bg-surface ${className}`}>{children}</div>
 }
 
 export function Field({
@@ -125,20 +148,34 @@ export function Field({
 }: { label: string } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
     <label className="block">
-      <span className="text-[10px] uppercase tracking-[0.22em] text-val-muted">{label}</span>
+      <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-val-muted">{label}</span>
       <input
         {...props}
-        className="mt-2 w-full border border-line bg-ink px-4 py-3 text-sm outline-none transition-all duration-200 placeholder:text-val-muted/60 focus:border-val-red focus:shadow-[inset_3px_0_0_0_var(--color-val-red)]"
+        className="mt-2 h-[46px] w-full border border-line bg-ink-2 px-4 text-[14px] font-medium text-val-white outline-none transition-colors duration-200 placeholder:text-val-muted/50 focus:border-val-red focus:shadow-[inset_2px_0_0_0_var(--color-val-red)]"
       />
     </label>
   )
 }
 
-export function EmptyState({ title, hint }: { title: string; hint?: string }) {
+export function EmptyState({
+  title,
+  hint,
+  action,
+}: {
+  title: string
+  hint?: string
+  action?: ReactNode
+}) {
   return (
-    <div className="cut-tl-br border border-dashed border-line bg-surface/30 px-6 py-14 text-center">
-      <p className="font-display text-xl uppercase tracking-wide text-val-white">{title}</p>
-      {hint && <p className="mt-2 text-sm text-val-muted">{hint}</p>}
+    <div className="flex flex-col items-center justify-center gap-2.5 border border-dashed border-line px-6 py-16 text-center">
+      <span className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-val-muted/60 font-display text-lg font-bold text-val-muted">
+        !
+      </span>
+      <p className="mt-1 font-display text-[20px] font-bold uppercase tracking-[0.02em] text-val-white">
+        {title}
+      </p>
+      {hint && <p className="max-w-[420px] text-[14px] leading-relaxed text-val-muted">{hint}</p>}
+      {action && <div className="mt-2">{action}</div>}
     </div>
   )
 }

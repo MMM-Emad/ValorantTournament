@@ -60,15 +60,6 @@ export const tournaments: TournamentCard[] = [
   },
 ]
 
-export const standings = [
-  { team: 'Nile Vipers', tag: 'NVL', w: 4, l: 1, mapDiff: '+6' },
-  { team: 'Cairo Syndicate', tag: 'CSY', w: 3, l: 2, mapDiff: '+3' },
-  { team: 'Delta Five', tag: 'DLT', w: 3, l: 2, mapDiff: '+1' },
-  { team: 'Zagazig Wolves', tag: 'ZGW', w: 2, l: 3, mapDiff: '-2' },
-  { team: 'Red Sea', tag: 'RDS', w: 2, l: 3, mapDiff: '-3' },
-  { team: 'Pharaohs', tag: 'PHR', w: 1, l: 4, mapDiff: '-5' },
-]
-
 export const bracket = [
   {
     round: 'Quarterfinals',

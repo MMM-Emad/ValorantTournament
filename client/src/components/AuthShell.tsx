@@ -1,4 +1,4 @@
-﻿import type { ReactNode } from 'react'
+import type { ReactNode } from 'react'
 
 type AuthShellProps = {
   eyebrow: string
@@ -16,7 +16,7 @@ export default function AuthShell({ eyebrow, title, description, bullets, childr
           className="pointer-events-none absolute inset-0 opacity-80"
           style={{
             background:
-              'radial-gradient(80% 60% at 0% 100%, rgba(255,70,85,0.18), transparent 65%), linear-gradient(160deg, rgba(22,33,43,0.6), transparent 60%)',
+              'radial-gradient(80% 60% at 0% 100%, rgba(255,70,85,0.18), transparent 65%), linear-gradient(160deg, rgba(28,28,28,0.6), transparent 60%)',
           }}
           aria-hidden
         />

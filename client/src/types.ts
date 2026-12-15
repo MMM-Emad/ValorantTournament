@@ -246,24 +246,6 @@ export type MatchResponse = {
   match: Match | null
 }
 
-export type StandingRow = {
-  teamId: number
-  teamName: string
-  played: number
-  wins: number
-  losses: number
-  mapWins: number
-  mapLosses: number
-  mapDiff: number
-  status: string
-}
-
-export type StandingsResponse = {
-  isSuccess: boolean
-  message: string | null
-  standings: StandingRow[]
-}
-
 export type MatchResultLog = {
   id: number
   teamAScore: number

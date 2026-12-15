@@ -73,7 +73,7 @@ export default function HomePage() {
 
               <p className="mt-8 max-w-lg text-base leading-relaxed text-val-muted">
                 Community-run Valorant 5v5 tournaments. Random draws, live map veto, results
-                confirmed by the admin, and every standing public.
+                confirmed by the admin, and a bracket everyone can follow.
               </p>
 
               <div className="mt-9 flex flex-wrap items-center gap-3">

@@ -1,4 +1,4 @@
-﻿import { Link } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import type { Tournament } from '../types'
 import { Chip } from './ui'
 
@@ -37,7 +37,7 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
         <div
           className="absolute inset-0 transition-transform duration-500 group-hover:scale-105"
           style={{
-            background: `radial-gradient(120% 140% at 15% 10%, hsl(${hue} 70% 42% / 0.55), transparent 60%), linear-gradient(135deg, #16212b 0%, #0b131b 100%)`,
+            background: `radial-gradient(120% 140% at 15% 10%, hsl(${hue} 70% 42% / 0.55), transparent 60%), linear-gradient(135deg, #1c1c1c 0%, #0c0c0c 100%)`,
           }}
         />
         <div className="absolute inset-0 grid-lines opacity-60" />
@@ -77,7 +77,7 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
               : status === 'Running'
                 ? 'Bracket in progress'
                 : status === 'Finished'
-                  ? 'Final standings published'
+                  ? 'Final results published'
                   : 'Draft, not announced'}
           </p>
         </div>

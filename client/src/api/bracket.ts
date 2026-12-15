@@ -1,6 +1,6 @@
 import { api } from '../lib/api'
 import type { ApiEnvelope } from '../lib/api'
-import type { BracketResponse, StandingsResponse } from '../types'
+import type { BracketResponse } from '../types'
 
 export async function getBracket(tournamentId: number) {
   const { data } = await api.get<ApiEnvelope<BracketResponse>>(`/api/bracket/${tournamentId}`)
@@ -24,9 +24,4 @@ export async function setRoundTime(roundId: number, scheduledAt: string | null) 
     scheduledAt,
   })
   return data
-}
-
-export async function getStandings(tournamentId: number) {
-  const { data } = await api.get<ApiEnvelope<StandingsResponse>>(`/api/bracket/${tournamentId}/standings`)
-  return data.data.standings
 }

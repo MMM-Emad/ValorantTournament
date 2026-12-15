@@ -1,20 +1,20 @@
-﻿@import "tailwindcss";
+@import "tailwindcss";
 
 @theme {
-  --color-ink: #0f1923;
-  --color-ink-2: #0b131b;
-  --color-ink-deep: #070d12;
-  --color-surface: #16212b;
-  --color-surface-2: #1d2a35;
-  --color-line: #2a3641;
-  --color-line-soft: #1e2a34;
+  --color-ink: #080808;
+  --color-ink-2: #0c0c0c;
+  --color-ink-deep: #050505;
+  --color-surface: #121212;
+  --color-surface-2: #1c1c1c;
+  --color-line: #2b2b2b;
+  --color-line-soft: #1e1e1e;
   --color-val-red: #ff4655;
-  --color-val-red-dark: #b8303c;
-  --color-val-white: #ece8e1;
-  --color-val-muted: #8494a0;
+  --color-val-red-dark: #cc3545;
+  --color-val-white: #f5f5f5;
+  --color-val-muted: #a3a3a3;
 
-  --font-display: "Anton", "Impact", sans-serif;
-  --font-body: "Barlow", system-ui, sans-serif;
+  --font-display: "Rajdhani", "Impact", sans-serif;
+  --font-body: "Rajdhani", system-ui, sans-serif;
 
   --animate-rise: rise 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -38,9 +38,13 @@
 
   body {
     @apply bg-ink text-val-white font-body antialiased;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.6;
     background-image:
-      radial-gradient(1200px 600px at 12% -10%, rgba(255, 70, 85, 0.1), transparent 60%),
-      radial-gradient(900px 500px at 88% 0%, rgba(70, 120, 160, 0.08), transparent 55%);
+      radial-gradient(900px 420px at 12% -10%, rgba(255, 70, 85, 0.1), transparent 60%),
+      radial-gradient(700px 360px at 88% -6%, rgba(120, 170, 200, 0.06), transparent 60%);
+    background-repeat: no-repeat;
     background-attachment: fixed;
   }
 
@@ -48,12 +52,25 @@
   h2,
   h3 {
     @apply font-display uppercase;
-    letter-spacing: 0.01em;
+    font-weight: 700;
     line-height: 1;
   }
 
+  h1 {
+    letter-spacing: -0.02em;
+    line-height: 0.95;
+  }
+
+  h2 {
+    letter-spacing: -0.015em;
+  }
+
+  h3 {
+    letter-spacing: 0.01em;
+  }
+
   ::selection {
-    @apply bg-val-red text-ink-deep;
+    @apply bg-val-red text-white;
   }
 
   ::-webkit-scrollbar {
@@ -61,11 +78,11 @@
     height: 10px;
   }
   ::-webkit-scrollbar-track {
-    background: #0b131b;
+    background: #0c0c0c;
   }
   ::-webkit-scrollbar-thumb {
-    background: #2a3641;
-    border: 2px solid #0b131b;
+    background: #2b2b2b;
+    border: 2px solid #0c0c0c;
   }
   ::-webkit-scrollbar-thumb:hover {
     background: var(--color-val-red);
@@ -86,12 +103,20 @@
   clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
 }
 
+@utility cut-btn {
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+}
+
+@utility cut-v {
+  clip-path: polygon(18px 0, 100% 0, 100% calc(100% - 26px), 50% 100%, 0 calc(100% - 26px), 0 18px);
+}
+
 /* --- textures ------------------------------------------------------------- */
 
 @utility grid-lines {
   background-image:
-    linear-gradient(to right, rgba(236, 232, 225, 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(236, 232, 225, 0.045) 1px, transparent 1px);
+    linear-gradient(to right, rgba(245, 245, 245, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(245, 245, 245, 0.045) 1px, transparent 1px);
   background-size: 56px 56px;
   mask-image: radial-gradient(120% 100% at 50% 0%, #000 35%, transparent 90%);
   -webkit-mask-image: radial-gradient(120% 100% at 50% 0%, #000 35%, transparent 90%);
@@ -108,13 +133,13 @@
 }
 
 @utility vignette {
-  box-shadow: inset 0 0 120px 30px rgba(7, 13, 18, 0.9);
+  box-shadow: inset 0 0 120px 30px rgba(5, 5, 5, 0.9);
 }
 
 /* --- misc ----------------------------------------------------------------- */
 
 @utility label {
-  @apply font-display uppercase text-[11px] tracking-[0.28em] text-val-red;
+  @apply font-display uppercase text-[12px] font-bold tracking-[0.14em] text-val-red;
 }
 
 @utility tabular {

@@ -6,10 +6,10 @@ import BracketView from '../components/BracketView'
 import { formatDate, formatOf } from '../components/TournamentCard'
 import { getTournamentBySlug } from '../api/tournaments'
 import { listTeams } from '../api/teams'
-import { generateBracket, getBracket, getStandings, publishBracket } from '../api/bracket'
+import { generateBracket, getBracket, publishBracket } from '../api/bracket'
 import { listMatches } from '../api/matches'
 import { session } from '../lib/session'
-import type { Bracket, Match, StandingRow, Team, Tournament } from '../types'
+import type { Bracket, Match, Team, Tournament } from '../types'
 
 const tabs = ['Overview', 'Bracket', 'Matches', 'Teams'] as const
 
@@ -28,7 +28,6 @@ export default function TournamentDetailPage() {
   const [tournament, setTournament] = useState<Tournament | null>(null)
   const [teams, setTeams] = useState<Team[]>([])
   const [bracket, setBracket] = useState<Bracket | null>(null)
-  const [standings, setStandings] = useState<StandingRow[]>([])
   const [matches, setMatches] = useState<Match[]>([])
   const [onlyMine, setOnlyMine] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -56,9 +55,6 @@ export default function TournamentDetailPage() {
             setBracketNote(drawn?.bracket ? '' : drawn?.message ?? '')
             setBracketPublished(Boolean(drawn?.bracket?.bracketPublishedAt))
           }
-
-          const rows = await getStandings(found.id).catch(() => [])
-          if (alive) setStandings(rows)
 
           const played = await listMatches(found.id).catch(() => [] as Match[])
           if (alive) setMatches(played)
@@ -358,37 +354,6 @@ export default function TournamentDetailPage() {
                 </>
               )}
 
-              {standings.length > 0 && (
-                <div>
-                  <SectionTitle label="Standings" title="From confirmed results" />
-                  <Panel className="mt-4 overflow-x-auto">
-                    <table className="w-full text-sm">
-                      <thead>
-                        <tr className="border-b border-line-soft text-left text-[10px] uppercase tracking-[0.2em] text-val-muted">
-                          <th className="px-4 py-3">Team</th>
-                          <th className="px-3 py-3 text-center">P</th>
-                          <th className="px-3 py-3 text-center">W</th>
-                          <th className="px-3 py-3 text-center">L</th>
-                          <th className="px-3 py-3 text-center">Maps</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {standings.map((row) => (
-                          <tr key={row.teamId} className="border-b border-line-soft/60 last:border-0">
-                            <td className="px-4 py-3">{row.teamName}</td>
-                            <td className="px-3 py-3 text-center tabular text-val-muted">{row.played}</td>
-                            <td className="px-3 py-3 text-center tabular">{row.wins}</td>
-                            <td className="px-3 py-3 text-center tabular text-val-muted">{row.losses}</td>
-                            <td className="px-3 py-3 text-center tabular text-val-muted">
-                              {row.mapWins}-{row.mapLosses}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </Panel>
-                </div>
-              )}
             </div>
           )}
 
