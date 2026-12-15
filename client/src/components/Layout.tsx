@@ -4,6 +4,7 @@ import { logout } from '../api/auth'
 import { listMyInvites } from '../api/teams'
 import { session } from '../lib/session'
 import { Button } from './ui'
+import { CONTACT_EMAIL } from '../pages/ContactPage'
 
 // Fired by the invites page after accepting, declining or cancelling, so the
 // nav badge refreshes without polling.
@@ -23,6 +24,7 @@ const adminLinks = [
   { to: '/admin/tournaments', label: 'Manage', end: false },
   { to: '/admin/maps', label: 'Maps', end: false },
   { to: '/admin/admins', label: 'Admins', end: false },
+  { to: '/admin/feedback', label: 'Feedback', end: false },
 ]
 
 const wordmark =
@@ -87,6 +89,7 @@ export default function Layout() {
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
   const [inviteCount, setInviteCount] = useState(0)
+  const [sherlockOpen, setSherlockOpen] = useState(false)
   const isLogin = pathname === '/login'
   const user = session.get()
   const signedIn = Boolean(user)
@@ -120,6 +123,15 @@ export default function Layout() {
     }
   }, [signedIn])
 
+  useEffect(() => {
+    if (!sherlockOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSherlockOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [sherlockOpen])
+
   const footerColumns = [
     { title: 'Play', links: publicLinks.map((l) => ({ to: l.to, label: l.label })) },
     signedIn
@@ -131,15 +143,18 @@ export default function Layout() {
             { to: '/register', label: 'Create account' },
           ],
         },
+    { title: 'Help', links: [{ to: '/contact', label: 'Contact' }] },
     ...(isAdmin
       ? [{ title: 'Admin', links: adminLinks.map((l) => ({ to: l.to, label: l.label })) }]
       : []),
   ]
 
   const footerGrid =
-    footerColumns.length > 2
-      ? 'md:grid-cols-[1.4fr_1fr_1fr_1fr]'
-      : 'md:grid-cols-[1.4fr_1fr_1fr]'
+    footerColumns.length > 3
+      ? 'md:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]'
+      : footerColumns.length > 2
+        ? 'md:grid-cols-[1.4fr_1fr_1fr_1fr]'
+        : 'md:grid-cols-[1.4fr_1fr_1fr]'
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -232,10 +247,36 @@ export default function Layout() {
 
           <div className="flex flex-col gap-3 border-t border-white/10 py-5 text-[11px] font-bold uppercase tracking-[0.14em] text-val-muted/70 sm:flex-row sm:items-center sm:justify-between">
             <p>&copy; 2026 Valorant 5v5. All rights reserved.</p>
-            <p>
-              Developed by{' '}
-              <span className="font-display tracking-[0.18em] text-val-white">SHERLOCK</span>
-            </p>
+            <div>
+              <p>
+                Developed by{' '}
+                <button
+                  type="button"
+                  onClick={() => setSherlockOpen((v) => !v)}
+                  aria-expanded={sherlockOpen}
+                  aria-controls="sherlock-contact"
+                  className="font-display tracking-[0.18em] text-val-white underline decoration-val-red underline-offset-4 transition-colors hover:text-val-red focus-visible:text-val-red"
+                >
+                  SHERLOCK
+                </button>
+              </p>
+              {sherlockOpen && (
+                <div
+                  id="sherlock-contact"
+                  className="mt-3 w-full min-w-[260px] max-w-[340px] border border-line bg-surface px-4 py-3"
+                >
+                  <p className="font-display text-[11px] font-bold uppercase tracking-[0.14em] text-val-white">
+                    Feel free to contact me
+                  </p>
+                  <a
+                    href={'mailto:' + CONTACT_EMAIL}
+                    className="mt-1.5 block break-all text-[12px] normal-case text-val-red hover:underline"
+                  >
+                    {CONTACT_EMAIL}
+                  </a>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </footer>

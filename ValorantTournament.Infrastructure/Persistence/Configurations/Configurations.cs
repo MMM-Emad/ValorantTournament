@@ -278,4 +278,24 @@ namespace ValorantTournament.Infrastructure.Persistence
              .OnDelete(DeleteBehavior.Restrict);
         }
     }
+
+    public class FeedbackConfiguration : IEntityTypeConfiguration<Feedback>
+    {
+        public void Configure(EntityTypeBuilder<Feedback> b)
+        {
+            b.Property(x => x.Name).HasMaxLength(60);
+            b.Property(x => x.Email).HasMaxLength(120);
+            b.Property(x => x.Message).HasMaxLength(2000).IsRequired();
+            b.Property(x => x.IpAddress).HasMaxLength(45);
+
+            // The admin list reads newest first.
+            b.HasIndex(x => x.CreatedAt);
+
+            b.HasOne<AppUser>()
+             .WithMany()
+             .HasForeignKey(x => x.UserId)
+             .IsRequired(false)
+             .OnDelete(DeleteBehavior.Restrict);
+        }
+    }
 }

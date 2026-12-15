@@ -323,3 +323,22 @@ export type ChatMessage = {
   imageUrl: string | null
   sentAt: string
 }
+
+export type FeedbackDTO = {
+  id: number
+  name: string | null
+  email: string | null
+  message: string
+  createdAt: string
+  userId: string | null
+}
+
+export type FeedbackListResponse = {
+  isSuccess: boolean
+  message: string | null
+  items: FeedbackDTO[]
+  page: number
+  pageSize: number
+  totalCount: number
+  totalPages: number
+}

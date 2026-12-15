@@ -139,6 +139,10 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
             services.AddScoped<IVetoService, VetoService>();
             services.AddScoped<IMatchChatService, MatchChatService>();
 
+            // Singleton: the sliding window has to outlive a single request.
+            services.AddSingleton<FeedbackRateLimiter>();
+            services.AddScoped<IFeedbackService, FeedbackService>();
+
             return services;
         }
     }

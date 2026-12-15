@@ -52,7 +52,7 @@
   h2,
   h3 {
     @apply font-display uppercase;
-    font-weight: 700;
+    font-weight: 70;
     line-height: 1;
   }
 

@@ -11,12 +11,14 @@ import ResetPasswordPage from './pages/ResetPasswordPage'
 import TournamentsPage from './pages/TournamentsPage'
 import TeamPage from './pages/TeamPage'
 import InvitesPage from './pages/InvitesPage'
+import ContactPage from './pages/ContactPage'
 import TournamentDetailPage from './pages/TournamentDetailPage'
 import MatchPage from './pages/MatchPage'
 import VetoPage from './pages/VetoPage'
 import TournamentsAdminPage from './pages/admin/TournamentsAdminPage'
 import MapsPage from './pages/admin/MapsPage'
 import AdminsPage from './pages/admin/AdminsPage'
+import FeedbackPage from './pages/admin/FeedbackPage'
 
 export default function App() {
   return (
@@ -26,6 +28,7 @@ export default function App() {
         <Route path="tournaments" element={<TournamentsPage />} />
         <Route path="tournaments/:slug" element={<TournamentDetailPage />} />
         <Route path="matches/:id" element={<MatchPage />} />
+        <Route path="contact" element={<ContactPage />} />
 
         <Route
           path="matches/:id/veto"
@@ -102,6 +105,15 @@ export default function App() {
           element={
             <ProtectedRoute adminOnly>
               <AdminsPage />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="admin/feedback"
+          element={
+            <ProtectedRoute adminOnly>
+              <FeedbackPage />
             </ProtectedRoute>
           }
         />
