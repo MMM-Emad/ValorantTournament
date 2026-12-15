@@ -16,7 +16,7 @@ export default function MatchLock({ scheduledAt }: { scheduledAt: string | null 
 
   return (
     <Panel className="mt-8 p-8 text-center">
-      <p className="text-[10px] uppercase tracking-[0.3em] text-val-muted">Closed</p>
+      <p className="text-[12px] uppercase tracking-[0.3em] text-val-muted">Closed</p>
       <h2 className="mt-3 font-display text-3xl uppercase">This match has not opened yet</h2>
       <p className="mx-auto mt-4 max-w-md text-sm text-val-muted">
         {scheduledAt

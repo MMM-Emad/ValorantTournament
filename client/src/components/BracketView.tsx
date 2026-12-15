@@ -80,7 +80,7 @@ function MatchCard({ match, connector }: { match: Match; connector: boolean }) {
       )}
 
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] uppercase tracking-[0.18em] text-val-muted/70">
+        <span className="text-[12px] uppercase tracking-[0.18em] text-val-muted/70">
           BO{match.bestOf} - M{match.positionInRound}
         </span>
         <Chip tone={tone(match.status)}>{label(match.status)}</Chip>
@@ -102,7 +102,7 @@ function MatchCard({ match, connector }: { match: Match; connector: boolean }) {
       </div>
 
       {match.scheduledAt && (
-        <p className="mt-2 border-t border-line-soft/70 pt-2 text-[10px] uppercase tracking-[0.16em] text-val-muted/70">
+        <p className="mt-2 border-t border-line-soft/70 pt-2 text-[12px] uppercase tracking-[0.16em] text-val-muted/70">
           {stamp(match.scheduledAt)}
         </p>
       )}
@@ -197,10 +197,10 @@ function RoundColumn({
   return (
     <div className="flex min-w-[15rem] flex-1 flex-col">
       <div className="border-b border-white/10 pb-2.5">
-        <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-val-muted/70">
+        <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted/70">
           {round.name}
         </p>
-        <p className="mt-1 text-[10px] uppercase tracking-[0.16em] text-val-muted/70">
+        <p className="mt-1 text-[12px] uppercase tracking-[0.16em] text-val-muted/70">
           BO{round.bestOf}
           {round.scheduledAt ? ` - ${stamp(round.scheduledAt)}` : ''}
         </p>
@@ -213,9 +213,9 @@ function RoundColumn({
                   type="datetime-local"
                   value={value}
                   onChange={(event) => setValue(event.target.value)}
-                  className="w-full border border-line bg-ink-deep px-2 py-1 text-[11px] text-val-white"
+                  className="w-full border border-line bg-ink-deep px-2 py-1 text-[12px] text-val-white"
                 />
-                <div className="flex gap-2 text-[10px] uppercase tracking-[0.2em]">
+                <div className="flex gap-2 text-[12px] uppercase tracking-[0.2em]">
                   <button
                     disabled={busy}
                     onClick={() => void save(value ? new Date(value).toISOString() : null)}
@@ -237,12 +237,12 @@ function RoundColumn({
                     Cancel
                   </button>
                 </div>
-                {error && <p className="text-[10px] text-val-red">{error}</p>}
+                {error && <p className="text-[12px] text-val-red">{error}</p>}
               </div>
             ) : (
               <button
                 onClick={() => setEditing(true)}
-                className="text-[10px] uppercase tracking-[0.16em] text-val-muted/70 transition-colors hover:text-val-red"
+                className="text-[12px] uppercase text-val-muted/70 transition-colors hover:text-val-red"
               >
                 {round.scheduledAt ? 'Change round time' : 'Set round time'}
               </button>
@@ -313,7 +313,7 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
             <button
               onClick={() => switchSide('upper')}
               className={[
-                'px-3.5 py-2 text-[11px] font-bold uppercase tracking-[0.12em] transition-colors',
+                'px-3.5 py-2 text-[12px] font-bold uppercase tracking-[0.12em] transition-colors',
                 side === 'upper' ? 'bg-val-red text-white' : 'text-val-muted hover:text-val-white',
               ].join(' ')}
             >
@@ -323,7 +323,7 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
               <button
                 onClick={() => switchSide('lower')}
                 className={[
-                  'px-3.5 py-2 text-[11px] font-bold uppercase tracking-[0.12em] transition-colors',
+                  'px-3.5 py-2 text-[12px] font-bold uppercase tracking-[0.12em] transition-colors',
                   side === 'lower' ? 'bg-val-red text-white' : 'text-val-muted hover:text-val-white',
                 ].join(' ')}
               >
@@ -335,7 +335,7 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
 
         <button
           onClick={() => setColumns((value) => !value)}
-          className="group inline-flex items-center gap-2.5 text-[11px] font-bold uppercase tracking-[0.14em] text-val-red transition-colors hover:text-val-white"
+          className="group inline-flex items-center gap-2.5 text-[12px] font-bold uppercase text-val-red transition-colors hover:text-val-white"
         >
           {columns ? 'One round at a time' : 'All rounds side by side'}
           <span aria-hidden className="transition-transform duration-200 group-hover:translate-x-1">
@@ -371,10 +371,10 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
                     : 'border-line text-val-muted hover:border-val-red/50 hover:text-val-white',
                 ].join(' ')}
               >
-                <span className="block text-[11px] font-bold uppercase tracking-[0.14em]">
+                <span className="block text-[12px] font-bold uppercase tracking-[0.14em]">
                   {round.name}
                 </span>
-                <span className="mt-1 block text-[10px] uppercase tracking-[0.16em] text-val-muted/70">
+                <span className="mt-1 block text-[12px] uppercase tracking-[0.16em] text-val-muted/70">
                   {round.matches.length} {round.matches.length === 1 ? 'match' : 'matches'} - BO
                   {round.bestOf}
                 </span>
@@ -385,11 +385,11 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
           {active && (
             <div>
               <div className="flex items-end justify-between gap-4 border-b border-white/10 pb-2.5">
-                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-val-muted/70">
+                <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted/70">
                   {active.name}
                 </p>
                 {active.scheduledAt && (
-                  <p className="text-[10px] uppercase tracking-[0.16em] text-val-muted/70">
+                  <p className="text-[12px] uppercase tracking-[0.16em] text-val-muted/70">
                     {stamp(active.scheduledAt)}
                   </p>
                 )}
@@ -404,7 +404,7 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
         </>
       )}
 
-      <p className="text-[10px] uppercase tracking-[0.16em] text-val-muted/70">
+      <p className="text-[12px] uppercase text-val-muted/70">
         {bracket.teamCount} teams
         {bracket.bracketGeneratedAt
           ? ` - drawn ${new Date(bracket.bracketGeneratedAt).toLocaleDateString('en-GB', {

@@ -103,7 +103,7 @@ export default function TournamentsAdminPage() {
           </div>
 
           <label className="block">
-            <span className="text-[10px] uppercase tracking-[0.22em] text-val-muted">
+            <span className="text-[12px] uppercase tracking-[0.22em] text-val-muted">
               Registration opens
             </span>
             <input
@@ -116,7 +116,7 @@ export default function TournamentsAdminPage() {
           </label>
 
           <label className="block">
-            <span className="text-[10px] uppercase tracking-[0.22em] text-val-muted">
+            <span className="text-[12px] uppercase tracking-[0.22em] text-val-muted">
               Registration closes
             </span>
             <input
@@ -159,7 +159,7 @@ export default function TournamentsAdminPage() {
               <Panel key={t.id} className="flex flex-wrap items-center justify-between gap-4 p-5">
                 <div>
                   <p className="font-display text-xl">{t.name}</p>
-                  <p className="mt-1 text-xs uppercase tracking-[0.18em] text-val-muted">
+                  <p className="mt-1 text-xs uppercase text-val-muted">
                     {t.status} - {t.teamCount} teams - closes {formatDate(t.registrationCloseAt)}
                   </p>
                 </div>

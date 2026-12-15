@@ -211,7 +211,7 @@ export default function VetoPage() {
           <button
             disabled={busy}
             onClick={() => void reset()}
-            className="text-[10px] uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red disabled:opacity-50"
+            className="text-[12px] uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red disabled:opacity-50"
           >
             Reset veto
           </button>
@@ -237,7 +237,7 @@ export default function VetoPage() {
         <Panel className="mt-8 p-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">
+              <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">
                 Step {veto.currentStepNumber} of {veto.totalSteps}
               </p>
               <p className="mt-2 font-display text-2xl">
@@ -312,7 +312,7 @@ export default function VetoPage() {
                   <div className="relative flex h-full flex-col justify-end p-4">
                     <div className="flex items-end justify-between gap-2">
                       <span className="font-display text-lg leading-none">{map.name}</span>
-                      <span className="text-[9px] uppercase tracking-[0.2em] text-val-muted">
+                      <span className="text-[12px] uppercase tracking-[0.2em] text-val-muted">
                         {veto.currentStepAction === 'Ban' ? 'Ban' : 'Pick'}
                       </span>
                     </div>
@@ -328,7 +328,7 @@ export default function VetoPage() {
                     <span className="font-display text-lg text-val-muted tabular">M{map.mapNumber}</span>
                     <span className="text-sm">{map.mapName}</span>
                   </div>
-                  <span className="text-[10px] uppercase tracking-[0.16em] text-val-muted">
+                  <span className="text-[12px] uppercase tracking-[0.16em] text-val-muted">
                     {map.pickedSide
                       ? `${map.pickedSide} - ${
                           map.sidePickedByTeamId === match.teamAId
@@ -375,7 +375,7 @@ export default function VetoPage() {
                     {step.action}
                   </span>
                   {step.actedByAdmin && (
-                    <span className="text-[9px] uppercase tracking-[0.2em] text-val-muted">admin</span>
+                    <span className="text-[12px] uppercase tracking-[0.2em] text-val-muted">admin</span>
                   )}
                 </div>
                 <span className={step.mapName || step.side ? 'text-val-white' : 'text-val-muted/60'}>

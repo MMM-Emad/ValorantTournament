@@ -70,7 +70,7 @@ export default function ContactPage() {
             veto and results, all on this site. Send the details and we will set it up with you.
           </p>
 
-          <p className="mt-7 text-[11px] font-bold uppercase tracking-[0.12em] text-val-muted">
+          <p className="mt-7 text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
             Include in the message
           </p>
           <ul className="mt-3 space-y-2">
@@ -83,7 +83,7 @@ export default function ContactPage() {
           </ul>
 
           <div className="mt-8 border-t border-line-soft pt-6">
-            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-val-muted">Email</p>
+            <p className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">Email</p>
             <a
               href={'mailto:' + CONTACT_EMAIL + '?subject=' + encodeURIComponent(HOST_SUBJECT)}
               className="cut-btn mt-3 inline-flex h-[46px] items-center bg-val-red px-6 text-[15px] font-bold normal-case tracking-[0.01em] text-white transition-colors duration-200 hover:bg-val-red-dark"
@@ -136,7 +136,7 @@ export default function ContactPage() {
               </div>
 
               <label className="block">
-                <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-val-muted">
+                <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
                   Message
                 </span>
                 <textarea

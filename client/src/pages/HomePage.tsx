@@ -109,11 +109,11 @@ export default function HomePage() {
 
                 <div className="mt-6 flex items-center justify-between border-t border-line-soft pt-5">
                   <div>
-                    <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Teams</p>
+                    <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Teams</p>
                     <p className="font-display text-2xl tabular">{featured?.teamCount ?? 0}</p>
                   </div>
                   <div>
-                    <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Closes</p>
+                    <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Closes</p>
                     <p className="font-display text-2xl tabular">
                       {formatDate(featured?.registrationCloseAt)}
                     </p>

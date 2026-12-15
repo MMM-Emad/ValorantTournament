@@ -170,17 +170,17 @@ export default function TournamentDetailPage() {
           <div className="mt-8 flex flex-wrap items-end justify-between gap-6 border-t border-line-soft pt-6">
             <div className="flex flex-wrap gap-10">
               <div>
-                <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Teams</p>
+                <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Teams</p>
                 <p className="font-display text-2xl tabular">{tournament.teamCount}</p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Registration</p>
+                <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Registration</p>
                 <p className="font-display text-2xl tabular">
                   {formatDate(tournament.registrationOpenAt)} - {formatDate(tournament.registrationCloseAt)}
                 </p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Format</p>
+                <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Format</p>
                 <p className="font-display text-2xl">{formatOf(tournament)}</p>
               </div>
             </div>
@@ -366,13 +366,13 @@ export default function TournamentDetailPage() {
                   <div className="mb-6 flex flex-wrap items-center gap-3">
                     <button
                       onClick={() => setOnlyMine(false)}
-                      className={`px-3 py-1.5 font-display text-[10px] uppercase tracking-[0.2em] ${onlyMine ? 'text-val-muted hover:text-val-white' : 'bg-val-red text-ink-deep'}`}
+                      className={`px-3 py-1.5 font-display text-[12px] uppercase tracking-[0.2em] ${onlyMine ? 'text-val-muted hover:text-val-white' : 'bg-val-red text-ink-deep'}`}
                     >
                       All matches
                     </button>
                     <button
                       onClick={() => setOnlyMine(true)}
-                      className={`px-3 py-1.5 font-display text-[10px] uppercase tracking-[0.2em] ${onlyMine ? 'bg-val-red text-ink-deep' : 'text-val-muted hover:text-val-white'}`}
+                      className={`px-3 py-1.5 font-display text-[12px] uppercase tracking-[0.2em] ${onlyMine ? 'bg-val-red text-ink-deep' : 'text-val-muted hover:text-val-white'}`}
                     >
                       My matches
                     </button>
@@ -411,7 +411,7 @@ export default function TournamentDetailPage() {
                               </div>
 
                               <div className="flex items-center gap-3">
-                                <span className="text-[10px] uppercase tracking-[0.16em] text-val-muted">
+                                <span className="text-[12px] uppercase tracking-[0.16em] text-val-muted">
                                   BO{match.bestOf}
                                   {match.scheduledAt ? ` - ${formatDate(match.scheduledAt)}` : ''}
                                 </span>
@@ -447,7 +447,7 @@ export default function TournamentDetailPage() {
                     </div>
 
                     {team.status !== 'Registered' && team.status !== 'Incomplete' && (
-                      <p className="mt-2 text-[10px] uppercase tracking-[0.2em] text-val-red">
+                      <p className="mt-2 text-[12px] uppercase tracking-[0.2em] text-val-red">
                         {team.status === 'WithdrawalRequested' ? 'Withdrawal waiting' : 'Withdrawn'}
                       </p>
                     )}
@@ -478,7 +478,7 @@ export default function TournamentDetailPage() {
                             {player.userName}
                           </span>
                           {player.role === 'Captain' && (
-                            <span className="text-[9px] uppercase tracking-[0.2em] text-val-red">
+                            <span className="text-[12px] uppercase tracking-[0.2em] text-val-red">
                               Captain
                             </span>
                           )}

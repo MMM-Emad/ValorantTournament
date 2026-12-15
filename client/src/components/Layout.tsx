@@ -56,7 +56,7 @@ function NavItem({
     >
       {label}
       {badge ? (
-        <span className="ml-1.5 inline-flex h-4 min-w-4 items-center justify-center bg-val-red px-1 align-middle font-display text-[10px] font-bold leading-none text-white">
+        <span className="ml-1.5 inline-flex h-4 min-w-4 items-center justify-center bg-val-red px-1 align-middle font-display text-[12px] font-bold leading-none text-white">
           {badge}
         </span>
       ) : null}
@@ -67,7 +67,7 @@ function NavItem({
 function FooterColumn({ title, links }: { title: string; links: { to: string; label: string }[] }) {
   return (
     <div>
-      <h4 className="mb-3.5 text-[11px] font-bold uppercase tracking-[0.14em] text-val-white">
+      <h4 className="mb-3.5 text-[12px] font-bold uppercase tracking-[0.14em] text-val-white">
         <span className="mr-2 text-val-red">-</span>
         {title}
       </h4>
@@ -245,7 +245,7 @@ export default function Layout() {
             ))}
           </div>
 
-          <div className="flex flex-col gap-3 border-t border-white/10 py-5 text-[11px] font-bold uppercase tracking-[0.14em] text-val-muted/70 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 border-t border-white/10 py-5 text-[12px] font-bold uppercase text-val-muted/70 sm:flex-row sm:items-center sm:justify-between">
             <p>&copy; 2026 Valorant 5v5. All rights reserved.</p>
             <div>
               <p>
@@ -265,7 +265,7 @@ export default function Layout() {
                   id="sherlock-contact"
                   className="mt-3 w-full min-w-[260px] max-w-[340px] border border-line bg-surface px-4 py-3"
                 >
-                  <p className="font-display text-[11px] font-bold uppercase tracking-[0.14em] text-val-white">
+                  <p className="font-display text-[12px] font-bold uppercase tracking-[0.14em] text-val-white">
                     Feel free to contact me
                   </p>
                   <a

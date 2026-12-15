@@ -77,7 +77,7 @@ export default function VerifyEmailPage() {
         />
 
         <label className="block">
-          <span className="text-[10px] uppercase tracking-[0.22em] text-val-muted">6 digit code</span>
+          <span className="text-[12px] uppercase tracking-[0.22em] text-val-muted">6 digit code</span>
           <input
             inputMode="numeric"
             autoComplete="one-time-code"
@@ -102,11 +102,11 @@ export default function VerifyEmailPage() {
           type="button"
           onClick={onResend}
           disabled={cooldown > 0 || !email}
-          className="uppercase tracking-[0.18em] transition-colors hover:text-val-red disabled:opacity-40"
+          className="uppercase transition-colors hover:text-val-red disabled:opacity-40"
         >
           {cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend code'}
         </button>
-        <Link to="/login" className="uppercase tracking-[0.18em] hover:text-val-red">
+        <Link to="/login" className="uppercase hover:text-val-red">
           Back to sign in
         </Link>
       </div>

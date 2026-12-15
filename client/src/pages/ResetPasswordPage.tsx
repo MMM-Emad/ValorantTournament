@@ -60,7 +60,7 @@ export default function ResetPasswordPage() {
         />
 
         <label className="block">
-          <span className="text-[10px] uppercase tracking-[0.22em] text-val-muted">6 digit code</span>
+          <span className="text-[12px] uppercase tracking-[0.22em] text-val-muted">6 digit code</span>
           <input
             inputMode="numeric"
             autoComplete="one-time-code"

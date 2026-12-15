@@ -149,7 +149,7 @@ export default function InvitesPage() {
                       </p>
                       <Chip tone="soon">Pending</Chip>
                     </div>
-                    <p className="mt-2.5 text-[11px] font-bold uppercase tracking-[0.14em] text-val-muted">
+                    <p className="mt-2.5 text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted">
                       {invite.tournamentName}
                     </p>
                     <p className="mt-2 text-[13px] text-val-muted">
@@ -193,7 +193,7 @@ export default function InvitesPage() {
                   <p className="font-display text-[18px] font-bold uppercase tracking-[0.02em] text-val-white">
                     {team.name}
                   </p>
-                  <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-val-muted">
+                  <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted">
                     {team.tournamentName}
                   </p>
                 </div>
@@ -206,7 +206,7 @@ export default function InvitesPage() {
                           invite.invitedRiotId ||
                           'Invited player'}
                         {invite.invitedEmail && !invite.invitedUserName && (
-                          <span className="text-[10px] uppercase tracking-[0.2em] text-val-muted">
+                          <span className="text-[12px] uppercase tracking-[0.2em] text-val-muted">
                             not signed up yet
                           </span>
                         )}
@@ -216,7 +216,7 @@ export default function InvitesPage() {
                           sent {formatDate(invite.createdAt)} - expires {formatDate(invite.expiresAt)}
                         </span>
                         <button
-                          className="text-[10px] uppercase tracking-[0.2em] text-val-red hover:underline"
+                          className="text-[12px] uppercase tracking-[0.2em] text-val-red hover:underline"
                           disabled={busy}
                           onClick={() => run(() => cancelInvite(invite.id), 'Invite cancelled.')}
                         >

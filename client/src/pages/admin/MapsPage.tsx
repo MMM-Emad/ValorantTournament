@@ -33,7 +33,7 @@ function MapCard({ map }: { map: MapDTO }) {
 
         <span
           className={[
-            'absolute left-3 top-3 px-2 py-1 font-display text-[10px] uppercase tracking-[0.2em]',
+            'absolute left-3 top-3 px-2 py-1 font-display text-[12px] uppercase tracking-[0.2em]',
             map.isActive ? 'bg-val-red text-ink-deep' : 'bg-surface-2 text-val-muted',
           ].join(' ')}
         >
@@ -46,7 +46,7 @@ function MapCard({ map }: { map: MapDTO }) {
         <button
           onClick={() => mutation.mutate(!map.isActive)}
           disabled={mutation.isPending}
-          className="font-display text-[10px] uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red disabled:opacity-40"
+          className="font-display text-[12px] uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red disabled:opacity-40"
         >
           {map.isActive ? 'Turn off' : 'Turn on'}
         </button>
@@ -92,7 +92,7 @@ export default function MapsPage() {
         <h1 className="text-5xl">Map pool</h1>
 
         <div className="cut-tl-br border border-line bg-surface/50 px-5 py-3">
-          <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Veto pool</p>
+          <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Veto pool</p>
           <p className="mt-1 font-display text-2xl tabular">
             <span className={ready ? 'text-val-red' : 'text-val-white'}>{activeCount}</span>
             <span className="text-val-muted"> / 7</span>

@@ -54,11 +54,11 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
 
       <div className="flex flex-1 flex-col px-5 pb-5 pt-2">
         <h3 className="text-2xl transition-colors group-hover:text-val-red">{name}</h3>
-        <p className="mt-1 text-[11px] uppercase tracking-[0.18em] text-val-muted">
+        <p className="mt-1 text-[12px] uppercase tracking-[0.18em] text-val-muted">
           {formatOf(tournament)}
         </p>
 
-        <div className="mt-5 flex items-center justify-between text-[11px] uppercase tracking-[0.2em]">
+        <div className="mt-5 flex items-center justify-between text-[12px] uppercase tracking-[0.2em]">
           <span className="text-val-muted">
             {status === 'Registration' ? 'Closes' : 'Starts'}
           </span>
@@ -67,11 +67,11 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
 
         <div className="mt-auto pt-5">
           <div className="flex items-end justify-between">
-            <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Teams</p>
+            <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Teams</p>
             <p className="font-display text-lg leading-none tabular text-val-white">{teamCount}</p>
           </div>
 
-          <p className="mt-3 text-[10px] uppercase tracking-[0.2em] text-val-muted">
+          <p className="mt-3 text-[12px] uppercase tracking-[0.2em] text-val-muted">
             {status === 'Registration'
               ? 'Registration open'
               : status === 'Running'

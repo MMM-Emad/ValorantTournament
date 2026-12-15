@@ -254,7 +254,7 @@ export default function MatchPage() {
           <div className="text-right">
             <p className="font-display text-2xl leading-tight">{match.teamAName ?? 'TBD'}</p>
             {match.winnerTeamId === match.teamAId && played && (
-              <p className="mt-1 text-[10px] uppercase tracking-[0.2em] text-val-red">Winner</p>
+              <p className="mt-1 text-[12px] uppercase tracking-[0.2em] text-val-red">Winner</p>
             )}
           </div>
           <div className="font-display text-4xl tabular text-val-white/80">
@@ -267,7 +267,7 @@ export default function MatchPage() {
           <div>
             <p className="font-display text-2xl leading-tight">{match.teamBName ?? 'TBD'}</p>
             {match.winnerTeamId === match.teamBId && played && (
-              <p className="mt-1 text-[10px] uppercase tracking-[0.2em] text-val-red">Winner</p>
+              <p className="mt-1 text-[12px] uppercase tracking-[0.2em] text-val-red">Winner</p>
             )}
           </div>
         </div>
@@ -289,7 +289,7 @@ export default function MatchPage() {
                       {map.teamAScore} - {map.teamBScore}
                     </span>
                   )}
-                  <span className="text-[10px] uppercase tracking-[0.16em] text-val-muted">
+                  <span className="text-[12px] uppercase text-val-muted">
                     {map.sidePickedByTeamId === match.teamAId
                       ? `${match.teamAName} picks side`
                       : map.sidePickedByTeamId === match.teamBId
@@ -346,7 +346,7 @@ export default function MatchPage() {
                       <span className="font-display text-xs uppercase tracking-[0.16em] text-val-white/80">
                         {message.senderName}
                       </span>
-                      <span className="text-[10px] text-val-muted">
+                      <span className="text-[12px] text-val-muted">
                         {new Date(message.sentAt).toLocaleString()}
                       </span>
                     </div>
@@ -379,7 +379,7 @@ export default function MatchPage() {
                 placeholder="Party code, map result..."
                 className="min-w-0 flex-1 border border-line bg-ink px-3 py-2 text-sm outline-none placeholder:text-val-muted/60 focus:border-val-red"
               />
-              <label className="cursor-pointer border border-line px-3 py-2 text-[10px] uppercase tracking-[0.16em] text-val-muted hover:text-val-white">
+              <label className="cursor-pointer border border-line px-3 py-2 text-[12px] uppercase tracking-[0.16em] text-val-muted hover:text-val-white">
                 {chatFile ? chatFile.name.slice(0, 18) : 'Screenshot'}
                 <input
                   type="file"
@@ -402,7 +402,7 @@ export default function MatchPage() {
 
           <div className="mt-5 grid gap-6 md:grid-cols-2">
             <Panel className="p-5">
-              <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Match time</p>
+              <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Match time</p>
               <div className="mt-3 space-y-3">
                 <Field
                   label="Scheduled at"
@@ -437,7 +437,7 @@ export default function MatchPage() {
 
             <Panel className="p-5">
               <div className="flex items-center justify-between">
-                <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">
+                <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">
                   Maps {played ? '(confirmed)' : ''}
                 </p>
                 <span className="font-display text-sm tabular text-val-white/70">
@@ -451,7 +451,7 @@ export default function MatchPage() {
                 </p>
               )}
 
-              <p className="mt-2 text-[11px] text-val-muted">
+              <p className="mt-2 text-[12px] text-val-muted">
                 Left box is {match.teamAName ?? 'team A'}, right is {match.teamBName ?? 'team B'}.
               </p>
 
@@ -530,8 +530,8 @@ export default function MatchPage() {
             </Panel>
 
             <Panel className="p-5">
-              <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">No-show</p>
-              <p className="mt-2 text-[11px] text-val-muted">
+              <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">No-show</p>
+              <p className="mt-2 text-[12px] text-val-muted">
                 If a team does not turn up, give the match to the other side. It counts as a clean sweep and
                 the bracket moves on.
               </p>

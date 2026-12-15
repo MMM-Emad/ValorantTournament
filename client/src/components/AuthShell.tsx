@@ -31,7 +31,7 @@ export default function AuthShell({ eyebrow, title, description, bullets, childr
         </div>
 
         {bullets && bullets.length > 0 ? (
-          <div className="relative mt-auto space-y-3 pt-12 text-xs uppercase tracking-[0.2em] text-val-muted">
+          <div className="relative mt-auto space-y-3 pt-12 text-xs uppercase text-val-muted">
             {bullets.map((line) => (
               <div key={line} className="flex items-center gap-3">
                 <span className="h-px w-8 shrink-0 bg-val-red" />
@@ -61,7 +61,7 @@ export function Alert({ tone = 'error', children }: { tone?: 'error' | 'success'
 }
 
 export function FieldHint({ children }: { children: ReactNode }) {
-  return <p className="mt-1.5 text-[11px] leading-relaxed text-val-muted">{children}</p>
+  return <p className="mt-1.5 text-[12px] leading-relaxed text-val-muted">{children}</p>
 }
 
 export function PasswordRules({ value }: { value: string }) {
@@ -73,7 +73,7 @@ export function PasswordRules({ value }: { value: string }) {
   ]
   if (!value) return null
   return (
-    <ul className="mt-2 grid grid-cols-2 gap-1 text-[11px] text-val-muted">
+    <ul className="mt-2 grid grid-cols-2 gap-1 text-[12px] text-val-muted">
       {rules.map((rule) => (
         <li key={rule.label} className={rule.ok ? 'text-emerald-300' : ''}>
           {rule.ok ? 'ok' : '--'} {rule.label}

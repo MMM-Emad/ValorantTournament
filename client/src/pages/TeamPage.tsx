@@ -138,12 +138,12 @@ export default function TeamPage() {
                       <span className="ml-2 text-xs text-val-muted">{player.riotId}</span>
                     </span>
                     <span className="flex items-center gap-3">
-                      <span className="text-[10px] uppercase tracking-[0.2em] text-val-muted">
+                      <span className="text-[12px] uppercase tracking-[0.2em] text-val-muted">
                         {player.role}
                       </span>
                       {isCaptain && rosterOpen && player.userId !== user?.id && (
                         <button
-                          className="text-[10px] uppercase tracking-[0.2em] text-val-red hover:underline"
+                          className="text-[12px] uppercase tracking-[0.2em] text-val-red hover:underline"
                           disabled={busy}
                           onClick={() =>
                             run(() => removeMember(team.id, player.userId), 'Player removed.')
@@ -274,7 +274,7 @@ export default function TeamPage() {
               <form onSubmit={onCreate} className="grid gap-5 sm:grid-cols-2">
                 <div className="sm:col-span-2">
                   <label className="block">
-                    <span className="text-[10px] uppercase tracking-[0.22em] text-val-muted">
+                    <span className="text-[12px] uppercase tracking-[0.22em] text-val-muted">
                       Tournament
                     </span>
                     <select

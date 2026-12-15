@@ -26,7 +26,7 @@ export default function FeedbackPage() {
 
         {data && (
           <div className="cut-tl-br border border-line bg-surface/50 px-5 py-3">
-            <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Messages</p>
+            <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Messages</p>
             <p className="mt-1 font-display text-2xl tabular">{data.totalCount}</p>
           </div>
         )}
@@ -56,7 +56,7 @@ export default function FeedbackPage() {
               <p className="font-display text-[18px] font-bold uppercase tracking-[0.02em] text-val-white">
                 {item.name ?? 'Anonymous'}
               </p>
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-val-muted">
+              <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted">
                 {formatDate(item.createdAt)}
               </p>
             </div>
@@ -89,7 +89,7 @@ export default function FeedbackPage() {
           >
             Newer
           </Button>
-          <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-val-muted">
+          <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted">
             Page {page} of {totalPages}
           </p>
           <Button

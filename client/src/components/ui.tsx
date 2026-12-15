@@ -13,7 +13,7 @@ type ButtonProps = {
 }
 
 const sizes = {
-  sm: 'h-[38px] px-4 text-[11px]',
+  sm: 'h-[38px] px-4 text-[12px]',
   md: 'h-[46px] px-6 text-[12px]',
   lg: 'h-[54px] px-8 text-[13px]',
 }
@@ -99,7 +99,7 @@ export function Chip({
   }
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-[9px] py-[5px] font-display text-[10px] font-bold uppercase tracking-[0.14em] ${tones[tone]}`}
+      className={`inline-flex items-center gap-1.5 px-[9px] py-[5px] font-display text-[12px] font-bold uppercase tracking-[0.14em] ${tones[tone]}`}
     >
       {tone === 'live' && <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />}
       {children}
@@ -133,7 +133,7 @@ export function Stat({ value, label }: { value: string; label: string }) {
       <div className="font-display text-[32px] font-bold leading-none tracking-[-0.02em] tabular md:text-[38px]">
         {value}
       </div>
-      <div className="mt-2 text-[11px] font-bold uppercase tracking-[0.12em] text-val-muted">{label}</div>
+      <div className="mt-2 text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">{label}</div>
     </div>
   )
 }
@@ -148,7 +148,7 @@ export function Field({
 }: { label: string } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
     <label className="block">
-      <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-val-muted">{label}</span>
+      <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">{label}</span>
       <input
         {...props}
         className="mt-2 h-[46px] w-full border border-line bg-ink-2 px-4 text-[14px] font-medium text-val-white outline-none transition-colors duration-200 placeholder:text-val-muted/50 focus:border-val-red focus:shadow-[inset_2px_0_0_0_var(--color-val-red)]"
