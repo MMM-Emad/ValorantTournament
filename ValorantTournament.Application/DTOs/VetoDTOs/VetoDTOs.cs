@@ -15,6 +15,7 @@
         public string Action { get; set; } = null!;
         public int? MapId { get; set; }
         public string? MapName { get; set; }
+        public string? Side { get; set; }
         public DateTime? ActedAt { get; set; }
         public bool ActedByAdmin { get; set; }
     }
@@ -25,6 +26,7 @@
         public int MapId { get; set; }
         public string MapName { get; set; } = null!;
         public int? SidePickedByTeamId { get; set; }
+        public string? PickedSide { get; set; }
     }
 
     public class VetoDTO
@@ -62,5 +64,6 @@
     public class VetoActionDTO
     {
         public int MapId { get; set; }
+        public string? Side { get; set; }
     }
 }

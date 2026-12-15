@@ -190,31 +190,69 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (!isAdmin && !await IsCaptainOfAsync(step.TeamId, userId))
                 return new VetoResponseDTO { IsSuccess = false, Message = "This step belongs to the other team." };
 
-            var map = await _context.Maps.AsNoTracking().FirstOrDefaultAsync(m => m.Id == vetoActionDTO.MapId);
-            if (map is null)
-                return new VetoResponseDTO { IsSuccess = false, Message = "Map not found." };
+            if (step.Action == VetoAction.SidePick)
+            {
+                if (string.IsNullOrWhiteSpace(vetoActionDTO.Side) ||
+                    !Enum.TryParse<MapSide>(vetoActionDTO.Side, true, out var side))
+                    return new VetoResponseDTO { IsSuccess = false, Message = "Choose a side: Attack or Defense." };
 
-            if (!map.IsActive)
-                return new VetoResponseDTO { IsSuccess = false, Message = "That map is not in the active pool." };
+                step.Side = side;
+                step.ActedAt = DateTime.UtcNow;
+                step.ActedByAdminId = isAdmin ? userId : null;
+            }
+            else
+            {
+                var map = await _context.Maps.AsNoTracking().FirstOrDefaultAsync(m => m.Id == vetoActionDTO.MapId);
+                if (map is null)
+                    return new VetoResponseDTO { IsSuccess = false, Message = "Map not found." };
 
-            bool taken = session.Steps.Any(s => s.MapId == map.Id);
-            if (taken)
-                return new VetoResponseDTO { IsSuccess = false, Message = "That map has already been used in this veto." };
+                if (!map.IsActive)
+                    return new VetoResponseDTO { IsSuccess = false, Message = "That map is not in the active pool." };
 
-            step.MapId = map.Id;
-            step.MapName = map.Name;
-            step.ActedAt = DateTime.UtcNow;
-            step.ActedByAdminId = isAdmin ? userId : null;
+                if (session.Steps.Any(s => s.MapId == map.Id))
+                    return new VetoResponseDTO { IsSuccess = false, Message = "That map has already been used in this veto." };
+
+                step.MapId = map.Id;
+                step.MapName = map.Name;
+                step.ActedAt = DateTime.UtcNow;
+                step.ActedByAdminId = isAdmin ? userId : null;
+            }
 
             session.CurrentStepNumber = stepNumber + 1;
 
-            bool finished = session.Steps.All(s => s.MapId is not null);
+            bool finished = session.Steps.All(s => s.Action == VetoAction.SidePick ? s.Side is not null : s.MapId is not null);
+
             if (finished)
             {
-                session.State = VetoState.Completed;
-                session.CompletedAt = DateTime.UtcNow;
+                var usedMapIds = session.Steps.Where(s => s.MapId is not null).Select(s => s.MapId!.Value).ToHashSet();
 
-                await BuildMatchMapsAsync(match, session);
+                var decider = await _context.Maps
+                    .AsNoTracking()
+                    .Where(m => m.IsActive && !usedMapIds.Contains(m.Id))
+                    .FirstOrDefaultAsync();
+
+                if (decider is not null && !session.Steps.Any(s => s.IsDeciderSide))
+                {
+                    var deciderTeamId = session.FirstPickTeamId == match.TeamAId ? match.TeamBId!.Value : match.TeamAId!.Value;
+
+                    session.Steps.Add(new VetoStep
+                    {
+                        StepNumber = session.Steps.Count + 1,
+                        TeamId = deciderTeamId,
+                        Action = VetoAction.SidePick,
+                        IsDeciderSide = true
+                    });
+
+                    session.CurrentStepNumber = session.Steps.Count;
+                    finished = false;
+                }
+                else
+                {
+                    session.State = VetoState.Completed;
+                    session.CompletedAt = DateTime.UtcNow;
+
+                    await BuildMatchMapsAsync(match, session);
+                }
             }
 
             await _context.SaveChangesAsync();
@@ -247,12 +285,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Where(m => m.IsActive && !usedMapIds.Contains(m.Id))
                 .FirstOrDefaultAsync();
 
+            var sides = session.Steps
+                .Where(s => s.Action == VetoAction.SidePick && s.Side is not null)
+                .ToDictionary(s => s.StepNumber, s => s);
+
             int mapNumber = 1;
 
             foreach (var pick in picks)
             {
-                // The team that did not pick the map chooses its side.
-                int sideTeamId = pick.TeamId == match.TeamAId ? match.TeamBId!.Value : match.TeamAId!.Value;
+                sides.TryGetValue(pick.StepNumber + 1, out var sideStep);
+
+                int sideTeamId = sideStep?.TeamId
+                    ?? (pick.TeamId == match.TeamAId ? match.TeamBId!.Value : match.TeamAId!.Value);
 
                 _context.MatchMaps.Add(new MatchMap
                 {
@@ -260,13 +304,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     MapNumber = mapNumber++,
                     MapId = pick.MapId!.Value,
                     MapName = pick.MapName!,
-                    SidePickedByTeamId = sideTeamId
+                    SidePickedByTeamId = sideTeamId,
+                    PickedSide = sideStep?.Side
                 });
             }
 
             if (decider is not null)
             {
                 int otherTeamId = session.FirstPickTeamId == match.TeamAId ? match.TeamBId!.Value : match.TeamAId!.Value;
+                var deciderSide = session.Steps.FirstOrDefault(s => s.IsDeciderSide);
 
                 _context.MatchMaps.Add(new MatchMap
                 {
@@ -274,13 +320,29 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     MapNumber = mapNumber,
                     MapId = decider.Id,
                     MapName = decider.Name,
-                    SidePickedByTeamId = otherTeamId
+                    SidePickedByTeamId = deciderSide?.TeamId ?? otherTeamId,
+                    PickedSide = deciderSide?.Side
                 });
             }
         }
 
         // ban, ban, pick, pick, ban, ban for BO1 and BO3, ban, ban, pick, pick, pick, pick for BO5.
-        private static List<(bool IsFirstTeam, VetoAction Action)> OrderFor(int bestOf) => bestOf switch
+        private static List<(bool IsFirstTeam, VetoAction Action)> OrderFor(int bestOf)
+        {
+            var order = new List<(bool IsFirstTeam, VetoAction Action)>();
+
+            foreach (var step in BaseOrderFor(bestOf))
+            {
+                order.Add(step);
+
+                if (step.Action == VetoAction.Pick)
+                    order.Add((!step.IsFirstTeam, VetoAction.SidePick));
+            }
+
+            return order;
+        }
+
+        private static List<(bool IsFirstTeam, VetoAction Action)> BaseOrderFor(int bestOf) => bestOf switch
         {
             1 => new()
             {
@@ -367,6 +429,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         Action = s.Action.ToString(),
                         MapId = s.MapId,
                         MapName = s.MapName,
+                        Side = s.Side?.ToString(),
                         ActedAt = s.ActedAt,
                         ActedByAdmin = s.ActedByAdminId is not null
                     })
@@ -380,7 +443,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     MapNumber = m.MapNumber,
                     MapId = m.MapId,
                     MapName = m.MapName,
-                    SidePickedByTeamId = m.SidePickedByTeamId
+                    SidePickedByTeamId = m.SidePickedByTeamId,
+                    PickedSide = m.PickedSide?.ToString()
                 }).ToList()
             };
         }

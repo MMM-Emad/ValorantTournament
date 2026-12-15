@@ -51,7 +51,14 @@
     public enum VetoAction
     {
         Ban = 0,
-        Pick = 1
+        Pick = 1,
+        SidePick = 2
+    }
+
+    public enum MapSide
+    {
+        Attack = 0,
+        Defense = 1
     }
 
     public enum MessageType

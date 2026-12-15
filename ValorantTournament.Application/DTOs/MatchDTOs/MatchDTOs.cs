@@ -6,6 +6,7 @@
         public int MapId { get; set; }
         public string MapName { get; set; } = null!;
         public int? SidePickedByTeamId { get; set; }
+        public string? PickedSide { get; set; }
         public int? WinnerTeamId { get; set; }
 
         // Null until the admin approves this map's result.

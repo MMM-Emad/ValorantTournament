@@ -167,6 +167,7 @@ export type MatchMap = {
   mapId: number
   mapName: string
   sidePickedByTeamId: number | null
+  pickedSide: 'Attack' | 'Defense' | null
   winnerTeamId: number | null
   teamAScore: number | null
   teamBScore: number | null
@@ -287,9 +288,10 @@ export type VetoStep = {
   stepNumber: number
   teamId: number
   teamName: string
-  action: 'Ban' | 'Pick'
+  action: 'Ban' | 'Pick' | 'SidePick'
   mapId: number | null
   mapName: string | null
+  side: 'Attack' | 'Defense' | null
   actedAt: string | null
   actedByAdmin: boolean
 }
@@ -299,6 +301,7 @@ export type VetoMapResult = {
   mapId: number
   mapName: string
   sidePickedByTeamId: number | null
+  pickedSide: 'Attack' | 'Defense' | null
 }
 
 export type Veto = {
@@ -313,7 +316,7 @@ export type Veto = {
   currentStepNumber: number
   totalSteps: number
   currentStepTeamId: number | null
-  currentStepAction: 'Ban' | 'Pick' | null
+  currentStepAction: 'Ban' | 'Pick' | 'SidePick' | null
   startedAt: string
   completedAt: string | null
   steps: VetoStep[]

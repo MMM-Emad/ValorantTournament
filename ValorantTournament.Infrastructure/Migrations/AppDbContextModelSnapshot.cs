@@ -278,6 +278,9 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.Property<int>("MatchId")
                         .HasColumnType("int");
 
+                    b.Property<int?>("PickedSide")
+                        .HasColumnType("int");
+
                     b.Property<DateTime?>("ResultEnteredAt")
                         .HasColumnType("datetime2");
 
@@ -690,12 +693,18 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.Property<int>("Action")
                         .HasColumnType("int");
 
+                    b.Property<bool>("IsDeciderSide")
+                        .HasColumnType("bit");
+
                     b.Property<int?>("MapId")
                         .HasColumnType("int");
 
                     b.Property<string>("MapName")
                         .HasMaxLength(60)
                         .HasColumnType("nvarchar(60)");
+
+                    b.Property<int?>("Side")
+                        .HasColumnType("int");
 
                     b.Property<int>("StepNumber")
                         .HasColumnType("int");

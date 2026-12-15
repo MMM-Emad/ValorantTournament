@@ -96,12 +96,12 @@ export default function VetoPage() {
     }
   }
 
-  async function act(mapId: number) {
+  async function act(mapId: number, side?: 'Attack' | 'Defense') {
     if (!veto) return
     setBusy(true)
     setError('')
     try {
-      await actVeto(matchId, veto.currentStepNumber, mapId)
+      await actVeto(matchId, veto.currentStepNumber, mapId, side)
       await load()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'That action was refused.')
@@ -210,7 +210,11 @@ export default function VetoPage() {
               <p className="mt-2 font-display text-2xl">
                 {veto.steps[veto.currentStepNumber - 1]?.teamName}{' '}
                 <span className="text-val-red">
-                  {veto.currentStepAction === 'Ban' ? 'bans a map' : 'picks a map'}
+                  {veto.currentStepAction === 'Ban'
+                    ? 'bans a map'
+                    : veto.currentStepAction === 'SidePick'
+                      ? 'chooses a side'
+                      : 'picks a map'}
                 </span>
               </p>
             </div>
@@ -224,11 +228,33 @@ export default function VetoPage() {
       {veto && (running || veto.state === 'Completed') && (
         <div className="mt-8">
           <SectionTitle
-            label={running ? 'Map pool' : 'Final maps'}
-            title={running ? 'Click a map to act' : 'In play order'}
+            label={running ? (veto.currentStepAction === 'SidePick' ? 'Side' : 'Map pool') : 'Final maps'}
+            title={
+              running
+                ? veto.currentStepAction === 'SidePick'
+                  ? 'Choose the side for this map'
+                  : 'Click a map to act'
+                : 'In play order'
+            }
           />
 
-          {running ? (
+          {running && veto.currentStepAction === 'SidePick' ? (
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              {(['Attack', 'Defense'] as const).map((side) => (
+                <button
+                  key={side}
+                  disabled={!canAct || busy}
+                  onClick={() => act(0, side)}
+                  className={[
+                    'h-24 border border-line bg-surface/60 font-display text-xl uppercase tracking-[0.15em] transition-all duration-200',
+                    canAct ? 'hover:-translate-y-0.5 hover:border-val-red' : 'cursor-not-allowed opacity-60',
+                  ].join(' ')}
+                >
+                  {side}
+                </button>
+              ))}
+            </div>
+          ) : running ? (
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {veto.availableMaps.map((map) => (
                 <button
@@ -270,11 +296,19 @@ export default function VetoPage() {
                     <span className="text-sm">{map.mapName}</span>
                   </div>
                   <span className="text-[10px] uppercase tracking-[0.16em] text-val-muted">
-                    {map.sidePickedByTeamId === match.teamAId
-                      ? `${match.teamAName} picks side`
-                      : map.sidePickedByTeamId === match.teamBId
-                        ? `${match.teamBName} picks side`
-                        : 'Side to be picked'}
+                    {map.pickedSide
+                      ? `${map.pickedSide} - ${
+                          map.sidePickedByTeamId === match.teamAId
+                            ? match.teamAName
+                            : map.sidePickedByTeamId === match.teamBId
+                              ? match.teamBName
+                              : 'picked'
+                        }`
+                      : map.sidePickedByTeamId === match.teamAId
+                        ? `${match.teamAName} picks side`
+                        : map.sidePickedByTeamId === match.teamBId
+                          ? `${match.teamBName} picks side`
+                          : 'Side to be picked'}
                   </span>
                 </Panel>
               ))}
@@ -311,8 +345,8 @@ export default function VetoPage() {
                     <span className="text-[9px] uppercase tracking-[0.2em] text-val-muted">admin</span>
                   )}
                 </div>
-                <span className={step.mapName ? 'text-val-white' : 'text-val-muted/60'}>
-                  {step.mapName ?? 'waiting'}
+                <span className={step.mapName || step.side ? 'text-val-white' : 'text-val-muted/60'}>
+                  {step.action === 'SidePick' ? step.side ?? 'waiting' : step.mapName ?? 'waiting'}
                 </span>
               </div>
             ))}

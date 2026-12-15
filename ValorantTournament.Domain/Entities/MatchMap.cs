@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel.DataAnnotations;
+using ValorantTournament.Domain.Enums;
 
 namespace ValorantTournament.Domain.Entites
 {
@@ -23,6 +24,8 @@ namespace ValorantTournament.Domain.Entites
 
         // Side choice: the team that lost the pick chooses side on this map.
         public int? SidePickedByTeamId { get; set; }
+
+        public MapSide? PickedSide { get; set; }
 
         public Team SidePickedByTeam { get; set; } = null!;
 

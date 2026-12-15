@@ -27,6 +27,9 @@ namespace ValorantTournament.Domain.Entites
         [MaxLength(60)]
         public string? MapName { get; set; } = null!;
 
+        public MapSide? Side { get; set; }
+        public bool IsDeciderSide { get; set; }
+
         public DateTime? ActedAt { get; set; }
 
         // Set only when the admin acted for a captain who did not show up.

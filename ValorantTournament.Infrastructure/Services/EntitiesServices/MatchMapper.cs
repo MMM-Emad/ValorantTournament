@@ -52,6 +52,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         MapId = m.MapId,
                         MapName = m.MapName,
                         SidePickedByTeamId = m.SidePickedByTeamId,
+                        PickedSide = m.PickedSide?.ToString(),
                         WinnerTeamId = m.WinnerTeamId,
                         TeamAScore = m.TeamAScore,
                         TeamBScore = m.TeamBScore,
