@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Field, Panel, SectionTitle } from '../components/ui'
 import MatchLock from '../components/MatchLock'
-import { getMatch, enterMapResult, revertResult, setMatchTime } from '../api/matches'
+import { getMatch, enterMapResult, forfeitMatch, revertResult, setMatchTime } from '../api/matches'
 import { API_URL } from '../lib/api'
 import { connectMatchRoom } from '../lib/matchChat'
 import { getChat, sendChat } from '../api/chat'
@@ -527,6 +527,42 @@ export default function MatchPage() {
                   </Button>
                 </div>
               )}
+            </Panel>
+
+            <Panel className="p-5">
+              <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">No-show</p>
+              <p className="mt-2 text-[11px] text-val-muted">
+                If a team does not turn up, give the match to the other side. It counts as a clean sweep and
+                the bracket moves on.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  disabled={busy || played || match.resultLocked || !match.teamAId || !match.teamBId}
+                  onClick={() =>
+                    run(
+                      () => forfeitMatch(match.id, match.teamBId!),
+                      `${match.teamBName ?? 'Team B'} takes it by forfeit.`,
+                    )
+                  }
+                >
+                  {match.teamAName ?? 'Team A'} no-show
+                </Button>
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  disabled={busy || played || match.resultLocked || !match.teamAId || !match.teamBId}
+                  onClick={() =>
+                    run(
+                      () => forfeitMatch(match.id, match.teamAId!),
+                      `${match.teamAName ?? 'Team A'} takes it by forfeit.`,
+                    )
+                  }
+                >
+                  {match.teamBName ?? 'Team B'} no-show
+                </Button>
+              </div>
             </Panel>
           </div>
         </div>

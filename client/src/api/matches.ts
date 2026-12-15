@@ -1,4 +1,4 @@
-﻿import { api } from '../lib/api'
+import { api } from '../lib/api'
 import type { ApiEnvelope } from '../lib/api'
 import type { MatchListResponse, MatchResponse, MatchResultLogListResponse } from '../types'
 
@@ -22,6 +22,11 @@ export async function enterMapResult(id: number, mapNumber: number, teamAScore: 
     `/api/match/${id}/maps/${mapNumber}/result`,
     { teamAScore, teamBScore },
   )
+  return data
+}
+
+export async function forfeitMatch(id: number, winnerTeamId: number) {
+  const { data } = await api.post<ApiEnvelope<MatchResponse>>(`/api/match/${id}/forfeit`, { winnerTeamId })
   return data
 }
 

@@ -79,6 +79,11 @@
         public int TeamBScore { get; set; }
     }
 
+    public class ForfeitMatchDTO
+    {
+        public int WinnerTeamId { get; set; }
+    }
+
     public class SetMatchTimeDTO
     {
         public DateTime? ScheduledAt { get; set; }

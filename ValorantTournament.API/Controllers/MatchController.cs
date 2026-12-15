@@ -79,6 +79,22 @@ namespace ValorantTournament.API.Controllers
         }
 
         [Authorize(Roles = "Admin")]
+        [HttpPost("{id:int}/forfeit")]
+        public async Task<IActionResult> Forfeit(int id, [FromBody] ForfeitMatchDTO forfeitMatchDTO)
+        {
+            var result = await _matchService.ForfeitAsync(id, forfeitMatchDTO, CurrentUserId!);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Forfeit recorded");
+            return Ok(response);
+        }
+
+        [Authorize(Roles = "Admin")]
         [HttpPost("{id:int}/result/revert")]
         public async Task<IActionResult> RevertResult(int id, [FromBody] RevertMatchDTO revertMatchDTO)
         {

@@ -226,6 +226,71 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return await GetByIdAsync(matchId, true);
         }
 
+        public async Task<MatchResponseDTO> ForfeitAsync(int matchId, ForfeitMatchDTO forfeitMatchDTO, string adminUserId)
+        {
+            var match = await _context.Matches
+                .Include(m => m.Round)
+                .Include(m => m.Maps)
+                .FirstOrDefaultAsync(m => m.Id == matchId);
+
+            if (match is null)
+                return new MatchResponseDTO { IsSuccess = false, Message = "Match not found." };
+
+            if (match.Status == MatchStatus.Bye)
+                return new MatchResponseDTO { IsSuccess = false, Message = "This match is a bye, there is nothing to forfeit." };
+
+            if (match.TeamAId is null || match.TeamBId is null)
+                return new MatchResponseDTO { IsSuccess = false, Message = "Both teams must be known before a forfeit can be given." };
+
+            if (match.Status is MatchStatus.Done or MatchStatus.Forfeit)
+                return new MatchResponseDTO { IsSuccess = false, Message = "This match already has a result. Revert it first." };
+
+            if (await IsLockedAsync(match))
+                return new MatchResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "A later match has already been played. Revert that result first."
+                };
+
+            int winnerId = forfeitMatchDTO.WinnerTeamId;
+
+            if (winnerId != match.TeamAId && winnerId != match.TeamBId)
+                return new MatchResponseDTO { IsSuccess = false, Message = "The winner has to be one of the two teams in this match." };
+
+            int loserId = winnerId == match.TeamAId ? match.TeamBId.Value : match.TeamAId.Value;
+            int needed = match.BestOf / 2 + 1;
+
+            match.Status = MatchStatus.Forfeit;
+            match.WinnerTeamId = winnerId;
+            match.ConfirmedAt = DateTime.UtcNow;
+            match.ScoreEnteredByAdminId = adminUserId;
+
+            _context.MatchResultLogs.Add(new MatchResultLog
+            {
+                MatchId = match.Id,
+                EnteredByAdminId = adminUserId,
+                TeamAScore = winnerId == match.TeamAId ? needed : 0,
+                TeamBScore = winnerId == match.TeamBId ? needed : 0,
+                WinnerTeamId = winnerId,
+                ScreenshotUrl = null,
+                CreatedAt = DateTime.UtcNow
+            });
+
+            await _context.SaveChangesAsync();
+
+            if (match.NextMatchId is not null)
+                await BracketResolver.PlaceTeamAsync(_context, match.NextMatchId.Value, winnerId);
+
+            if (match.LoserNextMatchId is not null)
+                await BracketResolver.PlaceTeamAsync(_context, match.LoserNextMatchId.Value, loserId);
+
+            await _context.SaveChangesAsync();
+            await BracketResolver.ResolveAsync(_context, match.TournamentId, adminUserId);
+            await SyncTournamentStatusAsync(match.TournamentId);
+
+            return await GetByIdAsync(matchId, true);
+        }
+
         public async Task<MatchResponseDTO> RevertResultAsync(int matchId, RevertMatchDTO revertMatchDTO, string adminUserId)
         {
             var match = await _context.Matches.FirstOrDefaultAsync(m => m.Id == matchId);
