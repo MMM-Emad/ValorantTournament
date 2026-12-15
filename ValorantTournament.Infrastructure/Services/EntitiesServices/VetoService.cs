@@ -266,6 +266,46 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
+        public async Task<VetoResponseDTO> ResetAsync(int matchId, string userId, bool isAdmin)
+        {
+            if (!isAdmin)
+                return new VetoResponseDTO { IsSuccess = false, Message = "Only the admin can reset the veto." };
+
+            var match = await _context.Matches.FirstOrDefaultAsync(m => m.Id == matchId);
+
+            if (match is null)
+                return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
+
+            if (match.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit)
+                return new VetoResponseDTO { IsSuccess = false, Message = "This match is already over." };
+
+            var session = await _context.VetoSessions
+                .Include(s => s.Steps)
+                .FirstOrDefaultAsync(s => s.MatchId == matchId);
+
+            if (session is null)
+                return new VetoResponseDTO { IsSuccess = false, Message = "The veto has not started yet." };
+
+            var maps = await _context.MatchMaps.Where(mm => mm.MatchId == matchId).ToListAsync();
+
+            if (maps.Any(mm => mm.ResultEnteredAt is not null))
+                return new VetoResponseDTO { IsSuccess = false, Message = "A map result is already in, so the veto cannot be reset." };
+
+            if (maps.Count > 0)
+                _context.MatchMaps.RemoveRange(maps);
+
+            _context.VetoSteps.RemoveRange(session.Steps);
+            _context.VetoSessions.Remove(session);
+
+            await _context.SaveChangesAsync();
+
+            return new VetoResponseDTO
+            {
+                IsSuccess = true,
+                Message = "The veto was reset. Start it again when both captains are ready."
+            };
+        }
+
         // The maps in play order: every pick in the order it was picked, then the leftover
         // map as the decider. Bans never become a played map.
         private async Task BuildMatchMapsAsync(Match match, VetoSession session)

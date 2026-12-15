@@ -425,7 +425,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 roundMatch.ScheduledAt = setRoundTimeDTO.ScheduledAt;
 
             await _context.SaveChangesAsync();
-            await _context.SaveChangesAsync();
 
             return await GetAsync(round.TournamentId, isAdmin: true);
         }

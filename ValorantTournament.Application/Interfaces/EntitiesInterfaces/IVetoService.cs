@@ -7,5 +7,6 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
         Task<VetoResponseDTO> GetAsync(int matchId, string userId, bool isAdmin);
         Task<VetoResponseDTO> StartAsync(int matchId, string userId, bool isAdmin);
         Task<VetoResponseDTO> ActAsync(int matchId, int stepNumber, VetoActionDTO vetoActionDTO, string userId, bool isAdmin);
+        Task<VetoResponseDTO> ResetAsync(int matchId, string userId, bool isAdmin);
     }
 }

@@ -74,6 +74,23 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        [HttpPost("{matchId:int}/reset")]
+        public async Task<IActionResult> Reset(int matchId)
+        {
+            var result = await _vetoService.ResetAsync(matchId, CurrentUserId!, IsAdmin);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            await _hub.Clients.Group(MatchChatHub.GroupName(matchId)).SendAsync("VetoChanged", matchId);
+
+            var response = ApiResponse.Success(result, "Veto reset");
+            return Ok(response);
+        }
+
         private bool IsAdmin => User.IsInRole("Admin");
 
         private string? CurrentUserId =>

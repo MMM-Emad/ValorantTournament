@@ -19,3 +19,8 @@ export async function actVeto(matchId: number, stepNumber: number, mapId: number
   })
   return data
 }
+
+export async function resetVeto(matchId: number) {
+  const { data } = await api.post<ApiEnvelope<VetoResponse>>(`/api/veto/${matchId}/reset`)
+  return data
+}

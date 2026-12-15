@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Panel, SectionTitle } from '../components/ui'
 import { getMatch } from '../api/matches'
 import { listTeams } from '../api/teams'
-import { actVeto, getVeto, startVeto } from '../api/veto'
+import { actVeto, getVeto, resetVeto, startVeto } from '../api/veto'
 import MatchLock from '../components/MatchLock'
 import { connectMatchRoom } from '../lib/matchChat'
 import type { MatchRoomStatus } from '../lib/matchChat'
@@ -91,6 +91,20 @@ export default function VetoPage() {
       await load()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not start the veto.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function reset() {
+    if (!window.confirm('Reset the veto? Every pick and side is cleared and the maps go back to the pool.')) return
+    setBusy(true)
+    setError('')
+    try {
+      await resetVeto(matchId)
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not reset the veto.')
     } finally {
       setBusy(false)
     }
@@ -190,6 +204,19 @@ export default function VetoPage() {
             ? 'Live updates are off, refresh to see the other captain.'
             : 'Connecting live updates...'}
         </p>
+      )}
+
+      {veto && isAdmin && (
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <button
+            disabled={busy}
+            onClick={() => void reset()}
+            className="text-[10px] uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red disabled:opacity-50"
+          >
+            Reset veto
+          </button>
+          {error && <span className="text-xs text-val-red">{error}</span>}
+        </div>
       )}
 
       {!veto && (
