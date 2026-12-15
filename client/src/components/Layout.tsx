@@ -1,15 +1,23 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { logout } from '../api/auth'
+import { listMyInvites } from '../api/teams'
 import { session } from '../lib/session'
 import { Button } from './ui'
+
+// Fired by the invites page after accepting, declining or cancelling, so the
+// nav badge refreshes without polling.
+export const INVITES_CHANGED = 'vt:invites-changed'
 
 const publicLinks = [
   { to: '/', label: 'Home', end: true },
   { to: '/tournaments', label: 'Tournaments', end: false },
 ]
 
-const playerLinks = [{ to: '/team', label: 'My team', end: false }]
+const playerLinks = [
+  { to: '/team', label: 'My team', end: false },
+  { to: '/invites', label: 'Invites', end: false },
+]
 
 const adminLinks = [
   { to: '/admin/tournaments', label: 'Manage', end: false },
@@ -20,7 +28,17 @@ const adminLinks = [
 const wordmark =
   'font-display font-bold uppercase leading-none tracking-[0.06em] [text-shadow:3px_3px_0_var(--color-val-red)]'
 
-function NavItem({ to, label, end }: { to: string; label: string; end: boolean }) {
+function NavItem({
+  to,
+  label,
+  end,
+  badge,
+}: {
+  to: string
+  label: string
+  end: boolean
+  badge?: number
+}) {
   return (
     <NavLink
       to={to}
@@ -35,6 +53,11 @@ function NavItem({ to, label, end }: { to: string; label: string; end: boolean }
       }
     >
       {label}
+      {badge ? (
+        <span className="ml-1.5 inline-flex h-4 min-w-4 items-center justify-center bg-val-red px-1 align-middle font-display text-[10px] font-bold leading-none text-white">
+          {badge}
+        </span>
+      ) : null}
     </NavLink>
   )
 }
@@ -63,6 +86,7 @@ export default function Layout() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
+  const [inviteCount, setInviteCount] = useState(0)
   const isLogin = pathname === '/login'
   const user = session.get()
   const signedIn = Boolean(user)
@@ -72,6 +96,29 @@ export default function Layout() {
     : isAdmin
       ? [...publicLinks, ...playerLinks, ...adminLinks]
       : [...publicLinks, ...playerLinks]
+
+  useEffect(() => {
+    if (!signedIn) {
+      setInviteCount(0)
+      return
+    }
+    let alive = true
+    const load = () => {
+      listMyInvites()
+        .then((list) => {
+          if (alive) setInviteCount(list.filter((invite) => invite.status === 'Pending').length)
+        })
+        .catch(() => {
+          if (alive) setInviteCount(0)
+        })
+    }
+    load()
+    window.addEventListener(INVITES_CHANGED, load)
+    return () => {
+      alive = false
+      window.removeEventListener(INVITES_CHANGED, load)
+    }
+  }, [signedIn])
 
   const footerColumns = [
     { title: 'Play', links: publicLinks.map((l) => ({ to: l.to, label: l.label })) },
@@ -105,7 +152,7 @@ export default function Layout() {
 
           <nav className="hidden items-center gap-7 md:flex">
             {links.map((l) => (
-              <NavItem key={l.to} {...l} />
+              <NavItem key={l.to} {...l} badge={l.to === '/invites' ? inviteCount : undefined} />
             ))}
           </nav>
 
@@ -149,7 +196,7 @@ export default function Layout() {
           <nav className="border-t border-white/10 bg-ink px-6 py-4 md:hidden">
             <div className="flex flex-col gap-4">
               {links.map((l) => (
-                <NavItem key={l.to} {...l} />
+                <NavItem key={l.to} {...l} badge={l.to === '/invites' ? inviteCount : undefined} />
               ))}
               {!signedIn && (
                 <Button to="/login" size="sm" variant="ghost">

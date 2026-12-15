@@ -4,30 +4,23 @@ import { Alert } from '../components/AuthShell'
 import { Button, EmptyState, Field, Panel, SectionTitle } from '../components/ui'
 import { listTournaments } from '../api/tournaments'
 import {
-  acceptInvite,
-  cancelInvite,
   createTeam,
-  declineInvite,
   deleteTeam,
   invitePlayer,
   leaveTeam,
   withdrawTeam,
-  listMyInvites,
   listMyTeams,
-  listTeamInvites,
   removeMember,
 } from '../api/teams'
 import { session } from '../lib/session'
-import type { Invite, Team, Tournament } from '../types'
+import type { Team, Tournament } from '../types'
 
 export default function TeamPage() {
   const [params] = useSearchParams()
   const user = session.get()
 
   const [teams, setTeams] = useState<Team[]>([])
-  const [invites, setInvites] = useState<Invite[]>([])
   const [openTournaments, setOpenTournaments] = useState<Tournament[]>([])
-  const [teamInvites, setTeamInvites] = useState<Record<number, Invite[]>>({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -39,28 +32,15 @@ export default function TeamPage() {
 
   const refresh = useCallback(async () => {
     try {
-      const [mine, incoming, open] = await Promise.all([
-        listMyTeams(),
-        listMyInvites(),
-        listTournaments('Registration'),
-      ])
+      const [mine, open] = await Promise.all([listMyTeams(), listTournaments('Registration')])
       setTeams(mine)
-      setInvites(incoming.filter((i) => i.status === 'Pending'))
       setOpenTournaments(open)
-
-      const captainOf = mine.filter((t) => t.captainUserId === user?.id)
-      const lists = await Promise.all(captainOf.map((t) => listTeamInvites(t.id)))
-      const map: Record<number, Invite[]> = {}
-      captainOf.forEach((t, i) => {
-        map[t.id] = lists[i].filter((inv) => inv.status === 'Pending')
-      })
-      setTeamInvites(map)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load your team.')
     } finally {
       setLoading(false)
     }
-  }, [user?.id])
+  }, [])
 
   useEffect(() => {
     void refresh()
@@ -105,7 +85,12 @@ export default function TeamPage() {
         <span className="h-px w-10 bg-val-red" />
         <p className="label">My team</p>
       </div>
-      <h1 className="mt-5 text-5xl">Your team</h1>
+      <div className="mt-5 flex flex-wrap items-end justify-between gap-4">
+        <h1 className="text-5xl">Your team</h1>
+        <Button to="/invites" size="sm" variant="quiet">
+          Manage invites
+        </Button>
+      </div>
 
       {error && (
         <div className="mt-6">
@@ -118,48 +103,10 @@ export default function TeamPage() {
         </div>
       )}
 
-      {invites.length > 0 && (
-        <section className="mt-10">
-          <SectionTitle label="Invites" title="Waiting on you" />
-          <div className="mt-4 space-y-3">
-            {invites.map((invite) => (
-              <Panel key={invite.id} className="flex flex-wrap items-center justify-between gap-4 p-5">
-                <div>
-                  <p className="font-display text-xl">
-                    {invite.teamName}
-                  </p>
-                  <p className="mt-1 text-xs uppercase tracking-[0.18em] text-val-muted">
-                    {invite.tournamentName}
-                  </p>
-                </div>
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => run(() => acceptInvite(invite.id), 'You joined the team.')}
-                  >
-                    Accept
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => run(() => declineInvite(invite.id), 'Invite declined.')}
-                  >
-                    Decline
-                  </Button>
-                </div>
-              </Panel>
-            ))}
-          </div>
-        </section>
-      )}
-
       {teams.map((team) => {
         const isCaptain = team.captainUserId === user?.id
         // Once the tournament leaves registration the roster is frozen.
         const rosterOpen = team.tournamentStatus === 'Registration'
-        const pending = teamInvites[team.id] ?? []
         const empty = team.maxMembers - team.memberCount
 
         return (
@@ -254,35 +201,12 @@ export default function TeamPage() {
 
               {isCaptain && team.inviteSlotsLeft === 0 && (
                 <p className="mt-3 text-xs text-val-muted">
-                  All invite slots are used. Cancel a pending invite to send another one.
+                  All invite slots are used. Cancel a pending invite on the{' '}
+                  <Link to="/invites" className="text-val-red hover:underline">
+                    invites page
+                  </Link>{' '}
+                  to send another one.
                 </p>
-              )}
-
-              {isCaptain && pending.length > 0 && (
-                <div className="mt-5 border-t border-line-soft pt-5">
-                  <p className="text-[10px] uppercase tracking-[0.2em] text-val-muted">Pending</p>
-                  <ul className="mt-3 space-y-2 text-sm">
-                    {pending.map((invite) => (
-                      <li key={invite.id} className="flex items-center justify-between">
-                        <span className="text-val-white/70">
-                          {invite.invitedEmail ?? invite.invitedRiotId}
-                          {invite.invitedEmail && !invite.invitedUserName && (
-                            <span className="ml-2 text-[10px] uppercase tracking-[0.2em] text-val-muted">
-                              not signed up yet
-                            </span>
-                          )}
-                        </span>
-                        <button
-                          className="text-[10px] uppercase tracking-[0.2em] text-val-red hover:underline"
-                          disabled={busy}
-                          onClick={() => run(() => cancelInvite(invite.id), 'Invite cancelled.')}
-                        >
-                          Cancel
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
               )}
 
               <div className="mt-6 flex flex-wrap gap-2 border-t border-line-soft pt-5">
