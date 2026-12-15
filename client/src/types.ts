@@ -224,6 +224,8 @@ export type Bracket = {
   upperBracket: BracketRound[]
   lowerBracket: BracketRound[]
   grandFinal: Match | null
+  grandFinalRoundId: number | null
+  grandFinalRoundScheduledAt: string | null
 }
 
 export type BracketResponse = {

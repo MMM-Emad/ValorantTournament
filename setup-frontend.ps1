@@ -1,4 +1,4 @@
-# Veto side pick - frontend edits (veto.ts, types.ts, VetoPage.tsx)
+# Side heading shows the map name - frontend edits (VetoPage.tsx only)
 # Safe to run more than once: edits already applied are skipped.
 # Backups go to %TEMP%, never inside the repo.
 
@@ -21,25 +21,18 @@ function Find-RepoRoot {
 $root = Find-RepoRoot $Root
 if (-not $root) {
     Write-Host "Could not find the repo (client\src\pages\VetoPage.tsx)." -ForegroundColor Red
-    Write-Host "Run this from the repo folder, or: .\veto-sides-frontend.ps1 -Root C:\path\to\repo" -ForegroundColor Yellow
+    Write-Host "Run this from the repo folder, or: .\side-mapname-frontend.ps1 -Root C:\path\to\repo" -ForegroundColor Yellow
     exit 1
 }
 
 Write-Host ("Repo: " + $root) -ForegroundColor Cyan
 
-$vetoApi   = Join-Path $root 'client\src\api\veto.ts'
-$typesFile = Join-Path $root 'client\src\types.ts'
-$vetoPage  = Join-Path $root 'client\src\pages\VetoPage.tsx'
+$vetoPage = Join-Path $root 'client\src\pages\VetoPage.tsx'
+if (-not (Test-Path $vetoPage)) { Write-Host ("Missing file: " + $vetoPage) -ForegroundColor Red; exit 1 }
 
-foreach ($p in @($vetoApi, $typesFile, $vetoPage)) {
-    if (-not (Test-Path $p)) { Write-Host ("Missing file: " + $p) -ForegroundColor Red; exit 1 }
-}
-
-$backupDir = Join-Path $env:TEMP ("vt-veto-backup-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$backupDir = Join-Path $env:TEMP ("vt-sidemap-backup-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
-Copy-Item $vetoApi   (Join-Path $backupDir 'veto.ts')      -Force
-Copy-Item $typesFile (Join-Path $backupDir 'types.ts')     -Force
-Copy-Item $vetoPage  (Join-Path $backupDir 'VetoPage.tsx') -Force
+Copy-Item $vetoPage (Join-Path $backupDir 'VetoPage.tsx') -Force
 Write-Host ("Backup: " + $backupDir) -ForegroundColor DarkGray
 Write-Host ""
 
@@ -85,170 +78,24 @@ function Apply-Edit {
 }
 
 # ------------------------------------------------------------------
-# 1) client/src/api/veto.ts
+# client/src/pages/VetoPage.tsx
 # ------------------------------------------------------------------
-Apply-Edit -Path $vetoApi -Label "veto.ts: actVeto takes an optional side" -Old @'
-export async function actVeto(matchId: number, stepNumber: number, mapId: number) {
-  const { data } = await api.post<ApiEnvelope<VetoResponse>>(`/api/veto/${matchId}/steps/${stepNumber}`, {
-    mapId,
-  })
-  return data
-}
+Apply-Edit -Path $vetoPage -Label "VetoPage: work out which map a side step is for" -Old @'
+  const canAct = Boolean(running && (myTurn || isAdmin))
 '@ -New @'
-export async function actVeto(matchId: number, stepNumber: number, mapId: number, side?: 'Attack' | 'Defense') {
-  const { data } = await api.post<ApiEnvelope<VetoResponse>>(`/api/veto/${matchId}/steps/${stepNumber}`, {
-    mapId,
-    side,
-  })
-  return data
-}
+  const canAct = Boolean(running && (myTurn || isAdmin))
+
+  // A side step has no map of its own: it belongs to the map picked just before it.
+  const sideMapName =
+    veto?.steps[veto.currentStepNumber - 1]?.mapName ??
+    veto?.steps[veto.currentStepNumber - 2]?.mapName ??
+    null
 '@
 
-# ------------------------------------------------------------------
-# 2) client/src/types.ts
-# ------------------------------------------------------------------
-Apply-Edit -Path $typesFile -Label "types.ts: MatchMap.pickedSide" -Old @'
-  sidePickedByTeamId: number | null
-  winnerTeamId: number | null
-'@ -New @'
-  sidePickedByTeamId: number | null
-  pickedSide: 'Attack' | 'Defense' | null
-  winnerTeamId: number | null
-'@
-
-Apply-Edit -Path $typesFile -Label "types.ts: VetoStep side + SidePick" -Old @'
-  action: 'Ban' | 'Pick'
-  mapId: number | null
-  mapName: string | null
-  actedAt: string | null
-'@ -New @'
-  action: 'Ban' | 'Pick' | 'SidePick'
-  mapId: number | null
-  mapName: string | null
-  side: 'Attack' | 'Defense' | null
-  actedAt: string | null
-'@
-
-Apply-Edit -Path $typesFile -Label "types.ts: VetoMapResult.pickedSide" -Old @'
-  sidePickedByTeamId: number | null
-}
-'@ -New @'
-  sidePickedByTeamId: number | null
-  pickedSide: 'Attack' | 'Defense' | null
-}
-'@
-
-Apply-Edit -Path $typesFile -Label "types.ts: Veto.currentStepAction" -Old @'
-  currentStepAction: 'Ban' | 'Pick' | null
-'@ -New @'
-  currentStepAction: 'Ban' | 'Pick' | 'SidePick' | null
-'@
-
-# ------------------------------------------------------------------
-# 3) client/src/pages/VetoPage.tsx
-# ------------------------------------------------------------------
-Apply-Edit -Path $vetoPage -Label "VetoPage: act() passes the side" -Old @'
-  async function act(mapId: number) {
-    if (!veto) return
-    setBusy(true)
-    setError('')
-    try {
-      await actVeto(matchId, veto.currentStepNumber, mapId)
-'@ -New @'
-  async function act(mapId: number, side?: 'Attack' | 'Defense') {
-    if (!veto) return
-    setBusy(true)
-    setError('')
-    try {
-      await actVeto(matchId, veto.currentStepNumber, mapId, side)
-'@
-
-Apply-Edit -Path $vetoPage -Label "VetoPage: step label says chooses a side" -Old @'
-                <span className="text-val-red">
-                  {veto.currentStepAction === 'Ban' ? 'bans a map' : 'picks a map'}
-                </span>
-'@ -New @'
-                <span className="text-val-red">
-                  {veto.currentStepAction === 'Ban'
-                    ? 'bans a map'
-                    : veto.currentStepAction === 'SidePick'
-                      ? 'chooses a side'
-                      : 'picks a map'}
-                </span>
-'@
-
-Apply-Edit -Path $vetoPage -Label "VetoPage: Attack/Defense buttons" -Old @'
-          <SectionTitle
-            label={running ? 'Map pool' : 'Final maps'}
-            title={running ? 'Click a map to act' : 'In play order'}
-          />
-
-          {running ? (
-'@ -New @'
-          <SectionTitle
-            label={running ? (veto.currentStepAction === 'SidePick' ? 'Side' : 'Map pool') : 'Final maps'}
-            title={
-              running
-                ? veto.currentStepAction === 'SidePick'
+Apply-Edit -Path $vetoPage -Label "VetoPage: side heading names the map" -Old @'
                   ? 'Choose the side for this map'
-                  : 'Click a map to act'
-                : 'In play order'
-            }
-          />
-
-          {running && veto.currentStepAction === 'SidePick' ? (
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              {(['Attack', 'Defense'] as const).map((side) => (
-                <button
-                  key={side}
-                  disabled={!canAct || busy}
-                  onClick={() => act(0, side)}
-                  className={[
-                    'h-24 border border-line bg-surface/60 font-display text-xl uppercase tracking-[0.15em] transition-all duration-200',
-                    canAct ? 'hover:-translate-y-0.5 hover:border-val-red' : 'cursor-not-allowed opacity-60',
-                  ].join(' ')}
-                >
-                  {side}
-                </button>
-              ))}
-            </div>
-          ) : running ? (
-'@
-
-Apply-Edit -Path $vetoPage -Label "VetoPage: final maps show the chosen side" -Old @'
-                  <span className="text-[10px] uppercase tracking-[0.16em] text-val-muted">
-                    {map.sidePickedByTeamId === match.teamAId
-                      ? `${match.teamAName} picks side`
-                      : map.sidePickedByTeamId === match.teamBId
-                        ? `${match.teamBName} picks side`
-                        : 'Side to be picked'}
-                  </span>
 '@ -New @'
-                  <span className="text-[10px] uppercase tracking-[0.16em] text-val-muted">
-                    {map.pickedSide
-                      ? `${map.pickedSide} - ${
-                          map.sidePickedByTeamId === match.teamAId
-                            ? match.teamAName
-                            : map.sidePickedByTeamId === match.teamBId
-                              ? match.teamBName
-                              : 'picked'
-                        }`
-                      : map.sidePickedByTeamId === match.teamAId
-                        ? `${match.teamAName} picks side`
-                        : map.sidePickedByTeamId === match.teamBId
-                          ? `${match.teamBName} picks side`
-                          : 'Side to be picked'}
-                  </span>
-'@
-
-Apply-Edit -Path $vetoPage -Label "VetoPage: history shows the side" -Old @'
-                <span className={step.mapName ? 'text-val-white' : 'text-val-muted/60'}>
-                  {step.mapName ?? 'waiting'}
-                </span>
-'@ -New @'
-                <span className={step.mapName || step.side ? 'text-val-white' : 'text-val-muted/60'}>
-                  {step.action === 'SidePick' ? step.side ?? 'waiting' : step.mapName ?? 'waiting'}
-                </span>
+                  ? `Choose the side for ${sideMapName ?? 'this map'}`
 '@
 
 Write-Host ""

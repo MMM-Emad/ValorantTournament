@@ -248,12 +248,12 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
     ? [
         ...bracket.upperBracket,
         {
-          id: -1,
+          id: bracket.grandFinalRoundId ?? -1,
           roundNumber: bracket.upperBracket.length + 1,
           name: 'Grand Final',
           isLowerBracket: false,
           bestOf: bracket.grandFinal.bestOf,
-          scheduledAt: bracket.grandFinal.scheduledAt,
+          scheduledAt: bracket.grandFinalRoundScheduledAt ?? bracket.grandFinal.scheduledAt,
           matches: [bracket.grandFinal],
         },
       ]

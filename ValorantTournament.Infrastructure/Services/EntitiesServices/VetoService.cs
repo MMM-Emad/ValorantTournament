@@ -240,7 +240,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         StepNumber = session.Steps.Count + 1,
                         TeamId = deciderTeamId,
                         Action = VetoAction.SidePick,
-                        IsDeciderSide = true
+                        IsDeciderSide = true,
+                        MapName = decider.Name
                     });
 
                     session.CurrentStepNumber = session.Steps.Count;

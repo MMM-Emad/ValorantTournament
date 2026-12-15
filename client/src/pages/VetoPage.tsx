@@ -157,6 +157,12 @@ export default function VetoPage() {
   const myTurn = Boolean(running && myTeamId && veto?.currentStepTeamId === myTeamId)
   const canAct = Boolean(running && (myTurn || isAdmin))
 
+  // A side step has no map of its own: it belongs to the map picked just before it.
+  const sideMapName =
+    veto?.steps[veto.currentStepNumber - 1]?.mapName ??
+    veto?.steps[veto.currentStepNumber - 2]?.mapName ??
+    null
+
   return (
     <div className="mx-auto max-w-5xl px-5 py-12">
       <Link
@@ -232,7 +238,7 @@ export default function VetoPage() {
             title={
               running
                 ? veto.currentStepAction === 'SidePick'
-                  ? 'Choose the side for this map'
+                  ? `Choose the side for ${sideMapName ?? 'this map'}`
                   : 'Click a map to act'
                 : 'In play order'
             }

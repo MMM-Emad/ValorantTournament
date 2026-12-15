@@ -24,6 +24,8 @@ namespace ValorantTournament.Application.DTOs.BracketDTOs
         public List<BracketRoundDTO> UpperBracket { get; set; } = new();
         public List<BracketRoundDTO> LowerBracket { get; set; } = new();
         public MatchDTO? GrandFinal { get; set; }
+        public int? GrandFinalRoundId { get; set; }
+        public DateTime? GrandFinalRoundScheduledAt { get; set; }
     }
 
     public class BracketResponseDTO

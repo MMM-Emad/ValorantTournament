@@ -418,6 +418,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 return new BracketResponseDTO { IsSuccess = false, Message = "Round not found." };
 
             round.ScheduledAt = setRoundTimeDTO.ScheduledAt;
+
+            // Every match in the round plays at the round's time.
+            var roundMatches = await _context.Matches.Where(m => m.RoundId == round.Id).ToListAsync();
+            foreach (var roundMatch in roundMatches)
+                roundMatch.ScheduledAt = setRoundTimeDTO.ScheduledAt;
+
+            await _context.SaveChangesAsync();
             await _context.SaveChangesAsync();
 
             return await GetAsync(round.TournamentId, isAdmin: true);
@@ -571,7 +578,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 LowerBracket = roundDtos.Where(r => r.IsLowerBracket).ToList(),
                 GrandFinal = grandFinalRound is null
                     ? null
-                    : roundDtos.First(r => r.Id == grandFinalRound.Id).Matches.FirstOrDefault()
+                    : roundDtos.First(r => r.Id == grandFinalRound.Id).Matches.FirstOrDefault(),
+                GrandFinalRoundId = grandFinalRound?.Id,
+                GrandFinalRoundScheduledAt = grandFinalRound?.ScheduledAt
+
             };
         }
     }
