@@ -18,7 +18,7 @@ import VetoPage from './pages/VetoPage'
 import TournamentsAdminPage from './pages/admin/TournamentsAdminPage'
 import MapsPage from './pages/admin/MapsPage'
 import AdminsPage from './pages/admin/AdminsPage'
-import FeedbackPage from './pages/admin/FeedbackPage'
+import FeedbackPage from './pages/FeedbackPage'
 
 export default function App() {
   return (
@@ -29,6 +29,7 @@ export default function App() {
         <Route path="tournaments/:slug" element={<TournamentDetailPage />} />
         <Route path="matches/:id" element={<MatchPage />} />
         <Route path="contact" element={<ContactPage />} />
+        <Route path="feedback" element={<FeedbackPage />} />
 
         <Route
           path="matches/:id/veto"
@@ -109,14 +110,7 @@ export default function App() {
           }
         />
 
-        <Route
-          path="admin/feedback"
-          element={
-            <ProtectedRoute adminOnly>
-              <FeedbackPage />
-            </ProtectedRoute>
-          }
-        />
+        <Route path="admin/feedback" element={<Navigate to="/feedback" replace />} />
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

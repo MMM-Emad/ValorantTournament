@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { logout } from '../api/auth'
 import { listMyInvites } from '../api/teams'
@@ -15,6 +15,12 @@ const publicLinks = [
   { to: '/tournaments', label: 'Tournaments', end: false },
 ]
 
+const publicNavLinks = [
+  ...publicLinks,
+  { to: '/contact#host', label: 'Host', end: false },
+  { to: '/feedback', label: 'Feedback', end: false },
+]
+
 const playerLinks = [
   { to: '/team', label: 'My team', end: false },
   { to: '/invites', label: 'Invites', end: false },
@@ -24,7 +30,6 @@ const adminLinks = [
   { to: '/admin/tournaments', label: 'Manage', end: false },
   { to: '/admin/maps', label: 'Maps', end: false },
   { to: '/admin/admins', label: 'Admins', end: false },
-  { to: '/admin/feedback', label: 'Feedback', end: false },
 ]
 
 const wordmark =
@@ -35,16 +40,19 @@ function NavItem({
   label,
   end,
   badge,
+  onClick,
 }: {
   to: string
   label: string
   end: boolean
   badge?: number
+  onClick?: () => void
 }) {
   return (
     <NavLink
       to={to}
       end={end}
+      onClick={onClick}
       className={({ isActive }) =>
         [
           'relative py-1.5 font-display text-[12px] font-bold uppercase tracking-[0.14em] transition-colors',
@@ -90,15 +98,19 @@ export default function Layout() {
   const [open, setOpen] = useState(false)
   const [inviteCount, setInviteCount] = useState(0)
   const [sherlockOpen, setSherlockOpen] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const sherlockWrapRef = useRef<HTMLDivElement | null>(null)
+  const sherlockButtonRef = useRef<HTMLButtonElement | null>(null)
+  const copyTimer = useRef<number | null>(null)
   const isLogin = pathname === '/login'
   const user = session.get()
   const signedIn = Boolean(user)
   const isAdmin = user?.role === 'Admin'
   const links = !signedIn
-    ? publicLinks
+    ? publicNavLinks
     : isAdmin
-      ? [...publicLinks, ...playerLinks, ...adminLinks]
-      : [...publicLinks, ...playerLinks]
+      ? [...publicNavLinks, ...playerLinks, ...adminLinks]
+      : [...publicNavLinks, ...playerLinks]
 
   useEffect(() => {
     if (!signedIn) {
@@ -123,14 +135,54 @@ export default function Layout() {
     }
   }, [signedIn])
 
+  const closeSherlock = () => {
+    setSherlockOpen(false)
+    sherlockButtonRef.current?.focus()
+  }
+
+  const copyEmail = async () => {
+    try {
+      await navigator.clipboard.writeText(CONTACT_EMAIL)
+    } catch {
+      const area = document.createElement('textarea')
+      area.value = CONTACT_EMAIL
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.opacity = '0'
+      document.body.appendChild(area)
+      area.select()
+      document.execCommand('copy')
+      document.body.removeChild(area)
+    }
+    setCopied(true)
+    if (copyTimer.current) window.clearTimeout(copyTimer.current)
+    copyTimer.current = window.setTimeout(() => setCopied(false), 1600)
+  }
+
   useEffect(() => {
     if (!sherlockOpen) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSherlockOpen(false)
+      if (event.key === 'Escape') closeSherlock()
+    }
+    const onDown = (event: MouseEvent) => {
+      if (sherlockWrapRef.current && !sherlockWrapRef.current.contains(event.target as Node)) {
+        setSherlockOpen(false)
+      }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    document.addEventListener('mousedown', onDown)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.removeEventListener('mousedown', onDown)
+    }
   }, [sherlockOpen])
+
+  useEffect(
+    () => () => {
+      if (copyTimer.current) window.clearTimeout(copyTimer.current)
+    },
+    [],
+  )
 
   const footerColumns = [
     { title: 'Play', links: publicLinks.map((l) => ({ to: l.to, label: l.label })) },
@@ -211,7 +263,12 @@ export default function Layout() {
           <nav className="border-t border-white/10 bg-ink px-6 py-4 md:hidden">
             <div className="flex flex-col gap-4">
               {links.map((l) => (
-                <NavItem key={l.to} {...l} badge={l.to === '/invites' ? inviteCount : undefined} />
+                <NavItem
+                  key={l.to}
+                  {...l}
+                  badge={l.to === '/invites' ? inviteCount : undefined}
+                  onClick={() => setOpen(false)}
+                />
               ))}
               {!signedIn && (
                 <Button to="/login" size="sm" variant="ghost">
@@ -247,10 +304,11 @@ export default function Layout() {
 
           <div className="flex flex-col gap-3 border-t border-white/10 py-5 text-[12px] font-bold uppercase text-val-muted/70 sm:flex-row sm:items-center sm:justify-between">
             <p>&copy; 2026 Valorant 5v5. All rights reserved.</p>
-            <div>
+            <div ref={sherlockWrapRef} className="relative">
               <p>
                 Developed by{' '}
                 <button
+                  ref={sherlockButtonRef}
                   type="button"
                   onClick={() => setSherlockOpen((v) => !v)}
                   aria-expanded={sherlockOpen}
@@ -263,17 +321,24 @@ export default function Layout() {
               {sherlockOpen && (
                 <div
                   id="sherlock-contact"
-                  className="mt-3 w-full min-w-[260px] max-w-[340px] border border-line bg-surface px-4 py-3"
+                  className="cut-tl-br absolute bottom-full right-0 z-40 mb-3 w-[300px] max-w-[calc(100vw-3rem)] border border-line bg-surface p-4 text-left font-normal normal-case tracking-normal"
                 >
-                  <p className="font-display text-[12px] font-bold uppercase tracking-[0.14em] text-val-white">
+                  <p className="font-display text-[12px] font-bold uppercase tracking-[0.14em] text-val-red">
                     Feel free to contact me
                   </p>
                   <a
                     href={'mailto:' + CONTACT_EMAIL}
-                    className="mt-1.5 block break-all text-[12px] normal-case text-val-red hover:underline"
+                    className="cut-btn mt-3 flex h-[36px] items-center justify-center bg-val-red px-3 text-[13px] text-white transition-colors hover:bg-val-red-dark"
                   >
                     {CONTACT_EMAIL}
                   </a>
+                  <button
+                    type="button"
+                    onClick={() => void copyEmail()}
+                    className="cut-tr mt-2 h-[32px] w-full border border-line font-display text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted transition-colors hover:border-val-red hover:text-val-red"
+                  >
+                    {copied ? 'Copied' : 'Copy'}
+                  </button>
                 </div>
               )}
             </div>

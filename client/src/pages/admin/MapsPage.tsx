@@ -19,7 +19,7 @@ function MapCard({ map }: { map: MapDTO }) {
         map.isActive ? 'border-line hover:border-val-red/70' : 'border-line/60 opacity-45 hover:opacity-80',
       ].join(' ')}
     >
-      <div className="relative aspect-[16/9] bg-ink-deep">
+      <div className="relative aspect-[16/9] bg-ink-deep overflow-hidden">
         <img
           src={map.imageUrl}
           alt={map.name}

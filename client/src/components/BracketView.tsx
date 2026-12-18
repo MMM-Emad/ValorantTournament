@@ -27,7 +27,7 @@ const label = (status: Match['status']) =>
   status === 'AwaitingResult'
     ? 'Ready'
     : status === 'Done'
-      ? 'Final'
+      ? 'Finished'
       : status === 'Bye'
         ? 'Bye'
         : status === 'Forfeit'

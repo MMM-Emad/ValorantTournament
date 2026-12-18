@@ -107,6 +107,10 @@ export function Chip({
   )
 }
 
+// One set of words for a match status, the same ones the bracket uses.
+export const matchStatusLabel = (status: string) =>
+  status === 'Done' ? 'Finished' : status === 'AwaitingResult' ? 'Ready' : status
+
 export function SectionTitle({
   label,
   title,

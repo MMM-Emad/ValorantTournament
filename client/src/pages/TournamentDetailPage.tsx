@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { Button, Chip, EmptyState, Panel, SectionTitle } from '../components/ui'
+import { Button, Chip, EmptyState, Panel, SectionTitle, matchStatusLabel } from '../components/ui'
 import { approveWithdrawal, rejectWithdrawal } from '../api/teams'
 import BracketView from '../components/BracketView'
 import { formatDate, formatOf } from '../components/TournamentCard'
@@ -415,7 +415,7 @@ export default function TournamentDetailPage() {
                                   BO{match.bestOf}
                                   {match.scheduledAt ? ` - ${formatDate(match.scheduledAt)}` : ''}
                                 </span>
-                                <Chip tone={toneOf(match.status)}>{match.status}</Chip>
+                                <Chip tone={toneOf(match.status)}>{matchStatusLabel(match.status)}</Chip>
                               </div>
                             </Panel>
                           </Link>

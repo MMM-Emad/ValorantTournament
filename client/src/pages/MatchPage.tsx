@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Button, Chip, EmptyState, Field, Panel, SectionTitle } from '../components/ui'
+import { Button, Chip, EmptyState, Field, Panel, SectionTitle, matchStatusLabel } from '../components/ui'
 import MatchLock from '../components/MatchLock'
 import { getMatch, enterMapResult, forfeitMatch, revertResult, setMatchTime } from '../api/matches'
 import { API_URL } from '../lib/api'
@@ -204,7 +204,7 @@ export default function MatchPage() {
         </Link>
 
         <div className="mt-6 flex flex-wrap items-center gap-3">
-          <Chip tone="soon">{match.status}</Chip>
+          <Chip tone="soon">{matchStatusLabel(match.status)}</Chip>
           <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
             {match.roundName} - BO{match.bestOf}
           </span>
@@ -233,7 +233,7 @@ export default function MatchPage() {
       </Link>
 
       <div className="mt-6 flex flex-wrap items-center gap-3">
-        <Chip tone={statusTone(match.status)}>{match.status}</Chip>
+        <Chip tone={statusTone(match.status)}>{matchStatusLabel(match.status)}</Chip>
         <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
           {match.roundName} - BO{match.bestOf}
         </span>
