@@ -18,4 +18,12 @@ namespace ValorantTournament.Application.DTOs.TeamDTOs
         public string Name { get; set; } = null!;
 
     }
+
+    // The code a player types on My team. Spaces and dashes are stripped and case
+    // is ignored, because a code gets read out loud and typed by hand.
+    public class JoinTeamByCodeDTO
+    {
+        [Required, MaxLength(20)]
+        public string Code { get; set; } = null!;
+    }
 }

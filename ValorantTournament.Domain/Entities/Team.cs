@@ -16,6 +16,12 @@ namespace ValorantTournament.Domain.Entites
 
         public string CaptainUserId { get; set; } = null!;
 
+        // The code the captain shares so a player can join without an email invite.
+        // Eight characters, unique across every team, and null on teams created
+        // before join codes existed: those get one the first time it is read.
+        [MaxLength(8)]
+        public string? JoinCode { get; set; }
+
         public TeamStatus Status { get; set; } = TeamStatus.Incomplete;
 
         // Set only when an admin approves a whole-team withdrawal.

@@ -15,16 +15,18 @@ const publicLinks = [
   { to: '/tournaments', label: 'Tournaments', end: false },
 ]
 
+// My team is public: signed out, the page itself explains that signing in is
+// what shows a team, so the tab is not hidden from visitors.
+const myTeamLink = { to: '/team', label: 'My team', end: false }
+
 const publicNavLinks = [
   ...publicLinks,
   { to: '/contact#host', label: 'Host', end: false },
   { to: '/feedback', label: 'Feedback', end: false },
+  myTeamLink,
 ]
 
-const playerLinks = [
-  { to: '/team', label: 'My team', end: false },
-  { to: '/invites', label: 'Invites', end: false },
-]
+const playerLinks = [{ to: '/invites', label: 'Invites', end: false }]
 
 const adminLinks = [
   { to: '/admin/tournaments', label: 'Manage', end: false },
@@ -55,7 +57,7 @@ function NavItem({
       onClick={onClick}
       className={({ isActive }) =>
         [
-          'relative py-1.5 font-display text-[12px] font-bold uppercase tracking-[0.14em] transition-colors',
+          'relative whitespace-nowrap py-1.5 font-display text-[12px] font-bold uppercase tracking-[0.14em] transition-colors',
           isActive ? 'text-val-white' : 'text-val-muted hover:text-val-white',
           'after:absolute after:-bottom-0.5 after:left-0 after:h-0.5 after:bg-val-red after:transition-all after:duration-300',
           isActive ? 'after:w-full' : 'after:w-0 hover:after:w-full',
@@ -187,7 +189,7 @@ export default function Layout() {
   const footerColumns = [
     { title: 'Play', links: publicLinks.map((l) => ({ to: l.to, label: l.label })) },
     signedIn
-      ? { title: 'Account', links: playerLinks.map((l) => ({ to: l.to, label: l.label })) }
+      ? { title: 'Account', links: [myTeamLink, ...playerLinks].map((l) => ({ to: l.to, label: l.label })) }
       : {
           title: 'Account',
           links: [
@@ -211,13 +213,13 @@ export default function Layout() {
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-30 border-b border-white/10 bg-ink/80 backdrop-blur-xl">
-        <div className="mx-auto flex h-20 max-w-7xl items-center gap-12 px-6">
+        <div className="mx-auto flex h-20 max-w-7xl items-center gap-4 px-6 lg:gap-12">
           <Link to="/" className="flex items-baseline gap-2" onClick={() => setOpen(false)}>
             <span className={`${wordmark} text-[26px] text-val-white`}>VALORANT</span>
             <span className={`${wordmark} text-[26px] text-val-red [text-shadow:none]`}>5V5</span>
           </Link>
 
-          <nav className="hidden items-center gap-7 md:flex">
+          <nav className="hidden items-center gap-4 md:flex lg:gap-7">
             {links.map((l) => (
               <NavItem key={l.to} {...l} badge={l.to === '/invites' ? inviteCount : undefined} />
             ))}

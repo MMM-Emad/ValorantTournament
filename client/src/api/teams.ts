@@ -21,6 +21,16 @@ export async function createTeam(tournamentId: number, name: string): Promise<Te
   return result?.team ?? null
 }
 
+export async function joinTeamByCode(code: string): Promise<Team | null> {
+  const result = await post<TeamResult>('/api/team/join', { code })
+  return result?.team ?? null
+}
+
+export async function rotateJoinCode(teamId: number): Promise<Team | null> {
+  const result = await post<TeamResult>(`/api/team/${teamId}/join-code`)
+  return result?.team ?? null
+}
+
 export async function updateTeam(id: number, name: string) {
   return put<unknown>(`/api/team/${id}`, { name })
 }

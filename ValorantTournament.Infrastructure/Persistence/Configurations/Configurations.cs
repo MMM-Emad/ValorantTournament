@@ -40,6 +40,14 @@ namespace ValorantTournament.Infrastructure.Persistence
 
             b.HasIndex(x => new { x.TournamentId, x.Name }).IsUnique();
 
+            // A join code is unique across the whole database: a player redeems it
+            // without naming a tournament, so no two teams may ever share one. The
+            // filter keeps the index happy for teams that still carry a null code.
+            b.Property(x => x.JoinCode).HasMaxLength(8);
+            b.HasIndex(x => x.JoinCode)
+             .IsUnique()
+             .HasFilter("[JoinCode] IS NOT NULL");
+
             b.HasOne(x => x.Tournament)
              .WithMany(t => t.Teams)
              .HasForeignKey(x => x.TournamentId)

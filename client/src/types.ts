@@ -111,6 +111,7 @@ export type Team = {
   tournamentStatus: string
   name: string
   captainUserId: string
+  joinCode: string | null
   status: TeamStatus
   memberCount: number
   minMembers: number

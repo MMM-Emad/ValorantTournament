@@ -507,6 +507,10 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.Property<int?>("DrawPosition")
                         .HasColumnType("int");
 
+                    b.Property<string>("JoinCode")
+                        .HasMaxLength(8)
+                        .HasColumnType("nvarchar(8)");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -528,6 +532,10 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CaptainUserId");
+
+                    b.HasIndex("JoinCode")
+                        .IsUnique()
+                        .HasFilter("[JoinCode] IS NOT NULL");
 
                     b.HasIndex("WithdrawalApprovedByUserId");
 

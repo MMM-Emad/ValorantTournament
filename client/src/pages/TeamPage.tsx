@@ -7,7 +7,9 @@ import {
   createTeam,
   deleteTeam,
   invitePlayer,
+  joinTeamByCode,
   leaveTeam,
+  rotateJoinCode,
   withdrawTeam,
   listMyTeams,
   removeMember,
@@ -18,6 +20,7 @@ import type { Team, Tournament } from '../types'
 export default function TeamPage() {
   const [params] = useSearchParams()
   const user = session.get()
+  const signedIn = Boolean(user)
 
   const [teams, setTeams] = useState<Team[]>([])
   const [openTournaments, setOpenTournaments] = useState<Tournament[]>([])
@@ -29,8 +32,20 @@ export default function TeamPage() {
   const [tournamentId, setTournamentId] = useState(params.get('tournament') ?? '')
   const [name, setName] = useState('')
   const [inviteTarget, setInviteTarget] = useState('')
+  const [joinCode, setJoinCode] = useState('')
+  const [copiedCode, setCopiedCode] = useState<number | null>(null)
+
+  // A code can be redeemed for any open tournament the player is not in yet.
+  const canJoinWithCode =
+    teams.length === 0 ||
+    openTournaments.some((t) => !teams.some((mine) => mine.tournamentId === t.id))
 
   const refresh = useCallback(async () => {
+    // Signed out there is nothing to fetch: the page shows the sign in panel.
+    if (!session.get()) {
+      setLoading(false)
+      return
+    }
     try {
       const [mine, open] = await Promise.all([listMyTeams(), listTournaments('Registration')])
       setTeams(mine)
@@ -45,6 +60,38 @@ export default function TeamPage() {
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  async function copyCode(team: Team) {
+    if (!team.joinCode) return
+    try {
+      await navigator.clipboard.writeText(team.joinCode)
+    } catch {
+      const area = document.createElement('textarea')
+      area.value = team.joinCode
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.opacity = '0'
+      document.body.appendChild(area)
+      area.select()
+      document.execCommand('copy')
+      document.body.removeChild(area)
+    }
+    setCopiedCode(team.id)
+    window.setTimeout(() => setCopiedCode(null), 1600)
+  }
+
+  function onJoin(event: React.FormEvent) {
+    event.preventDefault()
+    const code = joinCode.trim()
+    if (!code) {
+      setError('Enter the join code your captain gave you.')
+      return
+    }
+    void run(async () => {
+      await joinTeamByCode(code)
+      setJoinCode('')
+    }, 'You joined the team.')
+  }
 
   async function run(action: () => Promise<unknown>, done: string) {
     setError('')
@@ -75,6 +122,36 @@ export default function TeamPage() {
     return (
       <div className="mx-auto max-w-5xl px-5 py-16">
         <EmptyState title="Loading" hint="Fetching your team." />
+      </div>
+    )
+  }
+
+  if (!signedIn) {
+    return (
+      <div className="mx-auto max-w-5xl px-5 py-14">
+        <div className="flex items-center gap-3">
+          <span className="h-px w-10 bg-val-red" />
+          <p className="label">My team</p>
+        </div>
+        <h1 className="mt-5 text-5xl">Your team</h1>
+
+        <section className="mt-10">
+          <SectionTitle label="Sign in" title="Sign in to see your team" />
+          <Panel className="mt-4 p-6">
+            <p className="max-w-[540px] text-sm leading-relaxed text-val-muted">
+              Teams, rosters and join codes belong to an account. Sign in to see the team you are on,
+              or create an account and join one with a code.
+            </p>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Button to="/login" size="sm">
+                Sign in
+              </Button>
+              <Button to="/register" size="sm" variant="ghost">
+                Create account
+              </Button>
+            </div>
+          </Panel>
+        </section>
       </div>
     )
   }
@@ -161,6 +238,38 @@ export default function TeamPage() {
                   </li>
                 ))}
               </ul>
+
+              {isCaptain && (
+                <div className="mt-6 border-t border-line-soft pt-5">
+                  <p className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
+                    Join code
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <code className="border border-line bg-ink-2 px-4 py-2 font-display text-[16px] font-bold tracking-[0.28em] text-val-white">
+                      {team.joinCode || '--------'}
+                    </code>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={!team.joinCode}
+                      onClick={() => void copyCode(team)}
+                    >
+                      {copiedCode === team.id ? 'Copied' : 'Copy'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy || !rosterOpen}
+                      onClick={() => run(() => rotateJoinCode(team.id), 'New join code generated.')}
+                    >
+                      New code
+                    </Button>
+                  </div>
+                  <p className="mt-3 text-xs text-val-muted">
+                    Anyone signed in can join this team with the code while registration is open.
+                  </p>
+                </div>
+              )}
 
               {isCaptain && team.inviteSlotsLeft > 0 && (
                 <form
@@ -308,6 +417,35 @@ export default function TeamPage() {
                 </div>
               </form>
             )}
+          </Panel>
+        </section>
+      )}
+
+      {signedIn && canJoinWithCode && (
+        <section className="mt-10">
+          <SectionTitle label="Have a code" title="Join with a code" />
+          <Panel className="mt-4 p-6">
+            <p className="max-w-[560px] text-sm leading-relaxed text-val-muted">
+              Your captain gives you an eight character code. Enter it here and you are on their team
+              for that tournament, the same as accepting an invite.
+            </p>
+            <form className="mt-5 flex flex-wrap items-end gap-3" onSubmit={onJoin}>
+              <div className="min-w-56 flex-1">
+                <Field
+                  label="Join code"
+                  required
+                  maxLength={12}
+                  placeholder="ABCD2345"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                />
+              </div>
+              <Button type="submit" size="sm" disabled={busy}>
+                Join
+              </Button>
+            </form>
           </Panel>
         </section>
       )}

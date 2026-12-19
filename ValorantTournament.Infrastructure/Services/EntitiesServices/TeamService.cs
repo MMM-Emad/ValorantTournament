@@ -17,6 +17,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private const int MaxTeamSize = 7;
         private const int InviteLifetimeDays = 7;
 
+        // No O/0 and no I/1: a code is read out loud and typed by hand.
+        private const string JoinCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        private const int JoinCodeLength = 8;
+
         private readonly AppDbContext _context;
         private readonly IEmailService _emailService;
         private readonly string _frontendUrl;
@@ -55,19 +59,23 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         public async Task<TeamListResponseDTO> GetMineAsync(string userId)
         {
             var teams = await _context.Teams
-                .AsNoTracking()
                 .Include(t => t.Tournament)
                 .Include(t => t.Members)
                 .Where(t => t.Members.Any(m => m.UserId == userId))
                 .OrderByDescending(t => t.CreatedAt)
                 .ToListAsync();
 
+            // A team created before join codes existed gets one here, the first time
+            // one of its members opens this page, so no backfill migration is needed.
+            if (await EnsureJoinCodesAsync(teams))
+                await _context.SaveChangesAsync();
+
             var users = await LoadUsersAsync(teams);
 
             return new TeamListResponseDTO
             {
                 IsSuccess = true,
-                Teams = teams.Select(t => ToDTO(t, users)).ToList()
+                Teams = teams.Select(t => ToDTO(t, users, userId)).ToList()
             };
         }
 
@@ -115,6 +123,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 TournamentId = tournament.Id,
                 Name = name,
                 CaptainUserId = userId,
+                JoinCode = await GenerateJoinCodeAsync(),
                 Status = TeamStatus.Incomplete,
                 CreatedAt = DateTime.UtcNow
             };
@@ -145,7 +154,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Team created successfully",
-                Team = ToDTO(team, users)
+                Team = ToDTO(team, users, userId)
             };
         }
 
@@ -630,6 +639,123 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
+        public async Task<TeamResponseDTO> JoinByCodeAsync(JoinTeamByCodeDTO joinTeamByCodeDTO, string userId)
+        {
+            var code = NormalizeJoinCode(joinTeamByCodeDTO?.Code);
+
+            if (code.Length == 0)
+                return new TeamResponseDTO { Message = "Enter the join code your captain gave you!" };
+
+            var team = await _context.Teams
+                .Include(t => t.Tournament)
+                .Include(t => t.Members)
+                .FirstOrDefaultAsync(t => t.JoinCode == code);
+
+            if (team is null)
+                return new TeamResponseDTO { Message = "No team has this join code. Check it with your captain!" };
+
+            if (team.Status == TeamStatus.Withdrawn)
+                return new TeamResponseDTO { Message = "This team has withdrawn from the tournament!" };
+
+            if (team.Tournament is null || team.Tournament.Status == TournamentStatus.Draft)
+                return new TeamResponseDTO { Message = "Registration has not opened for this tournament yet!" };
+
+            if (!IsRegistrationOpen(team.Tournament))
+                return new TeamResponseDTO { Message = "Registration is closed for this tournament, the roster is locked!" };
+
+            if (team.Members.Any(m => m.UserId == userId)
+                || await _context.TeamMembers.AnyAsync(m => m.TournamentId == team.TournamentId && m.UserId == userId))
+                return new TeamResponseDTO { Message = "You are already in a team for this tournament!" };
+
+            if (team.Members.Count >= MaxTeamSize)
+                return new TeamResponseDTO { Message = "This team is already full!" };
+
+            // A pending invite holds its seat: open slots are the roster cap minus
+            // members minus pending invites, and a code must not take a seat an
+            // invited player is waiting on. The captain frees one by cancelling it.
+            if (await InviteSlotsLeftAsync(team) <= 0)
+                return new TeamResponseDTO { Message = "Every open seat is held by a pending invite. Ask the captain to cancel an invite to free one!" };
+
+            var myRiotId = await _context.Users
+                .AsNoTracking()
+                .Where(u => u.Id == userId)
+                .Select(u => u.RiotId)
+                .FirstOrDefaultAsync();
+
+            if (!string.IsNullOrWhiteSpace(myRiotId))
+            {
+                var riotIdTaken = await _context.TeamMembers
+                    .Where(m => m.TournamentId == team.TournamentId && m.UserId != userId)
+                    .Join(_context.Users, m => m.UserId, u => u.Id, (m, u) => u.RiotId)
+                    .AnyAsync(r => r == myRiotId);
+
+                if (riotIdTaken)
+                    return new TeamResponseDTO { Message = "A player with your Riot ID is already in a team for this tournament!" };
+            }
+
+            // Joining leaves every pending email or Riot ID invite on the team untouched.
+            team.Members.Add(new TeamMember
+            {
+                TeamId = team.Id,
+                TournamentId = team.TournamentId,
+                UserId = userId,
+                Role = TeamMemberRole.Player,
+                JoinedAt = DateTime.UtcNow
+            });
+
+            // Five members flips the team to Registered, exactly like an accepted invite.
+            RefreshStatus(team);
+
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                // Two players redeemed the same code at the same moment: the unique
+                // index on (TournamentId, UserId) is the real guard, so ask for a retry.
+                return new TeamResponseDTO { Message = "You could not join this team. Refresh the page and try again!" };
+            }
+
+            var users = await LoadUsersAsync(new List<Team> { team });
+
+            return new TeamResponseDTO
+            {
+                IsSuccess = true,
+                Message = $"You joined {team.Name}",
+                Team = ToDTO(team, users, userId)
+            };
+        }
+
+        public async Task<TeamResponseDTO> RotateJoinCodeAsync(int teamId, string userId)
+        {
+            var team = await LoadTeamAsync(teamId);
+
+            if (team is null)
+                return new TeamResponseDTO { Message = "Team not found!" };
+
+            if (team.CaptainUserId != userId)
+                return new TeamResponseDTO { Message = "Only the captain can change the join code!" };
+
+            if (team.Status == TeamStatus.Withdrawn)
+                return new TeamResponseDTO { Message = "This team has withdrawn from the tournament!" };
+
+            if (!IsRegistrationOpen(team.Tournament))
+                return new TeamResponseDTO { Message = RosterLockedMessage };
+
+            team.JoinCode = await GenerateJoinCodeAsync();
+            await _context.SaveChangesAsync();
+
+            var users = await LoadUsersAsync(new List<Team> { team });
+
+            return new TeamResponseDTO
+            {
+                IsSuccess = true,
+                Message = "New join code generated",
+                Team = ToDTO(team, users, userId)
+            };
+        }
+
         private async Task SyncTournamentStatusAsync(int tournamentId)
         {
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId);
@@ -710,6 +836,55 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         private const string RosterLockedMessage =
             "The roster is locked because the tournament has started. Players can no longer be added, removed, or leave.";
+
+        private async Task<bool> EnsureJoinCodesAsync(List<Team> teams)
+        {
+            var changed = false;
+
+            foreach (var team in teams)
+            {
+                if (!string.IsNullOrEmpty(team.JoinCode))
+                    continue;
+
+                team.JoinCode = await GenerateJoinCodeAsync();
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        private async Task<string> GenerateJoinCodeAsync()
+        {
+            for (var attempt = 0; attempt < 20; attempt++)
+            {
+                var builder = new System.Text.StringBuilder(JoinCodeLength);
+
+                for (var i = 0; i < JoinCodeLength; i++)
+                {
+                    var index = System.Security.Cryptography.RandomNumberGenerator.GetInt32(JoinCodeAlphabet.Length);
+                    builder.Append(JoinCodeAlphabet[index]);
+                }
+
+                var code = builder.ToString();
+
+                // A code is redeemed on its own, with no tournament in the request,
+                // so it has to be unique across every team in the database.
+                if (!await _context.Teams.AnyAsync(t => t.JoinCode == code))
+                    return code;
+            }
+
+            // Practically unreachable; the unique index still refuses a duplicate.
+            return Guid.NewGuid().ToString("N").Substring(0, JoinCodeLength).ToUpperInvariant();
+        }
+
+        private static string NormalizeJoinCode(string? code)
+        {
+            if (string.IsNullOrWhiteSpace(code))
+                return string.Empty;
+
+            var cleaned = new string(code.Where(char.IsLetterOrDigit).ToArray());
+            return cleaned.ToUpperInvariant();
+        }
 
         private static bool IsRegistrationOpen(Tournament tournament)
         {
@@ -793,7 +968,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             }
         }
 
-        private static TeamDTO ToDTO(Team team, Dictionary<string, AppUser> users) => new TeamDTO
+        // The join code only ever reaches the captain: every other caller passes no
+        // viewer, so the public team list and the match pages stay code free.
+        private static TeamDTO ToDTO(Team team, Dictionary<string, AppUser> users, string? viewerUserId = null) => new TeamDTO
         {
             Id = team.Id,
             TournamentId = team.TournamentId,
@@ -801,6 +978,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             TournamentStatus = team.Tournament?.Status.ToString() ?? string.Empty,
             Name = team.Name,
             CaptainUserId = team.CaptainUserId,
+            JoinCode = team.CaptainUserId == viewerUserId ? team.JoinCode : null,
             Status = team.Status.ToString(),
             MemberCount = team.Members.Count,
             MinMembers = MinTeamSize,

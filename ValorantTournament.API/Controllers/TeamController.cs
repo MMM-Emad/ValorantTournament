@@ -358,6 +358,54 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        [Authorize]
+        [HttpPost("join")]
+        public async Task<IActionResult> Join([FromBody] JoinTeamByCodeDTO joinTeamByCodeDTO)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var result = await _teamService.JoinByCodeAsync(joinTeamByCodeDTO, userId);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "You joined the team");
+            return Ok(response);
+        }
+
+        [Authorize]
+        [HttpPost("{id:int}/join-code")]
+        public async Task<IActionResult> RotateJoinCode(int id)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var result = await _teamService.RotateJoinCodeAsync(id, userId);
+
+            if (!result.IsSuccess)
+            {
+                if (result.Message == "Team not found!")
+                {
+                    var notFound = ApiResponse.NotFound(result.Message);
+                    return NotFound(notFound);
+                }
+
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "New join code generated");
+            return Ok(response);
+        }
+
         private string? CurrentUserId =>
             User.FindFirstValue("uid")
             ?? User.FindFirstValue(ClaimTypes.NameIdentifier)

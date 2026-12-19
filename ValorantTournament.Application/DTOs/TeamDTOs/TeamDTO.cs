@@ -18,6 +18,7 @@
         public string TournamentStatus { get; set; } = null!;
         public string Name { get; set; } = null!;
         public string CaptainUserId { get; set; } = null!;
+        public string? JoinCode { get; set; }
         public string Status { get; set; } = null!;
         public int MemberCount { get; set; }
         public int MinMembers { get; set; }

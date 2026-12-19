@@ -40,14 +40,7 @@ export default function App() {
           }
         />
 
-        <Route
-          path="team"
-          element={
-            <ProtectedRoute>
-              <TeamPage />
-            </ProtectedRoute>
-          }
-        />
+        <Route path="team" element={<TeamPage />} />
 
         <Route
           path="invites"
