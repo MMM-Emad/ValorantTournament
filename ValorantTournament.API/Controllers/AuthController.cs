@@ -1,7 +1,9 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using System.Net;
+using ValorantTournament.API.RateLimiting;
 using ValorantTournament.Application.DTOs.AuthDTOs;
 using ValorantTournament.Application.DTOs.AuthDTOs.ChangePasswordDTOs;
 using ValorantTournament.Application.DTOs.AuthDTOs.LoginDTOs;
@@ -21,6 +23,7 @@ namespace ValorantTournament.API.Controllers
             _authService = authService;
         }
 
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         [HttpPost("register")]
         public async Task<IActionResult> Register([FromBody] RegisterDTO registerDTO)
         {
@@ -44,6 +47,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         [HttpPost("login")]
         public async Task<IActionResult> Login([FromBody] LoginDTO loginDTO)
         {
@@ -122,6 +126,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         [HttpPost("forget-password")]
         public async Task<IActionResult> ForgetPassword([FromBody] ForgotPasswordDTO forgotPasswordDTO)
         {
@@ -138,6 +143,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         [HttpPost("reset-password")]
         public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordDTO resetPasswordDTO)
         {

@@ -1,7 +1,9 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using System.Security.Claims;
+using ValorantTournament.API.RateLimiting;
 using ValorantTournament.Application.DTOs.TeamDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Application.Wrappers;
@@ -174,6 +176,7 @@ namespace ValorantTournament.API.Controllers
         }
 
         [Authorize]
+        [EnableRateLimiting(RateLimitPolicies.TeamWrite)]
         [HttpPost("{id:int}/invites")]
         public async Task<IActionResult> Invite(int id, [FromBody] CreateInviteDTO createInviteDTO)
         {
@@ -359,6 +362,7 @@ namespace ValorantTournament.API.Controllers
         }
 
         [Authorize]
+        [EnableRateLimiting(RateLimitPolicies.TeamWrite)]
         [HttpPost("join")]
         public async Task<IActionResult> Join([FromBody] JoinTeamByCodeDTO joinTeamByCodeDTO)
         {

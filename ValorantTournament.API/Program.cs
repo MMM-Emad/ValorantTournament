@@ -1,6 +1,7 @@
 ﻿using Microsoft.OpenApi;
 using ValorantTournament.API.Middleware;
 using ValorantTournament.API.Hubs;
+using ValorantTournament.API.RateLimiting;
 using ValorantTournament.Infrastructure.DependencyInjection;
 
 namespace ValorantTournament.API
@@ -26,6 +27,9 @@ namespace ValorantTournament.API
 
             builder.Services.AddControllers();
             builder.Services.AddSignalR();
+
+            // Global per-IP limiter plus the named policies the controllers opt into.
+            builder.Services.AddApiRateLimiting();
 
             builder.Services.AddSwaggerGen(c =>
             {
@@ -64,6 +68,11 @@ namespace ValorantTournament.API
             app.UseCors();
 
             app.UseAuthentication();
+
+            // After authentication, so a signed-in player is counted by user id, and before
+            // authorization, so a request that will be refused is still counted.
+            app.UseRateLimiter();
+
             app.UseAuthorization();
 
 
