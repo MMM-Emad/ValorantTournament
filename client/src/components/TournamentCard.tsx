@@ -25,7 +25,7 @@ export function formatDate(value: string | null | undefined) {
 }
 
 export default function TournamentCard({ tournament }: { tournament: Tournament }) {
-  const { id, name, slug, status, teamCount, registrationCloseAt } = tournament
+  const { id, name, slug, status, teamCount, registrationCloseAt, bannerUrl } = tournament
   const hue = HUE_PALETTE[id % HUE_PALETTE.length]
 
   return (
@@ -34,21 +34,31 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
       className="group flex flex-col cut-tl-br border border-line bg-surface/50 transition-all duration-300 hover:-translate-y-1 hover:border-val-red/70 hover:bg-surface"
     >
       <div className="relative h-28 overflow-hidden">
-        <div
-          className="absolute inset-0 transition-transform duration-500 group-hover:scale-105"
-          style={{
-            background: `radial-gradient(120% 140% at 15% 10%, hsl(${hue} 70% 42% / 0.55), transparent 60%), linear-gradient(135deg, #1c1c1c 0%, #0c0c0c 100%)`,
-          }}
-        />
-        <div className="absolute inset-0 grid-lines opacity-60" />
-        <div className="absolute inset-0 bg-gradient-to-t from-surface via-transparent to-transparent" />
+        {bannerUrl ? (
+          <>
+            <img
+              src={bannerUrl}
+              alt=""
+              loading="lazy"
+              className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-surface via-surface/35 to-ink-deep/70" />
+          </>
+        ) : (
+          <>
+            <div
+              className="absolute inset-0 transition-transform duration-500 group-hover:scale-105"
+              style={{
+                background: `radial-gradient(120% 140% at 15% 10%, hsl(${hue} 70% 42% / 0.55), transparent 60%), linear-gradient(135deg, #1c1c1c 0%, #0c0c0c 100%)`,
+              }}
+            />
+            <div className="absolute inset-0 grid-lines opacity-60" />
+            <div className="absolute inset-0 bg-gradient-to-t from-surface via-transparent to-transparent" />
+          </>
+        )}
 
         <div className="absolute left-4 top-4">
           <Chip tone={toneFor(status)}>{labelFor(status)}</Chip>
-        </div>
-
-        <div className="absolute bottom-2 right-4 font-display text-5xl leading-none text-val-white/10 tabular">
-          {String(id).padStart(2, '0')}
         </div>
       </div>
 

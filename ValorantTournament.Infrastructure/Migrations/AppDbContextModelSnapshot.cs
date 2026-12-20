@@ -643,6 +643,10 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("BannerUrl")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
                     b.Property<DateTime?>("BracketGeneratedAt")
                         .HasColumnType("datetime2");
 

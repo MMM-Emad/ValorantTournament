@@ -167,8 +167,7 @@ export default function HomePage() {
           <div className="mt-10 grid gap-8 md:grid-cols-3">
             {steps.map((s) => (
               <div key={s.n} className="relative border-l border-line pl-6">
-                <span className="font-display text-5xl leading-none text-val-red/30">{s.n}</span>
-                <h3 className="mt-3 text-xl">{s.title}</h3>
+                <h3 className="text-xl">{s.title}</h3>
                 <p className="mt-2 text-sm leading-relaxed text-val-muted">{s.body}</p>
               </div>
             ))}

@@ -1,4 +1,5 @@
-﻿using ValorantTournament.Application.DTOs.TournamentDTOs;
+﻿using Microsoft.AspNetCore.Http;
+using ValorantTournament.Application.DTOs.TournamentDTOs;
 
 namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
 {
@@ -10,6 +11,7 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
         Task<TournamentResponseDTO> CreateAsync(CreateTournamentDTO createTournamentDTO, string userId);
         Task<TournamentResponseDTO> UpdateAsync(int id, UpdateTournamentDTO updateTournamentDTO);
         Task<TournamentResponseDTO> SetStatusAsync(int id, UpdateTournamentStatusDTO updateTournamentStatusDTO);
+        Task<TournamentResponseDTO> SetBannerAsync(int id, IFormFile? banner);
         Task<TournamentResponseDTO> DeleteAsync(int id);
     }
 }

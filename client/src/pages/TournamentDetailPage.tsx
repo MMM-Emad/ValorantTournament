@@ -131,6 +131,16 @@ export default function TournamentDetailPage() {
   return (
     <div>
       <section className="relative overflow-hidden border-b border-line-soft">
+        {tournament.bannerUrl && (
+          <>
+            <img
+              src={tournament.bannerUrl}
+              alt=""
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-r from-ink-deep via-ink-deep/85 to-ink-deep/55" />
+          </>
+        )}
         <div
           className="absolute inset-0"
           style={{

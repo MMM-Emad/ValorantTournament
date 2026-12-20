@@ -132,6 +132,29 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        // One endpoint for both cases: a banner right after the create, and a replacement later.
+        [Authorize(Roles = "Admin")]
+        [HttpPost("{id:int}/banner")]
+        public async Task<IActionResult> UploadBanner(int id, [FromForm] TournamentBannerForm form)
+        {
+            var result = await _tournamentService.SetBannerAsync(id, form.Banner);
+
+            if (!result.IsSuccess)
+            {
+                if (result.Tournament is null && result.Message == "Tournament not found!")
+                {
+                    var notFound = ApiResponse.NotFound(result.Message);
+                    return NotFound(notFound);
+                }
+
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Tournament banner saved");
+            return Ok(response);
+        }
+
         [Authorize(Roles = "Admin")]
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> Delete(int id)

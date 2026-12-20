@@ -1,4 +1,6 @@
-﻿import { del, get, patch, post, put } from './http'
+﻿import { api } from '../lib/api'
+import { del, get, patch, post, put, toApiError } from './http'
+import type { ApiEnvelope } from '../lib/api'
 import type { Tournament, TournamentList, TournamentResult } from '../types'
 
 export async function listTournaments(status?: string): Promise<Tournament[]> {
@@ -39,4 +41,23 @@ export async function setTournamentStatus(id: number, status: string) {
 
 export async function deleteTournament(id: number) {
   return del<unknown>(`/api/tournament/${id}`)
+}
+
+// The banner is a file, so it goes up as multipart and comes back as the saved tournament.
+export async function uploadTournamentBanner(
+  id: number,
+  file: File,
+): Promise<Tournament | null> {
+  const form = new FormData()
+  form.append('banner', file)
+
+  try {
+    const { data } = await api.post<ApiEnvelope<TournamentResult>>(
+      `/api/tournament/${id}/banner`,
+      form,
+    )
+    return data.data?.tournament ?? null
+  } catch (error) {
+    throw toApiError(error)
+  }
 }

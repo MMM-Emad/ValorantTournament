@@ -7,10 +7,68 @@ import {
   deleteTournament,
   listTournaments,
   setTournamentStatus,
+  uploadTournamentBanner,
 } from '../../api/tournaments'
 import type { Tournament } from '../../types'
 
 const toIso = (value: string) => (value ? new Date(value).toISOString() : '')
+
+// One picker for the create form and for every row: a preview plus a button that opens the
+// file dialog. The input is hidden and cleared after each pick so the same file can be
+// chosen twice in a row.
+function BannerPicker({
+  label,
+  previewUrl,
+  fileName,
+  disabled,
+  onPick,
+}: {
+  label: string
+  previewUrl: string | null
+  fileName?: string
+  disabled?: boolean
+  onPick: (file: File) => void
+}) {
+  return (
+    <div className="flex items-center gap-3">
+      <div className="h-14 w-40 shrink-0 overflow-hidden border border-line bg-ink-2">
+        {previewUrl ? (
+          <img src={previewUrl} alt="" className="h-full w-full object-cover" />
+        ) : (
+          <span className="flex h-full w-full items-center justify-center text-[10px] uppercase tracking-[0.16em] text-val-muted/60">
+            No banner
+          </span>
+        )}
+      </div>
+
+      <div className="min-w-0">
+        <label
+          className={[
+            'inline-flex h-[38px] cursor-pointer items-center justify-center whitespace-nowrap px-4 font-display text-[12px] font-bold uppercase tracking-[0.12em] cut-btn text-val-white',
+            'shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)] transition-colors duration-200 hover:text-val-red hover:shadow-[inset_0_0_0_1px_var(--color-val-red)]',
+            disabled ? 'pointer-events-none opacity-40' : '',
+          ].join(' ')}
+        >
+          {label}
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="hidden"
+            disabled={disabled}
+            onChange={(e) => {
+              const picked = e.target.files?.[0]
+              e.target.value = ''
+              if (picked) onPick(picked)
+            }}
+          />
+        </label>
+        {fileName && (
+          <p className="mt-2 max-w-[220px] truncate text-[12px] text-val-muted">{fileName}</p>
+        )}
+      </div>
+    </div>
+  )
+}
 
 export default function TournamentsAdminPage() {
   const [tournaments, setTournaments] = useState<Tournament[]>([])
@@ -23,6 +81,19 @@ export default function TournamentsAdminPage() {
   const [lowerBracket, setLowerBracket] = useState(false)
   const [openAt, setOpenAt] = useState('')
   const [closeAt, setCloseAt] = useState('')
+  const [bannerFile, setBannerFile] = useState<File | null>(null)
+  const [bannerPreview, setBannerPreview] = useState<string | null>(null)
+
+  // The preview is a local blob URL; revoke it whenever the picked file changes.
+  useEffect(() => {
+    if (!bannerFile) {
+      setBannerPreview(null)
+      return
+    }
+    const url = URL.createObjectURL(bannerFile)
+    setBannerPreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [bannerFile])
 
   const refresh = useCallback(async () => {
     try {
@@ -55,19 +126,23 @@ export default function TournamentsAdminPage() {
 
   async function onCreate(event: React.FormEvent) {
     event.preventDefault()
-    await run(
-      () =>
-        createTournament({
-          name: name.trim(),
-          hasLowerBracket: lowerBracket,
-          registrationOpenAt: toIso(openAt),
-          registrationCloseAt: toIso(closeAt),
-        }),
-      'Tournament created.',
-    )
+    const picked = bannerFile
+
+    await run(async () => {
+      const created = await createTournament({
+        name: name.trim(),
+        hasLowerBracket: lowerBracket,
+        registrationOpenAt: toIso(openAt),
+        registrationCloseAt: toIso(closeAt),
+      })
+      // The banner needs the tournament id, so it goes up right after the create.
+      if (created && picked) await uploadTournamentBanner(created.id, picked)
+    }, picked ? 'Tournament created with its banner.' : 'Tournament created.')
+
     setName('')
     setOpenAt('')
     setCloseAt('')
+    setBannerFile(null)
   }
 
   return (
@@ -139,6 +214,22 @@ export default function TournamentsAdminPage() {
           </label>
 
           <div className="sm:col-span-2">
+            <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
+              Banner
+            </span>
+            <div className="mt-2">
+              <BannerPicker
+                label={bannerFile ? 'Change banner' : 'Choose banner'}
+                previewUrl={bannerPreview}
+                fileName={bannerFile?.name}
+                disabled={busy}
+                onPick={setBannerFile}
+              />
+            </div>
+            <p className="mt-2 text-[12px] text-val-muted">png, jpg or webp, up to 5 MB.</p>
+          </div>
+
+          <div className="sm:col-span-2">
             <Button type="submit" disabled={busy}>
               Create tournament
             </Button>
@@ -157,12 +248,18 @@ export default function TournamentsAdminPage() {
           <div className="mt-4 space-y-3">
             {tournaments.map((t) => (
               <Panel key={t.id} className="flex flex-wrap items-center justify-between gap-4 p-5">
-                <div>
+                <div className="sm:min-w-0 sm:flex-1">
                   <p className="font-display text-xl">{t.name}</p>
                   <p className="mt-1 text-xs uppercase text-val-muted">
                     {t.status} - {t.teamCount} teams - closes {formatDate(t.registrationCloseAt)}
                   </p>
                 </div>
+                <BannerPicker
+                  label={t.bannerUrl ? 'Replace banner' : 'Add banner'}
+                  previewUrl={t.bannerUrl}
+                  disabled={busy}
+                  onPick={(file) => run(() => uploadTournamentBanner(t.id, file), 'Banner saved.')}
+                />
                 <div className="flex flex-wrap gap-2">
                   {(['Draft', 'Registration', 'Running', 'Finished'] as const)
                     .filter((s) => s !== t.status)

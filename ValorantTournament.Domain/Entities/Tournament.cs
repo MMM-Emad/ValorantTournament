@@ -27,6 +27,10 @@ namespace ValorantTournament.Domain.Entites
         // Null until the admin publishes the draw. Players see nothing before that.
         public DateTime? BracketPublishedAt { get; set; }
 
+        // The banner the admin uploads. Shown on the tournament card and the detail header.
+        [MaxLength(300)]
+        public string? BannerUrl { get; set; }
+
         public string CreatedByUserId { get; set; } = null!;
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

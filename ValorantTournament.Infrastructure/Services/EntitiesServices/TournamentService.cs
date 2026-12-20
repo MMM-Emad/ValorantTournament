@@ -1,6 +1,9 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using System.Text.RegularExpressions;
+using ValorantTournament.Application.DTOs;
 using ValorantTournament.Application.DTOs.TournamentDTOs;
+using ValorantTournament.Application.Interfaces;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Domain.Enums;
@@ -10,11 +13,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 {
     public class TournamentService : ITournamentService
     {
-        private readonly AppDbContext _context;
+        // A banner is a card image, so it is held to the same shape as a chat screenshot.
+        private const long MaxBannerSize = 5 * 1024 * 1024;
+        private static readonly string[] AllowedBannerExtensions = { ".png", ".jpg", ".jpeg", ".webp" };
 
-        public TournamentService(AppDbContext context)
+        private readonly AppDbContext _context;
+        private readonly ISaveFileService _files;
+
+        public TournamentService(AppDbContext context, ISaveFileService files)
         {
             _context = context;
+            _files = files;
         }
 
         public async Task<TournamentListResponseDTO> GetAllAsync(string? status)
@@ -164,6 +173,53 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
+        public async Task<TournamentResponseDTO> SetBannerAsync(int id, IFormFile? banner)
+        {
+            var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == id);
+
+            if (tournament is null)
+                return new TournamentResponseDTO { Message = "Tournament not found!" };
+
+            if (banner is null || banner.Length == 0)
+                return new TournamentResponseDTO { Message = "Choose an image for the banner!" };
+
+            if (banner.Length > MaxBannerSize)
+                return new TournamentResponseDTO { Message = "A banner is at most 5 MB!" };
+
+            var extension = Path.GetExtension(banner.FileName).ToLowerInvariant();
+
+            if (!AllowedBannerExtensions.Contains(extension))
+                return new TournamentResponseDTO { Message = "A banner has to be png, jpg or webp!" };
+
+            SaveFileResultDTO uploaded;
+
+            try
+            {
+                uploaded = await _files.UploadImageAsync(banner);
+            }
+            catch (Exception)
+            {
+                // Cloudinary unreachable or misconfigured: the old banner simply stays.
+                return new TournamentResponseDTO { Message = "The banner could not be uploaded. Try again!" };
+            }
+
+            if (string.IsNullOrWhiteSpace(uploaded.URL))
+                return new TournamentResponseDTO { Message = "The banner could not be uploaded. Try again!" };
+
+            // Replacing is an overwrite: the old Cloudinary asset is left alone.
+            tournament.BannerUrl = uploaded.URL;
+            await _context.SaveChangesAsync();
+
+            var teamCount = await _context.Teams.CountAsync(t => t.TournamentId == tournament.Id);
+
+            return new TournamentResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Tournament banner saved",
+                Tournament = ToDTO(tournament, teamCount)
+            };
+        }
+
         public async Task<TournamentResponseDTO> DeleteAsync(int id)
         {
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == id);
@@ -205,6 +261,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             RegistrationCloseAt = tournament.RegistrationCloseAt,
             Status = tournament.Status.ToString(),
             BracketGeneratedAt = tournament.BracketGeneratedAt,
+            BannerUrl = tournament.BannerUrl,
             TeamCount = teamCount,
             RegistrationOpen = IsRegistrationOpen(tournament),
             CreatedAt = tournament.CreatedAt
