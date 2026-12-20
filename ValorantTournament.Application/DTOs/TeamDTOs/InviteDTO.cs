@@ -2,13 +2,10 @@
 
 namespace ValorantTournament.Application.DTOs.TeamDTOs
 {
-    // Either an Email or a RiotId, never both. An email invite works even when
-    // nobody has signed up with that address yet; a Riot ID needs an account.
+    // Riot ID only: the invited player must already have an account. Players
+    // without one join with the team's join code instead.
     public class CreateInviteDTO
     {
-        [EmailAddress, MaxLength(256)]
-        public string? Email { get; set; }
-
         [MaxLength(50)]
         public string? RiotId { get; set; }
     }

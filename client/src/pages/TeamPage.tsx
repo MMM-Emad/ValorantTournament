@@ -276,21 +276,20 @@ export default function TeamPage() {
                   className="mt-6 flex flex-wrap items-end gap-3 border-t border-line-soft pt-5"
                   onSubmit={(e) => {
                     e.preventDefault()
-                    const value = inviteTarget.trim()
-                    if (!value) return
-                    const target = value.includes('@') ? { email: value } : { riotId: value }
+                    const riotId = inviteTarget.trim()
+                    if (!riotId) return
                     void run(async () => {
-                      await invitePlayer(team.id, target)
+                      await invitePlayer(team.id, { riotId })
                       setInviteTarget('')
-                    }, target.email ? 'Invite sent to that email.' : 'Invite sent.')
+                    }, 'Invite sent.')
                   }}
                 >
                   <div className="min-w-56 flex-1">
                     <Field
-                      label="Invite by email or Riot ID"
+                      label="Invite by Riot ID"
                       required
-                      maxLength={256}
-                      placeholder="player@example.com or Player#1234"
+                      maxLength={50}
+                      placeholder="Player#1234"
                       value={inviteTarget}
                       onChange={(e) => setInviteTarget(e.target.value)}
                     />
@@ -304,7 +303,7 @@ export default function TeamPage() {
               {isCaptain && (
                 <p className="mt-3 text-xs text-val-muted">
                   {team.inviteSlotsLeft} of {team.maxMembers - team.memberCount} invite slots left.
-                  {' '}An email invite works even before they sign up.
+                  {' '}The player needs an account here already; a pending invite holds its seat until it is answered.
                 </p>
               )}
 

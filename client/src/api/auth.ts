@@ -8,7 +8,6 @@ import type {
   LoginResponse,
   OtpResult,
   RegisterRequest,
-  RegisterResult,
   ResetResult,
 } from '../types'
 
@@ -46,10 +45,9 @@ async function post<T>(url: string, body?: unknown): Promise<T> {
   }
 }
 
-export async function login(email: string, password: string): Promise<AuthUser> {
-  const result = await post<LoginResponse>('/api/auth/login', { email, password })
+function storeSession(result: LoginResponse): AuthUser {
   if (!result?.token) {
-    throw new AuthError(result?.message || 'Login failed.', 400)
+    throw new AuthError(result?.message || 'Sign in failed.', 400)
   }
   const user: AuthUser = {
     id: result.id,
@@ -63,16 +61,15 @@ export async function login(email: string, password: string): Promise<AuthUser> 
   return user
 }
 
-export async function register(payload: RegisterRequest): Promise<RegisterResult> {
-  return post<RegisterResult>('/api/auth/register', payload)
+export async function login(email: string, password: string): Promise<AuthUser> {
+  const result = await post<LoginResponse>('/api/auth/login', { email, password })
+  return storeSession(result)
 }
 
-export async function sendOtp(email: string): Promise<OtpResult> {
-  return post<OtpResult>('/api/auth/send-otp', { email })
-}
-
-export async function verifyOtp(email: string, otp: string): Promise<OtpResult> {
-  return post<OtpResult>('/api/auth/verify-otp', { email, otp })
+// Registering signs the player in: the API returns the same session login does.
+export async function register(payload: RegisterRequest): Promise<AuthUser> {
+  const result = await post<LoginResponse>('/api/auth/register', payload)
+  return storeSession(result)
 }
 
 export async function forgotPassword(email: string): Promise<OtpResult> {

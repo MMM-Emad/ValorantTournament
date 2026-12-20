@@ -5,7 +5,6 @@ import ProtectedRoute from './components/ProtectedRoute'
 import HomePage from './pages/HomePage'
 import LoginPage from './pages/LoginPage'
 import RegisterPage from './pages/RegisterPage'
-import VerifyEmailPage from './pages/VerifyEmailPage'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import ResetPasswordPage from './pages/ResetPasswordPage'
 import TournamentsPage from './pages/TournamentsPage'
@@ -67,7 +66,6 @@ export default function App() {
             </GuestOnly>
           }
         />
-        <Route path="verify-email" element={<VerifyEmailPage />} />
         <Route
           path="forgot-password"
           element={

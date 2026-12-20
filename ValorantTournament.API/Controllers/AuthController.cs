@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Mvc;
 using System.Net;
 using ValorantTournament.Application.DTOs.AuthDTOs;
 using ValorantTournament.Application.DTOs.AuthDTOs.ChangePasswordDTOs;
-using ValorantTournament.Application.DTOs.AuthDTOs.EmailVerificationDTOs;
 using ValorantTournament.Application.DTOs.AuthDTOs.LoginDTOs;
 using ValorantTournament.Application.DTOs.AuthDTOs.RegisterDTOs;
 using ValorantTournament.Application.Interfaces.AuthenticationInterfaces;
@@ -33,6 +32,12 @@ namespace ValorantTournament.API.Controllers
             {
                 response = ApiResponse.BadRequest(new List<string> { result.Message }, HttpStatusCode.BadRequest);
                 return BadRequest(response);
+            }
+
+            // Registering signs the player in, so it hands out the same refresh cookie login does.
+            if (!string.IsNullOrEmpty(result.RefreshToken))
+            {
+                SetRefreshTokenInCookie(result.RefreshToken, result.RefreshTokenExpiration);
             }
 
             response = ApiResponse.Success(result, "Registered successfully", HttpStatusCode.OK);
@@ -70,12 +75,6 @@ namespace ValorantTournament.API.Controllers
 
             var result = await _authService.LoginWithRefreshTokenAsync(token);
             if (!result.IsAuthenticated)
-            {
-                response = ApiResponse.Unauthorized(new List<string> { result.Message }, HttpStatusCode.Unauthorized);
-                return Unauthorized(response);
-            }
-
-            if (!result.IsVerified)
             {
                 response = ApiResponse.Unauthorized(new List<string> { result.Message }, HttpStatusCode.Unauthorized);
                 return Unauthorized(response);
@@ -120,34 +119,6 @@ namespace ValorantTournament.API.Controllers
                 });
 
             response = ApiResponse.Success(null, "Token Revoked Successfully", HttpStatusCode.OK);
-            return Ok(response);
-        }
-
-        [HttpPost("send-otp")]
-        public async Task<IActionResult> ResendOtp([FromBody] ResendOtpDTO resendOtpDTO)
-        {
-            var response = new ApiResponse();
-            var result = await _authService.SendOTPAsync(resendOtpDTO);
-            if (!result.IsSuccess)
-            {
-                response = ApiResponse.BadRequest(new List<string> { result.Message }, HttpStatusCode.BadRequest);
-                return BadRequest(response);
-            }
-            response = ApiResponse.Success(result, "OTP sent successfully", HttpStatusCode.OK);
-            return Ok(response);
-        }
-
-        [HttpPost("verify-otp")]
-        public async Task<IActionResult> VerifyOtp([FromBody] OTPVerificationDTO verifyOtpDTO)
-        {
-            var response = new ApiResponse();
-            var result = await _authService.VerifyOTPAsync(verifyOtpDTO);
-            if (!result.IsVerified)
-            {
-                response = ApiResponse.BadRequest(new List<string> { result.Message }, HttpStatusCode.BadRequest);
-                return BadRequest(response);
-            }
-            response = ApiResponse.Success(result, "OTP verified successfully", HttpStatusCode.OK);
             return Ok(response);
         }
 

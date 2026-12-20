@@ -1,7 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using ValorantTournament.Application.DTOs.TeamDTOs;
-using ValorantTournament.Application.Interfaces.EmailVerficaionInterfaces;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Domain.Enums;
@@ -22,14 +20,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private const int JoinCodeLength = 8;
 
         private readonly AppDbContext _context;
-        private readonly IEmailService _emailService;
-        private readonly string _frontendUrl;
 
-        public TeamService(AppDbContext context, IEmailService emailService, IConfiguration configuration)
+        public TeamService(AppDbContext context)
         {
             _context = context;
-            _emailService = emailService;
-            _frontendUrl = (configuration["FrontendUrl"] ?? "http://localhost:5173").TrimEnd('/');
         }
 
         public async Task<TeamListResponseDTO> GetByTournamentAsync(int tournamentId)
@@ -228,14 +222,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (!IsRegistrationOpen(team.Tournament))
                 return new InviteResponseDTO { Message = "Registration is closed for this tournament!" };
 
-            var email = (createInviteDTO.Email ?? string.Empty).Trim().ToLowerInvariant();
             var riotId = (createInviteDTO.RiotId ?? string.Empty).Trim();
 
-            if (email.Length == 0 && riotId.Length == 0)
-                return new InviteResponseDTO { Message = "Enter an email or a Riot ID!" };
-
-            if (email.Length > 0 && !IsValidEmail(email))
-                return new InviteResponseDTO { Message = "Enter a valid email address!" };
+            if (riotId.Length == 0)
+                return new InviteResponseDTO { Message = "Enter the player's Riot ID!" };
 
             var slotsLeft = await InviteSlotsLeftAsync(team);
 
@@ -245,41 +235,27 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Message = $"You have used all {MaxTeamSize - team.Members.Count} invite slots. Cancel a pending invite to send another one!"
                 };
 
-            AppUser? invited;
+            // Riot ID only, so the invited player already has an account.
+            var invited = await _context.Users.FirstOrDefaultAsync(u => u.RiotId == riotId);
 
-            if (email.Length > 0)
-            {
-                invited = await _context.Users.FirstOrDefaultAsync(u => u.Email != null && u.Email.ToLower() == email);
-            }
-            else
-            {
-                invited = await _context.Users.FirstOrDefaultAsync(u => u.RiotId == riotId);
+            if (invited is null)
+                return new InviteResponseDTO { Message = "No player with this Riot ID. They need an account here first, or share the team join code." };
 
-                if (invited is null)
-                    return new InviteResponseDTO { Message = "No player with this Riot ID. Invite them by email instead!" };
+            if (invited.Id == userId)
+                return new InviteResponseDTO { Message = "You are already on this team!" };
 
-                email = (invited.Email ?? string.Empty).Trim().ToLowerInvariant();
-            }
+            if (team.Members.Any(m => m.UserId == invited.Id))
+                return new InviteResponseDTO { Message = "This player is already on your team!" };
 
-            if (invited is not null)
-            {
-                if (invited.Id == userId)
-                    return new InviteResponseDTO { Message = "You are already on this team!" };
-
-                if (team.Members.Any(m => m.UserId == invited.Id))
-                    return new InviteResponseDTO { Message = "This player is already on your team!" };
-
-                if (await _context.TeamMembers.AnyAsync(m => m.TournamentId == team.TournamentId && m.UserId == invited.Id))
-                    return new InviteResponseDTO { Message = "This player is already in a team for this tournament!" };
-            }
+            if (await _context.TeamMembers.AnyAsync(m => m.TournamentId == team.TournamentId && m.UserId == invited.Id))
+                return new InviteResponseDTO { Message = "This player is already in a team for this tournament!" };
 
             var now = DateTime.UtcNow;
 
             var duplicate = await _context.TeamInvites.FirstOrDefaultAsync(i => i.TeamId == team.Id
                 && i.Status == InviteStatus.Pending
                 && i.ExpiresAt > now
-                && ((invited != null && i.InvitedUserId == invited.Id)
-                    || (i.InvitedUserId == null && email.Length > 0 && i.InvitedEmail == email)));
+                && i.InvitedUserId == invited.Id);
 
             if (duplicate is not null)
                 return new InviteResponseDTO { Message = "This player already has a pending invite from you!" };
@@ -287,9 +263,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var invite = new TeamInvite
             {
                 TeamId = team.Id,
-                InvitedUserId = invited?.Id,
-                InvitedEmail = email.Length > 0 ? email : null,
-                InvitedRiotId = invited?.RiotId ?? (riotId.Length > 0 ? riotId : null),
+                InvitedUserId = invited.Id,
+                InvitedRiotId = invited.RiotId,
                 Token = Guid.NewGuid().ToString("N"),
                 Status = InviteStatus.Pending,
                 CreatedAt = now,
@@ -299,16 +274,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             _context.TeamInvites.Add(invite);
             await _context.SaveChangesAsync();
 
-            if (email.Length > 0)
-                await TrySendInviteEmailAsync(invite, team, email, invited is null);
-
             return new InviteResponseDTO
             {
                 IsSuccess = true,
-                Message = invited is null
-                    ? $"Invite sent to {email}. It will be waiting for them once they sign up with that address."
-                    : "Invite sent successfully",
-                Invite = ToDTO(invite, team, invited?.UserName ?? string.Empty)
+                Message = "Invite sent successfully",
+                Invite = ToDTO(invite, team, invited.UserName ?? string.Empty)
             };
         }
 
@@ -341,18 +311,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public async Task<InviteListResponseDTO> GetMyInvitesAsync(string userId)
         {
-            var me = await _context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
-            var email = (me?.Email ?? string.Empty).Trim().ToLowerInvariant();
             var now = DateTime.UtcNow;
 
+            // Every invite names an account now, so the user id is the only match.
             var invites = await _context.TeamInvites
                 .AsNoTracking()
                 .Include(i => i.Team)
                 .ThenInclude(t => t.Tournament)
                 .Where(i => i.Status == InviteStatus.Pending
                             && i.ExpiresAt > now
-                            && (i.InvitedUserId == userId
-                                || (i.InvitedUserId == null && email.Length > 0 && i.InvitedEmail == email)))
+                            && i.InvitedUserId == userId)
                 .OrderByDescending(i => i.CreatedAt)
                 .ToListAsync();
 
@@ -372,7 +340,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (invite is null)
                 return new InviteResponseDTO { Message = "Invite not found!" };
 
-            if (!await IsInviteForAsync(invite, userId))
+            if (!IsInviteFor(invite, userId))
                 return new InviteResponseDTO { Message = "This invite is not for you!" };
 
             if (invite.Status != InviteStatus.Pending)
@@ -435,7 +403,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (invite is null)
                 return new InviteResponseDTO { Message = "Invite not found!" };
 
-            if (!await IsInviteForAsync(invite, userId))
+            if (!IsInviteFor(invite, userId))
                 return new InviteResponseDTO { Message = "This invite is not for you!" };
 
             if (invite.Status != InviteStatus.Pending)
@@ -904,68 +872,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return Math.Max(0, MaxTeamSize - team.Members.Count - pending);
         }
 
-        private async Task<bool> IsInviteForAsync(TeamInvite invite, string userId)
+        private static bool IsInviteFor(TeamInvite invite, string userId)
         {
-            if (invite.InvitedUserId == userId)
-                return true;
-
-            if (invite.InvitedUserId is not null || string.IsNullOrEmpty(invite.InvitedEmail))
-                return false;
-
-            var email = await _context.Users
-                .AsNoTracking()
-                .Where(u => u.Id == userId)
-                .Select(u => u.Email)
-                .FirstOrDefaultAsync();
-
-            return email is not null && email.Trim().ToLowerInvariant() == invite.InvitedEmail;
-        }
-
-        private async Task TrySendInviteEmailAsync(TeamInvite invite, Team team, string email, bool needsAccount)
-        {
-            try
-            {
-                var captain = await _context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == team.CaptainUserId);
-                var captainName = captain?.UserName ?? "The captain";
-                var tournamentName = team.Tournament?.Name ?? "the tournament";
-
-                var link = needsAccount
-                    ? $"{_frontendUrl}/register?email={Uri.EscapeDataString(email)}&invite={invite.Token}"
-                    : $"{_frontendUrl}/team?invite={invite.Token}";
-
-                var action = needsAccount
-                    ? "Create your account with this email address and the invite will be waiting for you."
-                    : "Open the site, check your invites, and accept or decline.";
-
-                var html = $@"
-                            <div style=""font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#111"">
-                              <p><strong>{System.Net.WebUtility.HtmlEncode(captainName)}</strong> invited you to join
-                              <strong>{System.Net.WebUtility.HtmlEncode(team.Name)}</strong>
-                              for <strong>{System.Net.WebUtility.HtmlEncode(tournamentName)}</strong>.</p>
-                              <p>{action}</p>
-                              <p><a href=""{link}"" style=""background:#ff4655;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;display:inline-block"">Open the invite</a></p>
-                              <p style=""color:#666;font-size:13px"">This invite expires in {InviteLifetimeDays} days.</p>
-                            </div>";
-
-                await _emailService.SendEmailAsync(email, $"{team.Name} invited you to {tournamentName}", html);
-            }
-            catch
-            {
-                // The invite still stands if the mail fails: it shows up on the site either way.
-            }
-        }
-
-        private static bool IsValidEmail(string email)
-        {
-            try
-            {
-                var addr = new System.Net.Mail.MailAddress(email);
-                return addr.Address == email;
-            }
-            catch
-            {
-                return false;
-            }
+            return invite.InvitedUserId == userId;
         }
 
         // The join code only ever reaches the captain: every other caller passes no

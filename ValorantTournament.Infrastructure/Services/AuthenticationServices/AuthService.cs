@@ -8,7 +8,6 @@ using System.Security.Cryptography;
 using System.Text;
 using ValorantTournament.Application.DTOs.AuthDTOs;
 using ValorantTournament.Application.DTOs.AuthDTOs.ChangePasswordDTOs;
-using ValorantTournament.Application.DTOs.AuthDTOs.EmailVerificationDTOs;
 using ValorantTournament.Application.DTOs.AuthDTOs.LoginDTOs;
 using ValorantTournament.Application.DTOs.AuthDTOs.RegisterDTOs;
 using ValorantTournament.Application.Exceptions;
@@ -64,6 +63,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 RiotId = registerDTO.RiotId,
                 Email = registerDTO.Email,
                 CreatedAt = DateTime.UtcNow,
+                EmailConfirmed = true,
                 Password = registerDTO.Password
             };
 
@@ -76,22 +76,24 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
             await _userManager.AddToRoleAsync(user, "Player");
 
-            try
-            {
-                await SendOTPtoEmailAsync(user.Email, OtpPurpose.EmailVerification);
-            }
-            catch (Exception ex)
-            {
-                return new RegisterResponseDTO { Message = $"An error occurred while registering the patient: {ex.Message}" };
-            }
-
             await _context.SaveChangesAsync();
+
+            // No email verification: the account works right away, so the response
+            // carries the same session a login would have issued.
+            var session = await CreateSessionAsync(user);
 
             return new RegisterResponseDTO
             {
+                Id = user.Id,
+                UserName = user.UserName,
                 Email = user.Email,
                 Role = "Player",
                 Message = "User registered successfully!",
+                IsAuthenticated = true,
+                Token = session.Token,
+                ExpiresOn = session.ExpiresOn,
+                RefreshToken = session.RefreshToken,
+                RefreshTokenExpiration = session.RefreshTokenExpiration,
                 IsRegistered = true
             };
         }
@@ -106,39 +108,19 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 throw new UnauthorizedException("Email or Password is incorrect!");
             }
 
-            if (!user.EmailConfirmed)
-            {
-                await SendOTPtoEmailAsync(user.Email, OtpPurpose.EmailVerification);
-                throw new ForbiddenException("Email is not verified. Please verify your email before logging in.");
-            }
-
-            var jwtSecurityToken = await CreateJwtToken(user);
             var role = await _userManager.GetRolesAsync(user);
+            var session = await CreateSessionAsync(user);
 
             loginResponse.Message = "Logged successfully!";
             loginResponse.Id = user.Id;
             loginResponse.Email = user.Email;
             loginResponse.UserName = user.UserName;
             loginResponse.IsAuthenticated = true;
-            loginResponse.IsVerified = true;
-            loginResponse.Token = new JwtSecurityTokenHandler().WriteToken(jwtSecurityToken);
-            loginResponse.ExpiresOn = jwtSecurityToken.ValidTo;
+            loginResponse.Token = session.Token;
+            loginResponse.ExpiresOn = session.ExpiresOn;
             loginResponse.Role = role.FirstOrDefault();
-
-            if (user.RefreshTokens.Any(t => t.IsActive))
-            {
-                var activeRefreshToken = user.RefreshTokens.FirstOrDefault(t => t.IsActive);
-                loginResponse.RefreshToken = activeRefreshToken.Token;
-                loginResponse.RefreshTokenExpiration = activeRefreshToken.ExpiresOn;
-            }
-            else
-            {
-                var refreshToken = GenerateRefreshToken();
-                loginResponse.RefreshToken = refreshToken.Token;
-                loginResponse.RefreshTokenExpiration = refreshToken.ExpiresOn;
-                user.RefreshTokens.Add(refreshToken);
-                await _userManager.UpdateAsync(user);
-            }
+            loginResponse.RefreshToken = session.RefreshToken;
+            loginResponse.RefreshTokenExpiration = session.RefreshTokenExpiration;
 
             return loginResponse;
         }
@@ -180,7 +162,6 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             loginResponse.Email = user.Email;
             loginResponse.UserName = user.UserName;
             loginResponse.IsAuthenticated = true;
-            loginResponse.IsVerified = user.EmailConfirmed;
             loginResponse.Token = new JwtSecurityTokenHandler().WriteToken(jwtToken);
             loginResponse.ExpiresOn = jwtToken.ValidTo;
             var role = await _userManager.GetRolesAsync(user);
@@ -205,7 +186,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
             try
             {
-                await SendOTPtoEmailAsync(user.Email, OtpPurpose.PasswordReset);
+                await SendPasswordResetOtpAsync(user.Email);
             }
             catch (Exception ex)
             {
@@ -271,6 +252,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 DiscordId = addAdminDTO.DiscordId,
                 Email = addAdminDTO.Email,
                 CreatedAt = DateTime.UtcNow,
+                EmailConfirmed = true,
                 RiotId = addAdminDTO.RiotId,
                 Password = addAdminDTO.Password
             };
@@ -280,15 +262,6 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             {
                 response.Message = "Something went wrong while creating the user.";
                 return response;
-            }
-
-            try
-            {
-                await SendOTPtoEmailAsync(user.Email, OtpPurpose.EmailVerification);
-            }
-            catch (Exception ex)
-            {
-                return new AddAdminResponseDTO { Message = $"An error occurred while adding the admin: {ex.Message}" };
             }
 
             await _userManager.AddToRoleAsync(user, "Admin");
@@ -315,60 +288,6 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             await _context.SaveChangesAsync();
 
             return true;
-        }
-
-        public async Task<SendOtpResponseDTO> SendOTPAsync(ResendOtpDTO resendOtpDTO)
-        {
-            var response = new SendOtpResponseDTO();
-            var user = await _userManager.FindByEmailAsync(resendOtpDTO.Email);
-            if (user == null)
-            {
-                response.IsSuccess = false;
-                response.Message = "User not found.";
-                return response;
-            }
-
-            try
-            {
-                await SendOTPtoEmailAsync(user.Email, OtpPurpose.EmailVerification);
-            }
-            catch (Exception ex)
-            {
-                response.IsSuccess = false;
-                response.Message = $"Failed to send OTP: {ex.Message}";
-                return response;
-            }
-
-            response.IsSuccess = true;
-            response.Message = "OTP sent successfully.";
-            return response;
-        }
-
-        public async Task<OTPVerificationResponseDTO> VerifyOTPAsync(OTPVerificationDTO otpVerificationDTO)
-        {
-            var response = new OTPVerificationResponseDTO();
-            var user = await _userManager.FindByEmailAsync(otpVerificationDTO.Email);
-            if (user == null)
-            {
-                response.Message = "User not found.";
-                return response;
-            }
-
-            var isValid = _OTPService.ValidateOtp(otpVerificationDTO.Email, otpVerificationDTO.OTP);
-            if (!isValid)
-            {
-                response.Message = "Invalid or expired OTP.";
-                return response;
-            }
-
-            response.IsVerified = true;
-            response.Message = "OTP verified successfully.";
-
-            user.EmailConfirmed = true;
-            await _userManager.UpdateAsync(user);
-            await _context.SaveChangesAsync();
-
-            return response;
         }
 
         private async Task<JwtSecurityToken> CreateJwtToken(AppUser user)
@@ -416,12 +335,40 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             };
         }
 
-        private async Task SendOTPtoEmailAsync(string email, OtpPurpose purpose)
+        private async Task SendPasswordResetOtpAsync(string email)
         {
             var otp = _OTPService.GenerateAndStoreOtp(email);
-            var (subject, htmlBody) = EmailTemplates.Otp(purpose, otp);
+            var (subject, htmlBody) = EmailTemplates.PasswordResetOtp(otp);
 
             await _emailService.SendEmailAsync(email, subject, htmlBody);
+        }
+
+        // One place issues the session: the JWT plus the refresh token, reusing the
+        // active refresh token when the user already has one.
+        private async Task<(string Token, DateTime ExpiresOn, string RefreshToken, DateTime RefreshTokenExpiration)> CreateSessionAsync(AppUser user)
+        {
+            var jwtSecurityToken = await CreateJwtToken(user);
+
+            string refreshToken;
+            DateTime refreshTokenExpiration;
+
+            var activeRefreshToken = user.RefreshTokens.FirstOrDefault(t => t.IsActive);
+
+            if (activeRefreshToken is not null)
+            {
+                refreshToken = activeRefreshToken.Token;
+                refreshTokenExpiration = activeRefreshToken.ExpiresOn;
+            }
+            else
+            {
+                var newRefreshToken = GenerateRefreshToken();
+                refreshToken = newRefreshToken.Token;
+                refreshTokenExpiration = newRefreshToken.ExpiresOn;
+                user.RefreshTokens.Add(newRefreshToken);
+                await _userManager.UpdateAsync(user);
+            }
+
+            return (new JwtSecurityTokenHandler().WriteToken(jwtSecurityToken), jwtSecurityToken.ValidTo, refreshToken, refreshTokenExpiration);
         }
     }
 }

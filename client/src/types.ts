@@ -22,7 +22,6 @@ export type LoginResponse = {
   userName: string
   message: string
   isAuthenticated: boolean
-  isVerified: boolean
   email: string
   role: string
   token: string
@@ -46,17 +45,10 @@ export type RegisterRequest = {
   password: string
 }
 
-export type RegisterResult = {
-  message: string
-  email: string
-  role: string
-}
-
 export type AddAdminRequest = RegisterRequest
 
 export type OtpResult = {
   message: string
-  isVerified?: boolean
   isSuccess?: boolean
 }
 

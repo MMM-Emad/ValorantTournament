@@ -35,7 +35,7 @@ export default function AdminsPage() {
         email: form.email.trim(),
         password: form.password,
       })
-      setDone(`${result.message} They get a verification email before they can sign in.`)
+      setDone(`${result.message} They can sign in with that password right away.`)
       setForm(empty)
     } catch (err) {
       setError(err instanceof AuthError || err instanceof Error ? err.message : 'Could not add the admin.')

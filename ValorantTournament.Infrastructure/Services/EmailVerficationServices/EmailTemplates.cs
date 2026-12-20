@@ -1,34 +1,19 @@
 ﻿namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
 {
-    public enum OtpPurpose
-    {
-        EmailVerification,
-        PasswordReset
-    }
-
     public static class EmailTemplates
     {
-        public static (string Subject, string Html) Otp(OtpPurpose purpose, string otp, int expiresInMinutes = 10)
+        // The only code email left is the password reset one.
+        public static (string Subject, string Html) PasswordResetOtp(string otp, int expiresInMinutes = 10)
         {
-            var isReset = purpose == OtpPurpose.PasswordReset;
+            var subject = "Reset your password";
 
-            var subject = isReset ? "Reset your password" : "Verify your email";
+            var heading = "Reset your password";
 
-            var heading = isReset
-                ? "Reset your password"
-                : "Verify your email";
+            var intro = "We received a request to reset your password. Enter this code to choose a new one.";
 
-            var intro = isReset
-                ? "We received a request to reset your password. Enter this code to choose a new one."
-                : "Welcome to the tournament. Enter this code to confirm your email address and activate your account.";
+            var outro = "If you didn't ask for a password reset, you can ignore this email. Your password stays the same.";
 
-            var outro = isReset
-                ? "If you didn't ask for a password reset, you can ignore this email. Your password stays the same."
-                : "If you didn't create an account, you can ignore this email. Nobody can sign in with your address until this code is used.";
-
-            var preheader = isReset
-                ? $"Your reset code is {otp}. It expires in {expiresInMinutes} minutes."
-                : $"Your code is {otp}. It expires in {expiresInMinutes} minutes.";
+            var preheader = $"Your reset code is {otp}. It expires in {expiresInMinutes} minutes.";
 
             var html = $$"""
             <!doctype html>

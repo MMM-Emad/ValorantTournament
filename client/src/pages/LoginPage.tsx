@@ -1,6 +1,6 @@
 ﻿import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { AuthError, login } from '../api/auth'
+import { login } from '../api/auth'
 import AuthShell, { Alert } from '../components/AuthShell'
 import { Button, Field } from '../components/ui'
 
@@ -23,10 +23,6 @@ export default function LoginPage() {
       const user = await login(email.trim(), password)
       navigate(user.role === 'Admin' ? '/admin/maps' : '/', { replace: true })
     } catch (err) {
-      if (err instanceof AuthError && err.status === 403) {
-        navigate('/verify-email', { state: { email: email.trim(), notice: err.message } })
-        return
-      }
       setError(err instanceof Error ? err.message : 'Login failed.')
     } finally {
       setBusy(false)

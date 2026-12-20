@@ -8,7 +8,6 @@ namespace ValorantTournament.Application.DTOs.AuthDTOs.LoginDTOs
         public string UserName { get; set; }
         public string Message { get; set; }
         public bool IsAuthenticated { get; set; } = false;
-        public bool IsVerified { get; set; } = false;
         public string Email { get; set; }
         public string Role { get; set; }
         public string Token { get; set; }
