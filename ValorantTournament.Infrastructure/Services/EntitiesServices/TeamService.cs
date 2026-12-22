@@ -37,6 +37,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .AsNoTracking()
                 .Include(t => t.Tournament)
                 .Include(t => t.Members)
+                .Include(t => t.Invites)
                 .Where(t => t.TournamentId == tournamentId)
                 .OrderBy(t => t.Name)
                 .ToListAsync();
@@ -55,6 +56,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var teams = await _context.Teams
                 .Include(t => t.Tournament)
                 .Include(t => t.Members)
+                .Include(t => t.Invites)
                 .Where(t => t.Members.Any(m => m.UserId == userId))
                 .OrderByDescending(t => t.CreatedAt)
                 .ToListAsync();
@@ -79,6 +81,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .AsNoTracking()
                 .Include(t => t.Tournament)
                 .Include(t => t.Members)
+                .Include(t => t.Invites)
                 .FirstOrDefaultAsync(t => t.Id == id);
 
             if (team is null)
