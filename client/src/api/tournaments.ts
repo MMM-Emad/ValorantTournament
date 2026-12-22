@@ -1,10 +1,17 @@
-﻿import { api } from '../lib/api'
+import { api } from '../lib/api'
 import { del, get, patch, post, put, toApiError } from './http'
 import type { ApiEnvelope } from '../lib/api'
 import type { Tournament, TournamentList, TournamentResult } from '../types'
 
 export async function listTournaments(status?: string): Promise<Tournament[]> {
   const result = await get<TournamentList>('/api/tournament', status ? { status } : undefined)
+  return result?.tournaments ?? []
+}
+
+// The admin area's list: every tournament for a main admin, only the ones this user
+// runs for a tournament admin. The server decides which, never the browser.
+export async function listManagedTournaments(): Promise<Tournament[]> {
+  const result = await get<TournamentList>('/api/tournament/managed')
   return result?.tournaments ?? []
 }
 

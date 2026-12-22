@@ -24,6 +24,7 @@ namespace ValorantTournament.Infrastructure.Persistence
         public DbSet<MatchMessage> MatchMessages { get; set; }
         public DbSet<MatchResultLog> MatchResultLogs { get; set; }
         public DbSet<Feedback> Feedbacks { get; set; }
+        public DbSet<TournamentAdmin> TournamentAdmins { get; set; }
 
         protected override void OnModelCreating(ModelBuilder builder)
         {

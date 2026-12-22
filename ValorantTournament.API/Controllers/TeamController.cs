@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Security.Claims;
+using ValorantTournament.API.Authorization;
 using ValorantTournament.API.RateLimiting;
 using ValorantTournament.Application.DTOs.TeamDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
@@ -15,10 +16,12 @@ namespace ValorantTournament.API.Controllers
     public class TeamController : ControllerBase
     {
         private readonly ITeamService _teamService;
+        private readonly ITournamentAdminService _tournamentAdmins;
 
-        public TeamController(ITeamService teamService)
+        public TeamController(ITeamService teamService, ITournamentAdminService tournamentAdmins)
         {
             _teamService = teamService;
+            _tournamentAdmins = tournamentAdmins;
         }
 
         [HttpGet("tournament/{tournamentId:int}")]
@@ -122,7 +125,8 @@ namespace ValorantTournament.API.Controllers
             if (userId is null)
                 return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
 
-            var result = await _teamService.DeleteAsync(id, userId, User.IsInRole("Admin"));
+            var canManage = await _tournamentAdmins.CanManageTeamAsync(id, userId);
+            var result = await _teamService.DeleteAsync(id, userId, canManage);
 
             if (!result.IsSuccess)
             {
@@ -329,7 +333,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
-        [Authorize(Roles = "Admin")]
+        [RequireTournamentAdmin(TournamentScope.Team)]
         [HttpPost("{id:int}/withdraw/approve")]
         public async Task<IActionResult> ApproveWithdrawal(int id)
         {
@@ -345,7 +349,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
-        [Authorize(Roles = "Admin")]
+        [RequireTournamentAdmin(TournamentScope.Team)]
         [HttpPost("{id:int}/withdraw/reject")]
         public async Task<IActionResult> RejectWithdrawal(int id)
         {

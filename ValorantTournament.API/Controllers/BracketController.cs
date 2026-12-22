@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
+using ValorantTournament.API.Authorization;
 using ValorantTournament.API.Controllers;
 using ValorantTournament.Application.DTOs.BracketDTOs;
 using ValorantTournament.Application.DTOs.MatchDTOs;
@@ -15,17 +16,20 @@ namespace ValorantTournament.API.Controllers
     public class BracketController : ControllerBase
     {
         private readonly IBracketService _bracketService;
+        private readonly ITournamentAdminService _tournamentAdmins;
 
-        public BracketController(IBracketService bracketService)
+        public BracketController(IBracketService bracketService, ITournamentAdminService tournamentAdmins)
         {
             _bracketService = bracketService;
+            _tournamentAdmins = tournamentAdmins;
         }
 
         // Public page: the whole bracket, upper and lower, plus the grand final.
         [HttpGet("{tournamentId:int}")]
         public async Task<IActionResult> Get(int tournamentId)
         {
-            var result = await _bracketService.GetAsync(tournamentId, User.IsInRole("Admin"));
+            var canManage = await _tournamentAdmins.CanManageAsync(tournamentId, CurrentUserId);
+            var result = await _bracketService.GetAsync(tournamentId, canManage);
 
             if (!result.IsSuccess)
             {
@@ -37,7 +41,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
-        [Authorize(Roles = "Admin")]
+        [RequireTournamentAdmin(TournamentScope.Tournament)]
         [HttpPost("{tournamentId:int}/generate")]
         public async Task<IActionResult> Generate(int tournamentId, [FromBody] GenerateBracketDTO generateBracketDTO)
         {
@@ -53,7 +57,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
-        [Authorize(Roles = "Admin")]
+        [RequireTournamentAdmin(TournamentScope.Round)]
         [HttpPatch("round/{roundId:int}/time")]
         public async Task<IActionResult> SetRoundTime(int roundId, [FromBody] SetRoundTimeDTO setRoundTimeDTO)
         {
@@ -84,7 +88,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
-        [Authorize(Roles = "Admin")]
+        [RequireTournamentAdmin(TournamentScope.Tournament)]
         [HttpPost("{tournamentId:int}/publish")]
         public async Task<IActionResult> Publish(int tournamentId)
         {
@@ -98,5 +102,11 @@ namespace ValorantTournament.API.Controllers
 
             return Ok(ApiResponse.Success(result, "Bracket published."));
         }
+
+        private string? CurrentUserId =>
+            User.FindFirstValue("uid")
+            ?? User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? User.FindFirstValue("sub")
+            ?? User.FindFirstValue("nameid");
     }
 }

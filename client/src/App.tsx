@@ -1,4 +1,4 @@
-﻿import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
 import GuestOnly from './components/GuestOnly'
 import ProtectedRoute from './components/ProtectedRoute'
@@ -18,6 +18,7 @@ import TournamentsAdminPage from './pages/admin/TournamentsAdminPage'
 import MapsPage from './pages/admin/MapsPage'
 import AdminsPage from './pages/admin/AdminsPage'
 import FeedbackPage from './pages/FeedbackPage'
+import { AdminScopeProvider } from './lib/adminScope'
 
 export default function App() {
   return (

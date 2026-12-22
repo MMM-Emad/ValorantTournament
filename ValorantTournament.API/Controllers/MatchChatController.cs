@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using System.Security.Claims;
+using ValorantTournament.API.Authorization;
 using ValorantTournament.API.Hubs;
 using ValorantTournament.Application.DTOs.ChatDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
@@ -19,17 +20,20 @@ namespace ValorantTournament.API.Controllers
     {
         private readonly IMatchChatService _matchChatService;
         private readonly IHubContext<MatchChatHub> _hub;
+        private readonly ITournamentAdminService _tournamentAdmins;
 
-        public MatchChatController(IMatchChatService matchChatService, IHubContext<MatchChatHub> hub)
+        public MatchChatController(IMatchChatService matchChatService, IHubContext<MatchChatHub> hub, ITournamentAdminService tournamentAdmins)
         {
             _matchChatService = matchChatService;
             _hub = hub;
+            _tournamentAdmins = tournamentAdmins;
         }
 
         [HttpGet]
         public async Task<IActionResult> Get(int matchId)
         {
-            var result = await _matchChatService.GetAsync(matchId, CurrentUserId!, IsAdmin);
+            var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, CurrentUserId);
+            var result = await _matchChatService.GetAsync(matchId, CurrentUserId!, canManage);
 
             if (!result.IsSuccess)
             {
@@ -44,7 +48,8 @@ namespace ValorantTournament.API.Controllers
         [HttpPost]
         public async Task<IActionResult> Send(int matchId, [FromForm] SendMatchMessageForm form)
         {
-            var result = await _matchChatService.SendAsync(matchId, CurrentUserId!, IsAdmin, form.Body, form.Image);
+            var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, CurrentUserId);
+            var result = await _matchChatService.SendAsync(matchId, CurrentUserId!, canManage, form.Body, form.Image);
 
             if (!result.IsSuccess)
             {

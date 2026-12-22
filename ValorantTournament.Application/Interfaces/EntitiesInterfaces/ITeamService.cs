@@ -10,7 +10,7 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
 
         Task<TeamResponseDTO> CreateAsync(CreateTeamDTO createTeamDTO, string userId);
         Task<TeamResponseDTO> UpdateAsync(int id, UpdateTeamDTO updateTeamDTO, string userId);
-        Task<TeamResponseDTO> DeleteAsync(int id, string userId, bool isAdmin);
+        Task<TeamResponseDTO> DeleteAsync(int id, string userId, bool canManage);
 
         Task<InviteResponseDTO> InviteAsync(int teamId, CreateInviteDTO createInviteDTO, string userId);
         Task<TeamResponseDTO> JoinByCodeAsync(JoinTeamByCodeDTO joinTeamByCodeDTO, string userId);

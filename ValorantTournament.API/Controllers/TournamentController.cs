@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
+using ValorantTournament.API.Authorization;
 using ValorantTournament.Application.DTOs.TournamentDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Application.Wrappers;
@@ -13,10 +14,12 @@ namespace ValorantTournament.API.Controllers
     public class TournamentController : ControllerBase
     {
         private readonly ITournamentService _tournamentService;
+        private readonly ITournamentAdminService _tournamentAdmins;
 
-        public TournamentController(ITournamentService tournamentService)
+        public TournamentController(ITournamentService tournamentService, ITournamentAdminService tournamentAdmins)
         {
             _tournamentService = tournamentService;
+            _tournamentAdmins = tournamentAdmins;
         }
 
         [HttpGet]
@@ -64,6 +67,27 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        // The admin area's list. A main admin gets every tournament; a tournament admin
+        // gets only the ones they run, which is what keeps the rest out of their sight.
+        [Authorize]
+        [HttpGet("managed")]
+        public async Task<IActionResult> GetManaged()
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+            {
+                var unauthorized = ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." });
+                return Unauthorized(unauthorized);
+            }
+
+            var isMainAdmin = await _tournamentAdmins.IsMainAdminAsync(userId);
+            var result = await _tournamentService.GetManagedAsync(userId, isMainAdmin);
+
+            var response = ApiResponse.Success(result);
+            return Ok(response);
+        }
+
         [Authorize(Roles = "Admin")]
         [HttpPost]
         public async Task<IActionResult> Create([FromBody] CreateTournamentDTO createTournamentDTO)
@@ -88,7 +112,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
-        [Authorize(Roles = "Admin")]
+        [RequireTournamentAdmin(TournamentScope.Tournament)]
         [HttpPut("{id:int}")]
         public async Task<IActionResult> Update(int id, [FromBody] UpdateTournamentDTO updateTournamentDTO)
         {
@@ -110,7 +134,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
-        [Authorize(Roles = "Admin")]
+        [RequireTournamentAdmin(TournamentScope.Tournament)]
         [HttpPatch("{id:int}/status")]
         public async Task<IActionResult> SetStatus(int id, [FromBody] UpdateTournamentStatusDTO updateTournamentStatusDTO)
         {
@@ -133,7 +157,7 @@ namespace ValorantTournament.API.Controllers
         }
 
         // One endpoint for both cases: a banner right after the create, and a replacement later.
-        [Authorize(Roles = "Admin")]
+        [RequireTournamentAdmin(TournamentScope.Tournament)]
         [HttpPost("{id:int}/banner")]
         public async Task<IActionResult> UploadBanner(int id, [FromForm] TournamentBannerForm form)
         {

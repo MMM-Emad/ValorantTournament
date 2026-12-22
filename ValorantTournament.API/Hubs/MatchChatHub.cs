@@ -12,10 +12,12 @@ namespace ValorantTournament.API.Hubs
     public class MatchChatHub : Hub
     {
         private readonly IMatchChatService _chat;
+        private readonly ITournamentAdminService _tournamentAdmins;
 
-        public MatchChatHub(IMatchChatService chat)
+        public MatchChatHub(IMatchChatService chat, ITournamentAdminService tournamentAdmins)
         {
             _chat = chat;
+            _tournamentAdmins = tournamentAdmins;
         }
 
         public static string GroupName(int matchId) => $"match-{matchId}";
@@ -23,12 +25,13 @@ namespace ValorantTournament.API.Hubs
         public async Task<bool> JoinMatch(int matchId)
         {
             var userId = CurrentUserId(Context.User);
-            var isAdmin = Context.User?.IsInRole("Admin") ?? false;
 
             if (userId is null)
                 return false;
 
-            if (!await _chat.CanAccessAsync(matchId, userId, isAdmin))
+            var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, userId);
+
+            if (!await _chat.CanAccessAsync(matchId, userId, canManage))
                 return false;
 
             await Groups.AddToGroupAsync(Context.ConnectionId, GroupName(matchId));

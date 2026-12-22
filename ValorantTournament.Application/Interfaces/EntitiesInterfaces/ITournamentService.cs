@@ -13,5 +13,9 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
         Task<TournamentResponseDTO> SetStatusAsync(int id, UpdateTournamentStatusDTO updateTournamentStatusDTO);
         Task<TournamentResponseDTO> SetBannerAsync(int id, IFormFile? banner);
         Task<TournamentResponseDTO> DeleteAsync(int id);
+
+        // The admin area's list: every tournament for a main admin, only the ones this
+        // user runs for a tournament admin.
+        Task<TournamentListResponseDTO> GetManagedAsync(string userId, bool isMainAdmin);
     }
 }

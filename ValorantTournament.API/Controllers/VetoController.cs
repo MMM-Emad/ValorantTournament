@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
+using ValorantTournament.API.Authorization;
 using ValorantTournament.Application.DTOs.VetoDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Application.Wrappers;
@@ -17,17 +18,20 @@ namespace ValorantTournament.API.Controllers
     {
         private readonly IVetoService _vetoService;
         private readonly IHubContext<MatchChatHub> _hub;
+        private readonly ITournamentAdminService _tournamentAdmins;
 
-        public VetoController(IVetoService vetoService, IHubContext<MatchChatHub> hub)
+        public VetoController(IVetoService vetoService, IHubContext<MatchChatHub> hub, ITournamentAdminService tournamentAdmins)
         {
             _vetoService = vetoService;
             _hub = hub;
+            _tournamentAdmins = tournamentAdmins;
         }
 
         [HttpGet("{matchId:int}")]
         public async Task<IActionResult> Get(int matchId)
         {
-            var result = await _vetoService.GetAsync(matchId, CurrentUserId!, IsAdmin);
+            var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, CurrentUserId);
+            var result = await _vetoService.GetAsync(matchId, CurrentUserId!, canManage);
 
             if (!result.IsSuccess)
             {
@@ -42,7 +46,8 @@ namespace ValorantTournament.API.Controllers
         [HttpPost("{matchId:int}/start")]
         public async Task<IActionResult> Start(int matchId)
         {
-            var result = await _vetoService.StartAsync(matchId, CurrentUserId!, IsAdmin);
+            var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, CurrentUserId);
+            var result = await _vetoService.StartAsync(matchId, CurrentUserId!, canManage);
 
             if (!result.IsSuccess)
             {
@@ -60,7 +65,8 @@ namespace ValorantTournament.API.Controllers
         [HttpPost("{matchId:int}/steps/{stepNumber:int}")]
         public async Task<IActionResult> Act(int matchId, int stepNumber, [FromBody] VetoActionDTO vetoActionDTO)
         {
-            var result = await _vetoService.ActAsync(matchId, stepNumber, vetoActionDTO, CurrentUserId!, IsAdmin);
+            var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, CurrentUserId);
+            var result = await _vetoService.ActAsync(matchId, stepNumber, vetoActionDTO, CurrentUserId!, canManage);
 
             if (!result.IsSuccess)
             {
@@ -77,7 +83,8 @@ namespace ValorantTournament.API.Controllers
         [HttpPost("{matchId:int}/reset")]
         public async Task<IActionResult> Reset(int matchId)
         {
-            var result = await _vetoService.ResetAsync(matchId, CurrentUserId!, IsAdmin);
+            var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, CurrentUserId);
+            var result = await _vetoService.ResetAsync(matchId, CurrentUserId!, canManage);
 
             if (!result.IsSuccess)
             {

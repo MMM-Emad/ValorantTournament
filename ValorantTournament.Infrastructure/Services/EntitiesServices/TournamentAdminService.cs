@@ -1,0 +1,213 @@
+﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using ValorantTournament.Application.DTOs.TournamentDTOs;
+using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
+using ValorantTournament.Domain.Entites;
+using ValorantTournament.Infrastructure.Persistence;
+
+namespace ValorantTournament.Infrastructure.Services.EntitiesServices
+{
+    // Every tournament-scoped endpoint asks this class, so the rule is written once.
+    public class TournamentAdminService : ITournamentAdminService
+    {
+        private readonly AppDbContext _context;
+        private readonly UserManager<AppUser> _userManager;
+
+        public TournamentAdminService(AppDbContext context, UserManager<AppUser> userManager)
+        {
+            _context = context;
+            _userManager = userManager;
+        }
+
+        public async Task<bool> IsMainAdminAsync(string? userId)
+        {
+            if (string.IsNullOrWhiteSpace(userId))
+                return false;
+
+            var user = await _userManager.FindByIdAsync(userId);
+
+            return user is not null && await _userManager.IsInRoleAsync(user, "Admin");
+        }
+
+        public async Task<bool> IsTournamentAdminAsync(int tournamentId, string? userId)
+        {
+            if (string.IsNullOrWhiteSpace(userId))
+                return false;
+
+            return await _context.TournamentAdmins
+                .AsNoTracking()
+                .AnyAsync(a => a.TournamentId == tournamentId && a.UserId == userId);
+        }
+
+        public async Task<bool> CanManageAsync(int tournamentId, string? userId)
+        {
+            if (string.IsNullOrWhiteSpace(userId))
+                return false;
+
+            if (await IsMainAdminAsync(userId))
+                return true;
+
+            return await IsTournamentAdminAsync(tournamentId, userId);
+        }
+
+        public async Task<bool> CanManageMatchAsync(int matchId, string? userId)
+        {
+            var tournamentId = await ResolveTournamentIdAsync(TournamentScope.Match, matchId);
+
+            return tournamentId is not null && await CanManageAsync(tournamentId.Value, userId);
+        }
+
+        public async Task<bool> CanManageTeamAsync(int teamId, string? userId)
+        {
+            var tournamentId = await ResolveTournamentIdAsync(TournamentScope.Team, teamId);
+
+            return tournamentId is not null && await CanManageAsync(tournamentId.Value, userId);
+        }
+
+        public async Task<int?> ResolveTournamentIdAsync(TournamentScope scope, int id)
+        {
+            switch (scope)
+            {
+                case TournamentScope.Tournament:
+                    return id;
+
+                case TournamentScope.Match:
+                    return await _context.Matches
+                        .AsNoTracking()
+                        .Where(m => m.Id == id)
+                        .Select(m => (int?)m.TournamentId)
+                        .FirstOrDefaultAsync();
+
+                case TournamentScope.Round:
+                    return await _context.Rounds
+                        .AsNoTracking()
+                        .Where(r => r.Id == id)
+                        .Select(r => (int?)r.TournamentId)
+                        .FirstOrDefaultAsync();
+
+                case TournamentScope.Team:
+                    return await _context.Teams
+                        .AsNoTracking()
+                        .Where(t => t.Id == id)
+                        .Select(t => (int?)t.TournamentId)
+                        .FirstOrDefaultAsync();
+
+                default:
+                    return null;
+            }
+        }
+
+        public async Task<TournamentAdminListResponseDTO> ListAsync(int tournamentId)
+        {
+            if (!await _context.Tournaments.AnyAsync(t => t.Id == tournamentId))
+                return new TournamentAdminListResponseDTO { Message = "Tournament not found!" };
+
+            var rows = await _context.TournamentAdmins
+                .AsNoTracking()
+                .Where(a => a.TournamentId == tournamentId)
+                .OrderBy(a => a.AddedAt)
+                .ToListAsync();
+
+            var userIds = rows.Select(a => a.UserId)
+                .Concat(rows.Select(a => a.AddedByUserId))
+                .Distinct()
+                .ToList();
+
+            var users = await _context.Users
+                .AsNoTracking()
+                .Where(u => userIds.Contains(u.Id))
+                .Select(u => new { u.Id, u.UserName, u.Email })
+                .ToListAsync();
+
+            string NameOf(string id) => users.FirstOrDefault(u => u.Id == id)?.UserName ?? "Unknown";
+            string EmailOf(string id) => users.FirstOrDefault(u => u.Id == id)?.Email ?? string.Empty;
+
+            return new TournamentAdminListResponseDTO
+            {
+                IsSuccess = true,
+                Admins = rows.Select(a => new TournamentAdminDTO
+                {
+                    UserId = a.UserId,
+                    UserName = NameOf(a.UserId),
+                    Email = EmailOf(a.UserId),
+                    AddedByUserId = a.AddedByUserId,
+                    AddedByName = NameOf(a.AddedByUserId),
+                    AddedAt = a.AddedAt
+                }).ToList()
+            };
+        }
+
+        public async Task<TournamentAdminResponseDTO> AddAsync(int tournamentId, string email, string addedByUserId)
+        {
+            if (!await _context.Tournaments.AnyAsync(t => t.Id == tournamentId))
+                return new TournamentAdminResponseDTO { Message = "Tournament not found!" };
+
+            var cleanEmail = (email ?? string.Empty).Trim();
+
+            if (cleanEmail.Length == 0)
+                return new TournamentAdminResponseDTO { Message = "Enter the email address of the account." };
+
+            // No account, no role: adding an admin never creates a user.
+            var user = await _userManager.FindByEmailAsync(cleanEmail);
+
+            if (user is null)
+                return new TournamentAdminResponseDTO
+                {
+                    Message = "No account uses " + cleanEmail + ". They have to register on the site first, then you can add them to this tournament."
+                };
+
+            if (await IsTournamentAdminAsync(tournamentId, user.Id))
+                return new TournamentAdminResponseDTO { Message = "This user already runs this tournament." };
+
+            // A player of the tournament cannot also run it: they would be entering
+            // their own results. Playing in another tournament is fine.
+            var isPlayer = await _context.TeamMembers
+                .AsNoTracking()
+                .AnyAsync(m => m.TournamentId == tournamentId && m.UserId == user.Id);
+
+            if (isPlayer)
+                return new TournamentAdminResponseDTO { Message = "This user plays in this tournament, so they cannot be its admin." };
+
+            var row = new TournamentAdmin
+            {
+                TournamentId = tournamentId,
+                UserId = user.Id,
+                AddedByUserId = addedByUserId,
+                AddedAt = DateTime.UtcNow
+            };
+
+            _context.TournamentAdmins.Add(row);
+            await _context.SaveChangesAsync();
+
+            return new TournamentAdminResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Tournament admin added.",
+                Admin = new TournamentAdminDTO
+                {
+                    UserId = user.Id,
+                    UserName = user.UserName ?? "Unknown",
+                    Email = user.Email ?? string.Empty,
+                    AddedByUserId = addedByUserId,
+                    AddedAt = row.AddedAt
+                }
+            };
+        }
+
+        public async Task<TournamentAdminResponseDTO> RemoveAsync(int tournamentId, string userId)
+        {
+            var row = await _context.TournamentAdmins
+                .FirstOrDefaultAsync(a => a.TournamentId == tournamentId && a.UserId == userId);
+
+            if (row is null)
+                return new TournamentAdminResponseDTO { Message = "This user does not run this tournament." };
+
+            // No cascade and nothing else changes: the tournament, its teams, its
+            // bracket and its matches stay exactly as they are.
+            _context.TournamentAdmins.Remove(row);
+            await _context.SaveChangesAsync();
+
+            return new TournamentAdminResponseDTO { IsSuccess = true, Message = "Tournament admin removed." };
+        }
+    }
+}

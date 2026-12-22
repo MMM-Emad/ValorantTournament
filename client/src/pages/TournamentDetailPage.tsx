@@ -9,6 +9,7 @@ import { listTeams } from '../api/teams'
 import { generateBracket, getBracket, publishBracket } from '../api/bracket'
 import { listMatches } from '../api/matches'
 import { session } from '../lib/session'
+import { useAdminScope } from '../lib/adminScope'
 import type { Bracket, Match, Team, Tournament } from '../types'
 
 const tabs = ['Overview', 'Bracket', 'Matches', 'Teams'] as const

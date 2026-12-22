@@ -109,6 +109,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             _context.Tournaments.Add(tournament);
             await _context.SaveChangesAsync();
 
+            // Whoever creates a tournament runs it: they become its first tournament admin.
+            _context.TournamentAdmins.Add(new TournamentAdmin
+            {
+                TournamentId = tournament.Id,
+                UserId = userId,
+                AddedByUserId = userId,
+                AddedAt = DateTime.UtcNow
+            });
+
+            await _context.SaveChangesAsync();
+
             return new TournamentResponseDTO
             {
                 IsSuccess = true,
@@ -257,6 +268,28 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await transaction.CommitAsync();
 
             return new TournamentResponseDTO { IsSuccess = true, Message = "Tournament deleted successfully" };
+        }
+
+        public async Task<TournamentListResponseDTO> GetManagedAsync(string userId, bool isMainAdmin)
+        {
+            var query = _context.Tournaments.AsNoTracking().AsQueryable();
+
+            if (!isMainAdmin)
+            {
+                query = query.Where(t =>
+                    _context.TournamentAdmins.Any(a => a.TournamentId == t.Id && a.UserId == userId));
+            }
+
+            var rows = await query
+                .OrderByDescending(t => t.RegistrationOpenAt)
+                .Select(t => new { Tournament = t, TeamCount = t.Teams.Count })
+                .ToListAsync();
+
+            return new TournamentListResponseDTO
+            {
+                IsSuccess = true,
+                Tournaments = rows.Select(r => ToDTO(r.Tournament, r.TeamCount)).ToList()
+            };
         }
 
         private static bool IsRegistrationOpen(Tournament tournament)

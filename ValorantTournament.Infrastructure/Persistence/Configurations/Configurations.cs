@@ -306,4 +306,32 @@ namespace ValorantTournament.Infrastructure.Persistence
              .OnDelete(DeleteBehavior.Restrict);
         }
     }
+
+    public class TournamentAdminConfiguration : IEntityTypeConfiguration<TournamentAdmin>
+    {
+        public void Configure(EntityTypeBuilder<TournamentAdmin> b)
+        {
+            // One row per person per tournament: this is the whole uniqueness rule.
+            b.HasKey(x => new { x.TournamentId, x.UserId });
+
+            // A deleted tournament takes its admin rows with it; nothing else cascades.
+            b.HasOne<Tournament>()
+             .WithMany()
+             .HasForeignKey(x => x.TournamentId)
+             .OnDelete(DeleteBehavior.Cascade);
+
+            // Both user FKs are Restrict, like every other user FK in this file: SQL Server
+            // refuses a cascade that reaches AspNetUsers from two directions.
+            b.HasOne<AppUser>()
+             .WithMany()
+             .HasForeignKey(x => x.UserId)
+             .OnDelete(DeleteBehavior.Restrict);
+
+            b.HasOne<AppUser>()
+             .WithMany()
+             .HasForeignKey(x => x.AddedByUserId)
+             .OnDelete(DeleteBehavior.Restrict);
+        }
+    }
+
 }

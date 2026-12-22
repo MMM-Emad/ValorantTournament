@@ -1,0 +1,37 @@
+﻿using ValorantTournament.Application.DTOs.TournamentDTOs;
+
+namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
+{
+    // What a route id points at, so the authorization filter knows which table to read
+    // before it can name the tournament.
+    public enum TournamentScope
+    {
+        Tournament = 0,
+        Match = 1,
+        Round = 2,
+        Team = 3
+    }
+
+    // The one place that answers "may this user run this tournament".
+    public interface ITournamentAdminService
+    {
+        // The Admin role claim: today's admin, now called a main admin.
+        Task<bool> IsMainAdminAsync(string? userId);
+
+        // A row in TournamentAdmins for this tournament, and nothing else.
+        Task<bool> IsTournamentAdminAsync(int tournamentId, string? userId);
+
+        // Main admin, or a row for this tournament. This is the rule every
+        // tournament-scoped endpoint goes through.
+        Task<bool> CanManageAsync(int tournamentId, string? userId);
+        Task<bool> CanManageMatchAsync(int matchId, string? userId);
+        Task<bool> CanManageTeamAsync(int teamId, string? userId);
+
+        // Turns the id of a match, a round or a team into the tournament it belongs to.
+        Task<int?> ResolveTournamentIdAsync(TournamentScope scope, int id);
+
+        Task<TournamentAdminListResponseDTO> ListAsync(int tournamentId);
+        Task<TournamentAdminResponseDTO> AddAsync(int tournamentId, string email, string addedByUserId);
+        Task<TournamentAdminResponseDTO> RemoveAsync(int tournamentId, string userId);
+    }
+}

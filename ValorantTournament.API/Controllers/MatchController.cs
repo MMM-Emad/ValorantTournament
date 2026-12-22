@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
+using ValorantTournament.API.Authorization;
 using ValorantTournament.Application.DTOs.MatchDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Application.Wrappers;
@@ -15,10 +16,12 @@ namespace ValorantTournament.API.Controllers
     public class MatchController : ControllerBase
     {
         private readonly IMatchService _matchService;
+        private readonly ITournamentAdminService _tournamentAdmins;
 
-        public MatchController(IMatchService matchService)
+        public MatchController(IMatchService matchService, ITournamentAdminService tournamentAdmins)
         {
             _matchService = matchService;
+            _tournamentAdmins = tournamentAdmins;
         }
 
         [HttpGet("tournament/{tournamentId:int}")]
@@ -32,7 +35,8 @@ namespace ValorantTournament.API.Controllers
         [HttpGet("{id:int}")]
         public async Task<IActionResult> GetById(int id)
         {
-            var result = await _matchService.GetByIdAsync(id, User.IsInRole("Admin"));
+            var canManage = await _tournamentAdmins.CanManageMatchAsync(id, CurrentUserId);
+            var result = await _matchService.GetByIdAsync(id, canManage);
 
             if (!result.IsSuccess)
             {
@@ -44,7 +48,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
-        [Authorize(Roles = "Admin")]
+        [RequireTournamentAdmin(TournamentScope.Match)]
         [HttpPatch("{id:int}/time")]
         public async Task<IActionResult> SetTime(int id, [FromBody] SetMatchTimeDTO setMatchTimeDTO)
         {
@@ -62,7 +66,7 @@ namespace ValorantTournament.API.Controllers
 
         // The admin approves each map by entering its score.The series decides itself once a
         // side reaches the maps it needs: no opponent confirmation.
-        [Authorize(Roles = "Admin")]
+        [RequireTournamentAdmin(TournamentScope.Match)]
         [HttpPost("{id:int}/maps/{mapNumber:int}/result")]
         public async Task<IActionResult> EnterMapResult(int id, int mapNumber, [FromBody] EnterMapResultDTO enterMapResultDTO)
         {
@@ -78,7 +82,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
-        [Authorize(Roles = "Admin")]
+        [RequireTournamentAdmin(TournamentScope.Match)]
         [HttpPost("{id:int}/forfeit")]
         public async Task<IActionResult> Forfeit(int id, [FromBody] ForfeitMatchDTO forfeitMatchDTO)
         {
@@ -94,7 +98,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
-        [Authorize(Roles = "Admin")]
+        [RequireTournamentAdmin(TournamentScope.Match)]
         [HttpPost("{id:int}/result/revert")]
         public async Task<IActionResult> RevertResult(int id, [FromBody] RevertMatchDTO revertMatchDTO)
         {
@@ -110,7 +114,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
-        [Authorize(Roles = "Admin")]
+        [RequireTournamentAdmin(TournamentScope.Match)]
         [HttpGet("{id:int}/result-log")]
         public async Task<IActionResult> GetResultLog(int id)
         {

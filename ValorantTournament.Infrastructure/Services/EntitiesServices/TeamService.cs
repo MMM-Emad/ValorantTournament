@@ -115,6 +115,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (await _context.TeamMembers.AnyAsync(m => m.TournamentId == tournament.Id && m.UserId == userId))
                 return new TeamResponseDTO { Message = "You are already in a team for this tournament!" };
 
+            if (await _context.TournamentAdmins.AnyAsync(a => a.TournamentId == tournament.Id && a.UserId == userId))
+                return new TeamResponseDTO { Message = "You run this tournament, so you cannot play in it!" };
+
             var team = new Team
             {
                 TournamentId = tournament.Id,
@@ -186,14 +189,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<TeamResponseDTO> DeleteAsync(int id, string userId, bool isAdmin)
+        public async Task<TeamResponseDTO> DeleteAsync(int id, string userId, bool canManage)
         {
             var team = await LoadTeamAsync(id);
 
             if (team is null)
                 return new TeamResponseDTO { Message = "Team not found!" };
 
-            if (!isAdmin && team.CaptainUserId != userId)
+            // canManage is a main admin, or a tournament admin of this team's tournament.
+            if (!canManage && team.CaptainUserId != userId)
                 return new TeamResponseDTO { Message = "Only the captain or an admin can remove the team!" };
 
             if (team.Status == TeamStatus.Withdrawn)
@@ -366,6 +370,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (await _context.TeamMembers.AnyAsync(m => m.TournamentId == team.TournamentId && m.UserId == userId))
                 return new InviteResponseDTO { Message = "You are already in a team for this tournament!" };
+
+            if (await _context.TournamentAdmins.AnyAsync(a => a.TournamentId == team.TournamentId && a.UserId == userId))
+                return new InviteResponseDTO { Message = "You run this tournament, so you cannot play in it!" };
 
             _context.TeamMembers.Add(new TeamMember
             {
@@ -637,6 +644,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.Members.Any(m => m.UserId == userId)
                 || await _context.TeamMembers.AnyAsync(m => m.TournamentId == team.TournamentId && m.UserId == userId))
                 return new TeamResponseDTO { Message = "You are already in a team for this tournament!" };
+
+            if (await _context.TournamentAdmins.AnyAsync(a => a.TournamentId == team.TournamentId && a.UserId == userId))
+                return new TeamResponseDTO { Message = "You run this tournament, so you cannot play in it!" };
 
             if (team.Members.Count >= MaxTeamSize)
                 return new TeamResponseDTO { Message = "This team is already full!" };

@@ -692,6 +692,30 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.ToTable("Tournaments");
                 });
 
+            modelBuilder.Entity("ValorantTournament.Domain.Entites.TournamentAdmin", b =>
+                {
+                    b.Property<int>("TournamentId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("UserId")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<DateTime>("AddedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("AddedByUserId")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("TournamentId", "UserId");
+
+                    b.HasIndex("AddedByUserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("TournamentAdmins");
+                });
+
             modelBuilder.Entity("ValorantTournament.Domain.Entites.VetoSession", b =>
                 {
                     b.Property<int>("Id")
@@ -1128,6 +1152,27 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasOne("ValorantTournament.Infrastructure.Persistence.AppUser", null)
                         .WithMany()
                         .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ValorantTournament.Domain.Entites.TournamentAdmin", b =>
+                {
+                    b.HasOne("ValorantTournament.Infrastructure.Persistence.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("AddedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ValorantTournament.Domain.Entites.Tournament", null)
+                        .WithMany()
+                        .HasForeignKey("TournamentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("ValorantTournament.Infrastructure.Persistence.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

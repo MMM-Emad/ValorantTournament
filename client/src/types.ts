@@ -80,6 +80,27 @@ export type TournamentList = {
   tournaments: Tournament[]
 }
 
+export type TournamentAdmin = {
+  userId: string
+  userName: string
+  email: string
+  addedByUserId: string
+  addedByName: string
+  addedAt: string
+}
+
+export type TournamentAdminList = {
+  isSuccess: boolean
+  message: string | null
+  admins: TournamentAdmin[]
+}
+
+export type TournamentAdminResult = {
+  isSuccess: boolean
+  message: string | null
+  admin: TournamentAdmin | null
+}
+
 export type TournamentResult = {
   isSuccess: boolean
   message: string | null

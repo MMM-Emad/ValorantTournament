@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Chip } from './ui'
 import { setRoundTime } from '../api/bracket'
-import { session } from '../lib/session'
+import { useAdminScope } from '../lib/adminScope'
 import type { Bracket, BracketRound, Match } from '../types'
 
 const toLocalInput = (value: string | null) => {
