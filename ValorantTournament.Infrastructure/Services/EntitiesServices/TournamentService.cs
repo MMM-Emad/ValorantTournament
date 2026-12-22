@@ -157,11 +157,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (!Enum.TryParse<TournamentStatus>(updateTournamentStatusDTO.Status.Trim(), true, out var status))
                 return new TournamentResponseDTO { Message = "Unknown tournament status!" };
 
-            if (tournament.Status == TournamentStatus.Finished && status != TournamentStatus.Finished)
-                return new TournamentResponseDTO { Message = "A finished tournament cannot be reopened!" };
-
+            // Reopening is allowed: a Finished tournament can be brought back after a correction.
             tournament.Status = status;
-            await _context.SaveChangesAsync();
 
             var teamCount = await _context.Teams.CountAsync(t => t.TournamentId == tournament.Id);
 
@@ -230,8 +227,33 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (tournament.Status == TournamentStatus.Running)
                 return new TournamentResponseDTO { Message = "A running tournament cannot be deleted!" };
 
+            // Matches point at their rounds and at each other with Restrict FKs, so a drawn
+            // bracket has to come apart first, the same way a redraw does it.
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
+            var matches = await _context.Matches
+                .Where(m => m.TournamentId == id)
+                .ToListAsync();
+
+            if (matches.Count > 0)
+            {
+                foreach (var match in matches)
+                {
+                    match.NextMatchId = null;
+                    match.LoserNextMatchId = null;
+                }
+
+                await _context.SaveChangesAsync();
+
+                _context.Matches.RemoveRange(matches);
+                _context.Rounds.RemoveRange(await _context.Rounds.Where(r => r.TournamentId == id).ToListAsync());
+                await _context.SaveChangesAsync();
+            }
+
             _context.Tournaments.Remove(tournament);
             await _context.SaveChangesAsync();
+
+            await transaction.CommitAsync();
 
             return new TournamentResponseDTO { IsSuccess = true, Message = "Tournament deleted successfully" };
         }

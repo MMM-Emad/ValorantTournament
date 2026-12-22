@@ -346,6 +346,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             });
 
             await _context.SaveChangesAsync();
+            // Taking a team back out can leave a bye behind, so the bracket is recomputed.
+            await BracketResolver.ResolveAsync(_context, match.TournamentId, adminUserId);
             await SyncTournamentStatusAsync(match.TournamentId);
 
             return await GetByIdAsync(matchId, true);
@@ -417,7 +419,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 return;
             }
 
-            if (tournament.Status == TournamentStatus.Registration)
+            // Reverting a result after the last match closed the tournament has to bring it back,
+            // otherwise it stays Finished with the bracket open again.
+            if (tournament.Status is TournamentStatus.Registration or TournamentStatus.Finished)
             {
                 tournament.Status = TournamentStatus.Running;
                 await _context.SaveChangesAsync();

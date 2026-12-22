@@ -77,6 +77,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (tournament.Status == TournamentStatus.Finished)
                 return new BracketResponseDTO { IsSuccess = false, Message = "This tournament is already finished." };
 
+            // The draw only happens after registration closes. Drawing while it is still open
+            // leaves teams that register afterwards with no place in the bracket.
+            var now = DateTime.UtcNow;
+
+            if (tournament.Status == TournamentStatus.Registration &&
+                now >= tournament.RegistrationOpenAt &&
+                now <= tournament.RegistrationCloseAt)
+                return new BracketResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "Close registration before drawing the bracket."
+                };
+
+
             if (tournament.BracketPublishedAt is not null)
               return new BracketResponseDTO
               {

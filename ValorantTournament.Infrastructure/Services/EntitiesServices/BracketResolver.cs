@@ -26,7 +26,31 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         {
             var target = await context.Matches.FirstOrDefaultAsync(m => m.Id == matchId);
             if (target is null) return;
-            if (target.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit) return;
+
+            // A played match cannot be unwound from here; its own result has to be reverted first.
+            if (target.Status is MatchStatus.Done or MatchStatus.Forfeit) return;
+
+            // A bye means this team walked through on its own. Undo the bye and take the team
+            // back out of the match it was pushed into, so the bracket can be recomputed.
+            if (target.Status == MatchStatus.Bye)
+            {
+                if (target.TeamAId != teamId && target.TeamBId != teamId) return;
+
+                var advanced = target.WinnerTeamId;
+
+                if (target.TeamAId == teamId) target.TeamAId = null;
+                else target.TeamBId = null;
+
+                target.Status = MatchStatus.Scheduled;
+                target.WinnerTeamId = null;
+                target.ConfirmedAt = null;
+
+                if (advanced is not null && target.NextMatchId is not null)
+                    await RemoveTeamAsync(context, target.NextMatchId.Value, advanced.Value);
+
+                return;
+            }
+
 
             if (target.TeamAId == teamId) target.TeamAId = null;
             else if (target.TeamBId == teamId) target.TeamBId = null;
