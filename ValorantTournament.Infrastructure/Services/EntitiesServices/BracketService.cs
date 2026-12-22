@@ -104,6 +104,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         Message = "A match has already been played, so the bracket can no longer be redrawn."
                     };
 
+                // Matches point at their rounds with a Restrict FK, and at each other, so the
+                // links are cleared first, then the matches, then the rounds.
+                var existingMatches = await _context.Matches
+                    .Where(m => m.TournamentId == tournamentId)
+                    .ToListAsync();
+
+                foreach (var match in existingMatches)
+                {
+                    match.NextMatchId = null;
+                    match.LoserNextMatchId = null;
+                }
+
+                await _context.SaveChangesAsync();
+
+                _context.Matches.RemoveRange(existingMatches);
                 _context.Rounds.RemoveRange(existingRounds);
                 await _context.SaveChangesAsync();
             }
@@ -262,7 +277,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 var finalRound = new Round
                 {
                     TournamentId = tournamentId,
-                    RoundNumber = 1,
+                    RoundNumber = upperRoundCount + 1,
                     IsLowerBracket = false,
                     Name = "Grand Final",
                     BestOf = 5

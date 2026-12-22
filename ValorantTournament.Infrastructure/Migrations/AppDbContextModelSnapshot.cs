@@ -483,7 +483,7 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("TournamentId", "RoundNumber")
+                    b.HasIndex("TournamentId", "IsLowerBracket", "RoundNumber")
                         .IsUnique();
 
                     b.ToTable("Rounds");

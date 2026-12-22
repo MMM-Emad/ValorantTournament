@@ -1,4 +1,5 @@
 ﻿using Microsoft.OpenApi;
+using ValorantTournament.API.Json;
 using ValorantTournament.API.Middleware;
 using ValorantTournament.API.Hubs;
 using ValorantTournament.API.RateLimiting;
@@ -25,7 +26,14 @@ namespace ValorantTournament.API
                 });
             });
 
-            builder.Services.AddControllers();
+            builder.Services.AddControllers()
+                .AddJsonOptions(options =>
+                 {
+                     // Every date is stored in UTC but EF hands it back with no offset, which the
+                     // browser would read as local time. These write the Z and read it back as UTC.
+                     options.JsonSerializerOptions.Converters.Add(new UtcDateTimeConverter());
+                     options.JsonSerializerOptions.Converters.Add(new NullableUtcDateTimeConverter());
+                 });
             builder.Services.AddSignalR();
 
             // Global per-IP limiter plus the named policies the controllers opt into.

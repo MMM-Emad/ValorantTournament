@@ -109,7 +109,7 @@ namespace ValorantTournament.Infrastructure.Persistence
     {
         public void Configure(EntityTypeBuilder<Round> b)
         {
-            b.HasIndex(x => new { x.TournamentId, x.RoundNumber }).IsUnique();
+            b.HasIndex(x => new { x.TournamentId, x.IsLowerBracket, x.RoundNumber }).IsUnique();
 
             b.HasOne(x => x.Tournament)
              .WithMany(t => t.Rounds)
