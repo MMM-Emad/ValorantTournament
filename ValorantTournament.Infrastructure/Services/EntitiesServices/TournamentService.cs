@@ -159,6 +159,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             // Reopening is allowed: a Finished tournament can be brought back after a correction.
             tournament.Status = status;
+            await _context.SaveChangesAsync();
 
             var teamCount = await _context.Teams.CountAsync(t => t.TournamentId == tournament.Id);
 
