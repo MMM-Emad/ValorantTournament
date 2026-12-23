@@ -391,7 +391,8 @@ export default function MatchPage() {
                     void submitChat()
                   }
                 }}
-                placeholder="Party code, map result..."
+                placeholder={played ? 'This match is over.' : 'Party code, map result...'}
+                disabled={played}
                 className="min-w-0 flex-1 border border-line bg-ink px-3 py-2 text-sm outline-none placeholder:text-val-muted/60 focus:border-val-red"
               />
               <label className="cursor-pointer border border-line px-3 py-2 text-[12px] uppercase tracking-[0.16em] text-val-muted hover:text-val-white">
@@ -403,7 +404,7 @@ export default function MatchPage() {
                   onChange={(e) => setChatFile(e.target.files?.[0] ?? null)}
                 />
               </label>
-              <Button size="sm" disabled={chatBusy || (!chatBody.trim() && !chatFile)} onClick={() => void submitChat()}>
+              <Button size="sm" disabled={played || chatBusy || (!chatBody.trim() && !chatFile)} onClick={() => void submitChat()}>
                 Send
               </Button>
             </div>

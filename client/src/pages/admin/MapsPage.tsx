@@ -51,6 +51,14 @@ function MapCard({ map }: { map: MapDTO }) {
           {map.isActive ? 'Turn off' : 'Turn on'}
         </button>
       </div>
+
+      {/* The API refuses an eighth active map, and without this line the card
+          simply did nothing when it happened. */}
+      {mutation.isError && (
+        <p className="border-t border-line px-4 py-2 text-[12px] text-val-red">
+          {errorMessage(mutation.error)}
+        </p>
+      )}
     </div>
   )
 }
