@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Text;
 using ValorantTournament.Domain.Enums;
 
@@ -28,5 +29,11 @@ namespace ValorantTournament.Domain.Entites
         public DateTime? CompletedAt { get; set; }
 
         public List<VetoStep> Steps { get; set; } = new List<VetoStep>();
+
+        // Every step action writes this row, so one token covers the whole veto: two actors on the
+        // same step cannot both pass the step-number check and have the later one silently replace
+        // the earlier ban or pick.
+        [Timestamp]
+        public byte[] RowVersion { get; set; } = Array.Empty<byte>();
     }
 }

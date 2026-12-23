@@ -272,7 +272,35 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 }
             }
 
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                // Two requests reached the last step at once and both tried to add the decider step,
+                // so the second hits the unique index on (session, step number). Its work is not
+                // needed: the first one already advanced the veto. Report where the veto stands now
+                // instead of a 500 for an action that, from the caller's side, did happen.
+                var current = await _context.VetoSessions
+                    .AsNoTracking()
+                    .Include(s => s.Steps)
+                    .FirstOrDefaultAsync(s => s.MatchId == matchId);
+
+                if (current is null)
+                    return new VetoResponseDTO
+                    {
+                        IsSuccess = false,
+                        Message = "The veto changed while this was saving. Reload the page."
+                    };
+
+                return new VetoResponseDTO
+                {
+                    IsSuccess = true,
+                    Message = "The veto was already advanced. This is where it stands now.",
+                    Veto = await BuildDTOAsync(current, match)
+                };
+            }
 
             return new VetoResponseDTO
             {
