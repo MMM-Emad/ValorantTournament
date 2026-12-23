@@ -16,6 +16,27 @@ namespace ValorantTournament.API.Middleware
             _logger = logger;
         }
 
+        // The entity in the failed write is the most useful thing we know: it tells the person
+        // whether the match, the veto or the team moved under them, and what to reload.
+        private static string ConcurrencyMessage(DbUpdateConcurrencyException exception)
+        {
+            var entity = exception.Entries
+                .Select(entry => entry.Metadata.ClrType.Name)
+                .FirstOrDefault();
+
+            return entity switch
+            {
+                "Match" or "MatchMap" =>
+                    "Another admin changed this match while your entry was saving. Reload the match to see the current state, then enter the result again.",
+                "VetoSession" or "VetoStep" =>
+                    "Someone else acted on this veto step at the same time. Reload the veto to see the current step.",
+                "Team" or "TeamMember" =>
+                    "Someone else changed this team at the same time. Reload the page and try again.",
+                _ =>
+                    "Someone else changed this at the same time. Reload the page and try again."
+            };
+        }
+
         public async Task InvokeAsync(HttpContext context)
         {
             try
@@ -30,9 +51,10 @@ namespace ValorantTournament.API.Middleware
                     ConflictException => (HttpStatusCode.Conflict, ex.Message),
 
                     // A RowVersion clash: somebody changed the same row between our read and our
-                    // write. Telling them to reload is the honest answer, and the retry is theirs.
-                    DbUpdateConcurrencyException => (HttpStatusCode.Conflict,
-                        "Someone else changed this at the same time. Reload the page and try again."),
+                    // write. The message names the thing that moved, because "someone else changed
+                    // this" on a score entry reads as if the score was wrong.
+                    DbUpdateConcurrencyException concurrency => (HttpStatusCode.Conflict,
+                        ConcurrencyMessage(concurrency)),
                     BadRequestException => (HttpStatusCode.BadRequest, ex.Message),
                     ForbiddenException => (HttpStatusCode.Forbidden, ex.Message),
                     UnauthorizedException => (HttpStatusCode.Unauthorized, ex.Message),
