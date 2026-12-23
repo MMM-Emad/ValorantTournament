@@ -343,7 +343,10 @@ export default function TeamPage() {
                     Leave team
                   </Button>
                 )}
-                {isCaptain && team.status === 'Registered' && (
+                {isCaptain &&
+                  team.status === 'Registered' &&
+                  !rosterOpen &&
+                  team.tournamentStatus !== 'Finished' && (
                   <Button
                     size="sm"
                     variant="ghost"

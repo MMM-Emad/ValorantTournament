@@ -231,6 +231,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.Status == TeamStatus.Withdrawn)
                 return new TeamResponseDTO { Message = "This team has already withdrawn!" };
 
+            // Deleting a team whose withdrawal is waiting would bypass the admin's
+            // decision entirely. The decision is the way out, for the admin too.
+            if (team.Status == TeamStatus.WithdrawalRequested)
+                return new TeamResponseDTO { Message = "This team has a withdrawal waiting. Approve or reject it instead of deleting the team." };
+
             // A team that is in the bracket cannot be deleted: the matches point at it with a
             // Restrict foreign key, so the delete would come back as a 500 halfway through.
             // Withdrawing is the way out for a team that has already been drawn.
@@ -589,6 +594,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.Status != TeamStatus.Registered)
                 return new TeamResponseDTO { Message = "Only a registered team can withdraw." };
 
+            if (team.Tournament.Status == TournamentStatus.Finished)
+                return new TeamResponseDTO { Message = "This tournament is already finished." };
+
+            // Withdrawal is the way out once the entry list is frozen. While registration
+            // is still open the captain can simply delete the team, and letting a request
+            // sit pending through the open window is what allowed the roster to drop
+            // below five underneath it.
+            if (IsRegistrationOpen(team.Tournament))
+                return new TeamResponseDTO { Message = "Registration is still open, so delete the team instead of withdrawing." };
+
             team.Status = TeamStatus.WithdrawalRequested;
             team.WithdrawalRequestedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
@@ -648,7 +663,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.Status != TeamStatus.WithdrawalRequested)
                 return new TeamResponseDTO { Message = "This team has no withdrawal waiting." };
 
-            team.Status = TeamStatus.Registered;
+            // Back to whatever the roster actually supports, not blindly to Registered:
+            // a team that dropped below five while the request was waiting is incomplete,
+            // and calling it registered would put a short roster in the draw.
+            team.Status = team.Members.Count >= MinTeamSize
+                ? TeamStatus.Registered
+                : TeamStatus.Incomplete;
             team.WithdrawalRequestedAt = null;
             await _context.SaveChangesAsync();
 
@@ -657,7 +677,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return new TeamResponseDTO
             {
                 IsSuccess = true,
-                Message = "Withdrawal rejected. The team stays in.",
+                Message = team.Status == TeamStatus.Registered
+                    ? "Withdrawal rejected. The team stays in."
+                    : "Withdrawal rejected, but the roster is below five, so the team is incomplete.",
                 Team = ToDTO(team, users)
             };
         }

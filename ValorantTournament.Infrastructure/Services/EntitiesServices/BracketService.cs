@@ -98,6 +98,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                   Message = "The bracket is published, so it can no longer be redrawn."
               };
 
+            // A team waiting on a withdrawal decision is not Registered, so the draw would
+            // leave it out — and if the admin then rejects the withdrawal, it is Registered
+            // again with no place in the bracket and no way to get one.
+            var pendingWithdrawal = await _context.Teams.AnyAsync(t =>
+                t.TournamentId == tournamentId && t.Status == TeamStatus.WithdrawalRequested);
+
+            if (pendingWithdrawal)
+                return new BracketResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "A withdrawal is waiting for a decision. Approve or reject it before drawing the bracket."
+                };
+
             var teamIds = await _context.Teams
                 .Where(t => t.TournamentId == tournamentId && t.Status == TeamStatus.Registered)
                 .Select(t => t.Id)
@@ -124,15 +137,41 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 if (!generateBracketDTO.Regenerate)
                     return new BracketResponseDTO { IsSuccess = false, Message = "The bracket has already been generated." };
 
-                var anyPlayed = await _context.Matches.AnyAsync(m =>
-                    m.TournamentId == tournamentId &&
-                    (m.Status == MatchStatus.Done || m.Status == MatchStatus.Forfeit));
+                // Redrawing deletes every match, so anything a match already holds goes
+                // with it. A finished match was the only thing checked, which let a redraw
+                // silently wipe an entered map result in an unfinished series, a completed
+                // veto, the match chat with its result screenshots, and the result history.
+                var matchIds = await _context.Matches
+                    .Where(m => m.TournamentId == tournamentId)
+                    .Select(m => m.Id)
+                    .ToListAsync();
 
-                if (anyPlayed)
+                var atRisk = new List<string>();
+
+                if (await _context.Matches.AnyAsync(m =>
+                        m.TournamentId == tournamentId &&
+                        (m.Status == MatchStatus.Done || m.Status == MatchStatus.Forfeit)))
+                    atRisk.Add("played matches");
+
+                if (await _context.MatchMaps.AnyAsync(m =>
+                        matchIds.Contains(m.MatchId) && m.ResultEnteredAt != null))
+                    atRisk.Add("entered map results");
+
+                if (await _context.VetoSessions.AnyAsync(s => matchIds.Contains(s.MatchId)))
+                    atRisk.Add("map vetoes");
+
+                if (await _context.MatchRooms.AnyAsync(r =>
+                        matchIds.Contains(r.MatchId) && r.Messages.Any()))
+                    atRisk.Add("match chat");
+
+                if (await _context.MatchResultLogs.AnyAsync(l => matchIds.Contains(l.MatchId)))
+                    atRisk.Add("result history");
+
+                if (atRisk.Count > 0)
                     return new BracketResponseDTO
                     {
                         IsSuccess = false,
-                        Message = "A match has already been played, so the bracket can no longer be redrawn."
+                        Message = $"Redrawing would delete {string.Join(", ", atRisk)}, so the bracket can no longer be redrawn."
                     };
 
                 // Matches point at their rounds with a Restrict FK, and at each other, so the
