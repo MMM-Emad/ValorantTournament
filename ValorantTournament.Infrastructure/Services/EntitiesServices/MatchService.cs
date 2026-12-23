@@ -123,6 +123,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var match = await _context.Matches
                 .Include(m => m.Round)
                 .Include(m => m.Maps)
+                .Include(m => m.Tournament)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
 
             if (match is null)
@@ -130,6 +131,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (match.Status == MatchStatus.Bye)
                 return new MatchResponseDTO { IsSuccess = false, Message = "This match is a bye, there is nothing to play." };
+
+            // Results only exist once the draw is announced. Before that the
+            // bracket is still the admin's draft and can be redrawn away.
+            if (match.Tournament?.BracketPublishedAt is null)
+                return new MatchResponseDTO { IsSuccess = false, Message = "Publish the bracket before entering results." };
+
 
             if (match.TeamAId is null || match.TeamBId is null)
                 return new MatchResponseDTO { IsSuccess = false, Message = "Both teams must be known before a result can be entered." };
@@ -279,6 +286,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var match = await _context.Matches
                 .Include(m => m.Round)
                 .Include(m => m.Maps)
+                .Include(m => m.Tournament)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
 
             if (match is null)
@@ -286,6 +294,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (match.Status == MatchStatus.Bye)
                 return new MatchResponseDTO { IsSuccess = false, Message = "This match is a bye, there is nothing to forfeit." };
+
+            // Results only exist once the draw is announced. Before that the
+            // bracket is still the admin's draft and can be redrawn away.
+            if (match.Tournament?.BracketPublishedAt is null)
+                return new MatchResponseDTO { IsSuccess = false, Message = "Publish the bracket before entering results." };
+
 
             if (match.TeamAId is null || match.TeamBId is null)
                 return new MatchResponseDTO { IsSuccess = false, Message = "Both teams must be known before a forfeit can be given." };

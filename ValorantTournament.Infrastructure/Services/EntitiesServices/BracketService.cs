@@ -479,6 +479,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 return new BracketResponseDTO { IsSuccess = false, Message = "Draw the bracket before publishing it." };
 
             tournament.BracketPublishedAt = DateTime.UtcNow;
+
+            // Publishing is the moment play starts. Without this the tournament
+            // still says Registration while matches are being played, until the
+            // first result happens to sync it.
+            if (tournament.Status is TournamentStatus.Draft or TournamentStatus.Registration)
+                tournament.Status = TournamentStatus.Running;
+
             await _context.SaveChangesAsync();
 
             var published = await GetAsync(tournamentId, isAdmin: true);
