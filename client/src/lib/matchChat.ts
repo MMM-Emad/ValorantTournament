@@ -2,6 +2,7 @@
 import type { HubConnection } from '@microsoft/signalr'
 import { CHAT_HUB_URL } from '../api/chat'
 import { tokenStore } from './session'
+import { refreshAccessToken } from './api'
 import type { ChatMessage } from '../types'
 
 export type MatchRoomStatus = 'connecting' | 'live' | 'reconnecting' | 'offline'
@@ -19,7 +20,13 @@ export async function connectMatchRoom(
   handlers: MatchRoomHandlers,
 ): Promise<HubConnection> {
   const connection = new HubConnectionBuilder()
-    .withUrl(CHAT_HUB_URL, { accessTokenFactory: () => tokenStore.get() ?? '' })
+    .withUrl(CHAT_HUB_URL, {
+      // Refresh before every (re)connect: a page open past the access token's
+      // ten minutes would otherwise reconnect with an expired token, fail all
+      // four automatic retries, and stay offline until a reload.
+      accessTokenFactory: async () =>
+        (await refreshAccessToken()) ?? tokenStore.get() ?? '',
+    })
     .withAutomaticReconnect()
     .configureLogging(LogLevel.Warning)
     .build()
