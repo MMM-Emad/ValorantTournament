@@ -15,6 +15,7 @@ using ValorantTournament.Application.DTOs.AuthDTOs.RegisterDTOs;
 using ValorantTournament.Application.Exceptions;
 using ValorantTournament.Application.Interfaces.AuthenticationInterfaces;
 using ValorantTournament.Application.Interfaces.EmailVerficaionInterfaces;
+using ValorantTournament.Domain.Entites;
 using ValorantTournament.Infrastructure.Persistence;
 using ValorantTournament.Infrastructure.Services.EmailVerficationServices;
 using ValorantTournament.Infrastructure.Settings;
@@ -295,6 +296,19 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // the person resetting the password is trying to close.
             foreach (var activeToken in user.RefreshTokens.Where(t => t.IsActive))
                 activeToken.RevokedOn = DateTime.UtcNow;
+
+            // A reset changes the account like anything else, and the trail is what
+            // settles a dispute later: without this row, the change most likely to be
+            // somebody else's doing left no trace on the page. An event with no values,
+            // exactly like a change made from the profile page.
+            _context.UserProfileChangeLogs.Add(new UserProfileChangeLog
+            {
+                UserId = user.Id,
+                Field = "Password",
+                OldValue = null,
+                NewValue = null,
+                CreatedAt = DateTime.UtcNow
+            });
 
             response.IsAuthenticated = true;
             response.Message = "Password has been reset successfully. You can now log in.";
