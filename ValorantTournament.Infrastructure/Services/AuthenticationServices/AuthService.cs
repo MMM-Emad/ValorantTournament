@@ -57,7 +57,12 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             if (await _userManager.Users.AnyAsync(u => u.DiscordId == registerDTO.DiscordId))
                 return new RegisterResponseDTO { Message = "This Discord ID is already registered!" };
 
-            bool validRiotId = registerDTO.RiotId.Contains("#") && registerDTO.RiotId.Split("#").Length == 2 && registerDTO.RiotId.Split("#")[1].Length > 2;
+            // "#1234" passed the old check: it contains a hash and the tag is long enough,
+            // but the name in front is empty, so the account had no Riot name at all.
+            var riotParts = registerDTO.RiotId.Split('#');
+            bool validRiotId = riotParts.Length == 2
+                && riotParts[0].Trim().Length > 0
+                && riotParts[1].Length > 2;
             if(!validRiotId)
                 return new RegisterResponseDTO { Message = "Invalid Riot ID format! It should be in the format 'Username#1234'." };
 
@@ -313,6 +318,34 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             if (await _userManager.FindByEmailAsync(addAdminDTO.Email) is not null)
             {
                 response.Message = "Email is already registered!";
+                return response;
+            }
+
+            // The same rules the register endpoint enforces. Without them a duplicate
+            // username or Riot ID failed on the unique index and the caller only heard
+            // "something went wrong", with nothing to act on.
+            if (await _userManager.Users.AnyAsync(u => u.UserName == addAdminDTO.UserName))
+            {
+                response.Message = "This username is already registered!";
+                return response;
+            }
+
+            if (await _userManager.Users.AnyAsync(u => u.DiscordId == addAdminDTO.DiscordId))
+            {
+                response.Message = "This Discord ID is already registered!";
+                return response;
+            }
+
+            var adminRiotParts = addAdminDTO.RiotId.Split('#');
+            if (adminRiotParts.Length != 2 || adminRiotParts[0].Trim().Length == 0 || adminRiotParts[1].Length <= 2)
+            {
+                response.Message = "Invalid Riot ID format! It should be in the format 'Username#1234'.";
+                return response;
+            }
+
+            if (await _userManager.Users.AnyAsync(u => u.RiotId == addAdminDTO.RiotId))
+            {
+                response.Message = "This Riot ID is already registered!";
                 return response;
             }
 

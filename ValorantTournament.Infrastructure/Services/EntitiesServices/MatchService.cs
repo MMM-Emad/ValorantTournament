@@ -390,6 +390,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Message = "Both teams withdrew from this match, so there is no result to revert."
                 };
 
+            // A forfeit caused by a withdrawal is not the admin's to undo: the team is
+            // still out, so the bracket pass at the end of this method would forfeit the
+            // match straight back and write another log entry, leaving the admin with a
+            // revert that silently did nothing. Restoring the team is the way back.
+            var teamWithdrew = await _context.Teams.AnyAsync(t =>
+                t.TournamentId == match.TournamentId
+                && t.Status == TeamStatus.Withdrawn
+                && (t.Id == match.TeamAId || t.Id == match.TeamBId));
+
+            if (teamWithdrew)
+                return new MatchResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "A team in this match has withdrawn, so the forfeit stands. Restore the team first."
+                };
+
             var lockMessage = await LockMessageAsync(match);
             if (lockMessage is not null)
                 return new MatchResponseDTO { IsSuccess = false, Message = lockMessage };

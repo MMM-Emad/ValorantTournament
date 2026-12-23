@@ -185,6 +185,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var name = updateTeamDTO.Name.Trim();
 
+            // Create refuses a name under two characters; without the same rule here a
+            // captain could rename a team to a single letter, or to nothing at all.
+            if (name.Length < 2)
+                return new TeamResponseDTO { Message = "The team name is too short!" };
+
             if (await _context.Teams.AnyAsync(t => t.TournamentId == team.TournamentId && t.Id != team.Id && t.Name == name))
                 return new TeamResponseDTO { Message = "A team with this name is already in this tournament!" };
 
