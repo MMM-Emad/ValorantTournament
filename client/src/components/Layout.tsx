@@ -196,8 +196,7 @@ export default function Layout() {
       <header className="sticky top-0 z-30 border-b border-white/10 bg-gradient-to-b from-ink-2/95 to-ink/85 shadow-[0_12px_36px_rgba(0,0,0,0.45)] backdrop-blur-xl after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-gradient-to-r after:from-transparent after:via-val-red/60 after:to-transparent">
         <div className="mx-auto flex h-20 max-w-7xl items-center gap-4 px-6 lg:gap-12">
           <Link to="/" className="flex items-baseline gap-2" onClick={() => setOpen(false)}>
-            <span className={`${wordmark} text-[26px] text-val-white`}>VALORANT</span>
-            <span className={`${wordmark} text-[26px] text-val-red [text-shadow:none]`}>5V5</span>
+            <span className={`${wordmark} text-[26px] text-val-white`}>Clutched</span>
           </Link>
 
           <nav className="hidden items-center gap-4 md:flex lg:gap-7">
@@ -272,8 +271,7 @@ export default function Layout() {
           <div className={`grid gap-10 py-14 sm:grid-cols-2 ${footerGrid}`}>
             <div>
               <div className="flex items-baseline gap-2">
-                <span className={`${wordmark} text-[22px] text-val-white`}>VALORANT</span>
-                <span className={`${wordmark} text-[22px] text-val-red [text-shadow:none]`}>5V5</span>
+                <span className={`${wordmark} text-[22px] text-val-white`}>Clutched</span>
               </div>
               <p className="mt-3 max-w-[280px] text-[13px] leading-relaxed text-val-muted">
                 Community tournaments - built by players
@@ -286,7 +284,7 @@ export default function Layout() {
           </div>
 
           <div className="flex flex-col gap-3 border-t border-white/10 py-5 text-[12px] font-bold uppercase text-val-muted/70 sm:flex-row sm:items-center sm:justify-between">
-            <p>&copy; 2026 Valorant 5v5. All rights reserved.</p>
+            <p>&copy; 2026 Clutched. All rights reserved.</p>
             <div ref={sherlockWrapRef} className="relative">
               <p>
                 Developed by{' '}

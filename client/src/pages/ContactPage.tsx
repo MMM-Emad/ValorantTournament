@@ -5,7 +5,7 @@ import { Panel, SectionTitle } from '../components/ui'
 export const CONTACT_EMAIL = 'mahmoudkhalifa.dev@gmail.com'
 export const CONTACT_WHATSAPP = '01096430056'
 
-const HOST_SUBJECT = 'Hosting a tournament - Valorant 5v5'
+const HOST_SUBJECT = 'Hosting a tournament - Clutched'
 
 export default function ContactPage() {
   const location = useLocation()
@@ -32,7 +32,7 @@ export default function ContactPage() {
           </div>
           <h3 className="mt-4 text-[22px]">Host a tournament</h3>
                     <p className="mt-3 max-w-xl text-[14px] leading-relaxed text-val-muted">
-            Run your Valorant 5v5 tournament here, with registration, teams, brackets, map veto and results all on one site.
+            Run your Clutched tournament here, with registration, teams, brackets, map veto and results all on one site.
           </p>
 
           <div className="mt-8 border-t border-line-soft pt-6">
