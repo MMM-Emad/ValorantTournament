@@ -173,14 +173,6 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
-
-        [HttpGet("test")]
-        [Authorize]
-        public async Task<IActionResult> Test()
-        {
-            return Ok("You are authorized!");
-        }
-
         private void SetRefreshTokenInCookie(string refreshToken, DateTime expires)
         {
             var cookieOptions = new CookieOptions

@@ -97,6 +97,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Message = "Only the two captains and the admin can post in this chat."
                 };
 
+            // Reading stays open, writing does not: the room is for talking through the game, and the
+            // design has it read-only once the result is in.
+            var status = await _context.Matches
+                .AsNoTracking()
+                .Where(m => m.Id == matchId)
+                .Select(m => (MatchStatus?)m.Status)
+                .FirstOrDefaultAsync();
+
+            if (status is MatchStatus.Done or MatchStatus.Forfeit)
+                return new MatchMessageResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "This match is over, so the room is read-only."
+                };
+
+
             var text = string.IsNullOrWhiteSpace(body) ? null : body.Trim();
 
             if (text is null && image is null)

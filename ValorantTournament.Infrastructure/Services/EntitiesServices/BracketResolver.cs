@@ -7,20 +7,26 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 {
     internal static class BracketResolver
     {
-        public static async Task PlaceTeamAsync(AppDbContext context, int matchId, int teamId)
+        // Returns false when the team could not be placed: the target match is already over, or both
+        // of its slots are taken. A team that cannot be placed used to disappear from the bracket
+        // with nothing written anywhere, so the callers that decide a match now log it.
+        public static async Task<bool> PlaceTeamAsync(AppDbContext context, int matchId, int teamId)
         {
             var target = await context.Matches.FirstOrDefaultAsync(m => m.Id == matchId);
-            if (target is null) return;
-            if (target.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit) return;
-            if (target.TeamAId == teamId || target.TeamBId == teamId) return;
+            if (target is null) return false;
+            if (target.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit) return false;
+            if (target.TeamAId == teamId || target.TeamBId == teamId) return true;
 
             if (target.TeamAId is null) target.TeamAId = teamId;
             else if (target.TeamBId is null) target.TeamBId = teamId;
-            else return;
+            else return false;
 
             if (target.TeamAId is not null && target.TeamBId is not null)
                 target.Status = MatchStatus.AwaitingResult;
+
+            return true;
         }
+
 
         public static async Task RemoveTeamAsync(AppDbContext context, int matchId, int teamId)
         {

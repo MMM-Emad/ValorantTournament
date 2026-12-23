@@ -16,6 +16,9 @@
         public int TournamentId { get; set; }
         public string TournamentName { get; set; } = null!;
         public string TournamentStatus { get; set; } = null!;
+
+        // The page needs the same answer the API gives, window and draw included, not just the status.
+        public bool RegistrationOpen { get; set; }
         public string Name { get; set; } = null!;
         public string CaptainUserId { get; set; } = null!;
         public string? JoinCode { get; set; }

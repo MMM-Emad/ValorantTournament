@@ -30,14 +30,16 @@ namespace ValorantTournament.API
                 options.KnownProxies.Clear();
             });
 
+            var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
+
+            if (allowedOrigins is null || allowedOrigins.Length == 0)
+                allowedOrigins = new[] { "http://localhost:5173", "https://localhost:5173" };
 
             builder.Services.AddCors(options =>
             {
                 options.AddDefaultPolicy(policy =>
                 {
-                    policy.WithOrigins(
-                                        "http://localhost:5173",
-                                        "https://localhost:5173")
+                    policy.WithOrigins(allowedOrigins)
                           .AllowAnyMethod()
                           .AllowAnyHeader()
                           .AllowCredentials();

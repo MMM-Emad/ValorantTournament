@@ -376,7 +376,11 @@ export default function TournamentsAdminPage() {
                       size="sm"
                       variant="ghost"
                       disabled={busy}
-                      onClick={() => run(() => deleteTournament(t.id), 'Tournament deleted.')}
+                      onClick={() => {
+                        if (window.confirm(`Delete ${t.name}? This removes its teams, bracket and chat.`)) {
+                          void run(() => deleteTournament(t.id), 'Tournament deleted.')
+                        }
+                      }}
                     >
                       Delete
                     </Button>

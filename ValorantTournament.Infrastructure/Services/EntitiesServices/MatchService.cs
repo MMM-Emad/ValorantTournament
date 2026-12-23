@@ -1,4 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using ValorantTournament.Application.DTOs.MatchDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
@@ -13,10 +14,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // cannot go in as a 500-0 map and poison the map differential in the standings.
         private const int MaxMapScore = 30;
         private readonly AppDbContext _context;
+        private readonly ILogger<MatchService> _logger;
 
-        public MatchService(AppDbContext context)
+        public MatchService(AppDbContext context, ILogger<MatchService> logger)
         {
             _context = context;
+            _logger = logger;
         }
 
         public async Task<MatchListResponseDTO> GetByTournamentAsync(int tournamentId, bool isAdmin)
@@ -225,17 +228,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 TeamAScore = mapsA,
                 TeamBScore = mapsB,
                 WinnerTeamId = winnerId,
-                ScreenshotUrl = null,
+                ScreenshotUrl = await LatestRoomScreenshotAsync(match.Id),
                 CreatedAt = DateTime.UtcNow
             });
 
             await _context.SaveChangesAsync();
 
-            if (match.NextMatchId is not null)
-                await BracketResolver.PlaceTeamAsync(_context, match.NextMatchId.Value, winnerId);
+            if (match.NextMatchId is not null
+                && !await BracketResolver.PlaceTeamAsync(_context, match.NextMatchId.Value, winnerId))
+                _logger.LogWarning("Match {MatchId}: the winner {TeamId} could not be placed in match {NextMatchId}.",
+                    match.Id, winnerId, match.NextMatchId);
 
-            if (match.LoserNextMatchId is not null)
-                await BracketResolver.PlaceTeamAsync(_context, match.LoserNextMatchId.Value, loserId);
+            if (match.LoserNextMatchId is not null
+                && !await BracketResolver.PlaceTeamAsync(_context, match.LoserNextMatchId.Value, loserId))
+                _logger.LogWarning("Match {MatchId}: the loser {TeamId} could not be placed in match {NextMatchId}.",
+                    match.Id, loserId, match.LoserNextMatchId);
 
             await _context.SaveChangesAsync();
             await BracketResolver.ResolveAsync(_context, match.TournamentId, adminUserId);
@@ -293,17 +300,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 TeamAScore = winnerId == match.TeamAId ? needed : 0,
                 TeamBScore = winnerId == match.TeamBId ? needed : 0,
                 WinnerTeamId = winnerId,
-                ScreenshotUrl = null,
+                ScreenshotUrl = await LatestRoomScreenshotAsync(match.Id),
                 CreatedAt = DateTime.UtcNow
             });
 
             await _context.SaveChangesAsync();
 
-            if (match.NextMatchId is not null)
-                await BracketResolver.PlaceTeamAsync(_context, match.NextMatchId.Value, winnerId);
+            if (match.NextMatchId is not null
+                && !await BracketResolver.PlaceTeamAsync(_context, match.NextMatchId.Value, winnerId))
+                _logger.LogWarning("Match {MatchId}: the winner {TeamId} could not be placed in match {NextMatchId}.",
+                    match.Id, winnerId, match.NextMatchId);
 
-            if (match.LoserNextMatchId is not null)
-                await BracketResolver.PlaceTeamAsync(_context, match.LoserNextMatchId.Value, loserId);
+            if (match.LoserNextMatchId is not null
+                && !await BracketResolver.PlaceTeamAsync(_context, match.LoserNextMatchId.Value, loserId))
+                _logger.LogWarning("Match {MatchId}: the loser {TeamId} could not be placed in match {NextMatchId}.",
+                    match.Id, loserId, match.LoserNextMatchId);
 
             await _context.SaveChangesAsync();
             await BracketResolver.ResolveAsync(_context, match.TournamentId, adminUserId);
@@ -506,6 +517,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 tournament.Status = TournamentStatus.Running;
                 await _context.SaveChangesAsync();
             }
+        }
+
+        // The captain posts the result screenshot into the match room. The append-only result trail
+        // keeps a pointer to the last one, so the proof of a series stays findable from the log.
+        private async Task<string?> LatestRoomScreenshotAsync(int matchId)
+        {
+            return await _context.MatchMessages
+                .Where(m => m.MatchRoom.MatchId == matchId && m.ImageUrl != null)
+                .OrderByDescending(m => m.SentAt)
+                .Select(m => m.ImageUrl)
+                .FirstOrDefaultAsync();
         }
     }
 }

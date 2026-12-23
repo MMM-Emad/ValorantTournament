@@ -83,10 +83,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         public async Task<TournamentResponseDTO> CreateAsync(CreateTournamentDTO createTournamentDTO, string userId)
         {
             var name = createTournamentDTO.Name.Trim();
-            var slug = BuildSlug(string.IsNullOrWhiteSpace(createTournamentDTO.Slug) ? name : createTournamentDTO.Slug!);
+            var slugSupplied = !string.IsNullOrWhiteSpace(createTournamentDTO.Slug);
+            var slug = BuildSlug(slugSupplied ? createTournamentDTO.Slug! : name);
 
+            if (slug.Length == 0 && slugSupplied)
+                return new TournamentResponseDTO { Message = "The slug has to contain Latin letters or numbers!" };
+
+            // A name that is Arabic only leaves nothing behind after the strip. The name is kept as
+            // typed and the address gets a generated slug instead of the tournament being refused.
             if (slug.Length == 0)
-                return new TournamentResponseDTO { Message = "The name has to contain letters or numbers!" };
+                slug = "tournament-" + Guid.NewGuid().ToString("n")[..8];
 
             if (createTournamentDTO.RegistrationCloseAt <= createTournamentDTO.RegistrationOpenAt)
                 return new TournamentResponseDTO { Message = "Registration has to close after it opens!" };
@@ -106,6 +112,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 CreatedAt = DateTime.UtcNow
             };
 
+            // The tournament and its first admin row are one change. Saved separately, a failure on
+            // the second left a tournament nobody but a main admin could ever run.
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
             _context.Tournaments.Add(tournament);
             await _context.SaveChangesAsync();
 
@@ -119,6 +129,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             });
 
             await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
 
             return new TournamentResponseDTO
             {

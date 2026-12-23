@@ -185,7 +185,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 return new TeamResponseDTO { Message = "A team with this name is already in this tournament!" };
 
             team.Name = name;
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                // Two captains renaming at the same moment: the unique index is the real guard, and
+                // the loser gets the same answer as the one who checked first.
+                return new TeamResponseDTO { Message = "A team with this name is already in this tournament!" };
+            }
 
             var users = await LoadUsersAsync(new List<Team> { team });
 
@@ -379,6 +388,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             }
 
             var team = invite.Team;
+
+            if (team.Status is TeamStatus.Withdrawn or TeamStatus.WithdrawalRequested)
+                return new InviteResponseDTO { Message = "This team is leaving the tournament, so the invite can no longer be accepted." };
 
             if (!IsRegistrationOpen(team.Tournament))
                 return new InviteResponseDTO { Message = "Registration is closed for this tournament!" };
@@ -656,8 +668,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team is null)
                 return new TeamResponseDTO { Message = "No team has this join code. Check it with your captain!" };
 
-            if (team.Status == TeamStatus.Withdrawn)
-                return new TeamResponseDTO { Message = "This team has withdrawn from the tournament!" };
+            if (team.Status is TeamStatus.Withdrawn or TeamStatus.WithdrawalRequested)
+                return new TeamResponseDTO { Message = "This team is leaving the tournament, so nobody can join it." };
 
             if (team.Tournament is null || team.Tournament.Status == TournamentStatus.Draft)
                 return new TeamResponseDTO { Message = "Registration has not opened for this tournament yet!" };
@@ -928,6 +940,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             TournamentId = team.TournamentId,
             TournamentName = team.Tournament?.Name ?? string.Empty,
             TournamentStatus = team.Tournament?.Status.ToString() ?? string.Empty,
+            RegistrationOpen = team.Tournament is not null && IsRegistrationOpen(team.Tournament),
             Name = team.Name,
             CaptainUserId = team.CaptainUserId,
             JoinCode = team.CaptainUserId == viewerUserId ? team.JoinCode : null,

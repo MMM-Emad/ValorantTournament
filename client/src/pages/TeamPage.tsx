@@ -182,8 +182,8 @@ export default function TeamPage() {
 
       {teams.map((team) => {
         const isCaptain = team.captainUserId === user?.id
-        // Once the tournament leaves registration the roster is frozen.
-        const rosterOpen = team.tournamentStatus === 'Registration'
+        // The API decides: registration has to be open right now, not just the status saying so.
+        const rosterOpen = team.tournamentStatus === 'Registration' && team.registrationOpen
         const empty = team.maxMembers - team.memberCount
 
         return (

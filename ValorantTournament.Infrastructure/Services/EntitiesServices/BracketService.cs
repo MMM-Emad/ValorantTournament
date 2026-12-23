@@ -474,6 +474,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (tournament is null)
                 return new StandingsResponseDTO { IsSuccess = false, Message = "Tournament not found." };
 
+            // Same rule as the bracket and the match list: results and team names stay private until
+            // the draw is announced, otherwise the standings leak it before the admin publishes.
+            if (tournament.BracketPublishedAt is null)
+                return new StandingsResponseDTO { IsSuccess = false, Message = "The bracket has not been published yet." };
+
             var teams = await _context.Teams
                 .AsNoTracking()
                 .Where(t => t.TournamentId == tournamentId)
