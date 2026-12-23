@@ -8,7 +8,6 @@ import MatchLock from '../components/MatchLock'
 import { connectMatchRoom } from '../lib/matchChat'
 import type { MatchRoomStatus } from '../lib/matchChat'
 import { session } from '../lib/session'
-import { useAdminScope } from '../lib/adminScope'
 import type { Match, Team, Veto } from '../types'
 
 export default function VetoPage() {
@@ -140,8 +139,6 @@ export default function VetoPage() {
       </div>
     )
   }
-
-  const isAdmin = canManage(match.tournamentId)
 
   if (match.isLocked && !isAdmin) {
     return (

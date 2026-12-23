@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useState } from 'react'
 import { Alert } from '../../components/AuthShell'
 import { Button, EmptyState, Field, Panel, SectionTitle } from '../../components/ui'
 import { formatDate } from '../../components/TournamentCard'
@@ -97,9 +97,7 @@ export default function TournamentsAdminPage() {
 
   const refresh = useCallback(async () => {
     try {
-      // A main admin gets every tournament; a tournament admin gets only their own,
-      // and the server is what decides that.
-      setTournaments(isMainAdmin ? await listTournaments() : await listManagedTournaments())
+      setTournaments(await listTournaments())
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load tournaments.')
     } finally {

@@ -3,7 +3,6 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { logout } from '../api/auth'
 import { listMyInvites } from '../api/teams'
 import { session } from '../lib/session'
-import { useAdminScope } from '../lib/adminScope'
 import { Button } from './ui'
 import { CONTACT_EMAIL } from '../pages/ContactPage'
 

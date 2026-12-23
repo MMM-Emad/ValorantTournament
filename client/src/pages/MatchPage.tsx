@@ -8,7 +8,6 @@ import { connectMatchRoom } from '../lib/matchChat'
 import { getChat, sendChat } from '../api/chat'
 import { getVeto, startVeto } from '../api/veto'
 import { session } from '../lib/session'
-import { useAdminScope } from '../lib/adminScope'
 import type { ChatMessage, Match, Veto } from '../types'
 
 const statusTone = (status: Match['status']) =>
