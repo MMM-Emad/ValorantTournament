@@ -61,6 +61,10 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
             var missingJwt = new[] { "Key", "Issuer", "Audience" }
                 .Where(key => string.IsNullOrWhiteSpace(configuration[$"JWT:{key}"]))
                 .ToList();
+            // A missing duration binds as 0, so every token would expire the moment
+            // it is issued and fail lifetime validation: the same silent 401.
+            if (!int.TryParse(configuration["JWT:DurationInMinutes"], out var duration) || duration <= 0)
+                missingJwt.Add("DurationInMinutes (must be a positive number)");
             if (missingJwt.Count > 0)
                 throw new InvalidOperationException(
                     $"Missing JWT configuration: {string.Join(", ", missingJwt.Select(k => $"JWT:{k}"))}. Set them in user secrets or environment variables.");
