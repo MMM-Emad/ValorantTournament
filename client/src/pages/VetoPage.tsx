@@ -94,7 +94,7 @@ export default function VetoPage() {
       await startVeto(matchId)
       await load()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not start the veto.')
+      setError(e instanceof Error ? errorMessage(e) : 'Could not start the veto.')
     } finally {
       setBusy(false)
     }
@@ -108,7 +108,7 @@ export default function VetoPage() {
       await resetVeto(matchId)
       await load()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not reset the veto.')
+      setError(e instanceof Error ? errorMessage(e) : 'Could not reset the veto.')
     } finally {
       setBusy(false)
     }
@@ -122,7 +122,7 @@ export default function VetoPage() {
       await actVeto(matchId, veto.currentStepNumber, mapId, side)
       await load()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'That action was refused.')
+      setError(e instanceof Error ? errorMessage(e) : 'That action was refused.')
     } finally {
       setBusy(false)
     }
