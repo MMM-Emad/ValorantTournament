@@ -223,6 +223,8 @@ export default function MatchPage() {
   }
 
   const played = match.status === 'Done' || match.status === 'Forfeit'
+  // A forfeit with no winner means both teams withdrew: there is no result to revert.
+  const canRevert = played && match.winnerTeamId !== null
   const ready = match.teamAName && match.teamBName && !played
 
   return (
@@ -450,7 +452,8 @@ export default function MatchPage() {
 
               {match.resultLocked && (
                 <p className="mt-2 text-xs text-val-muted">
-                  A later match has been played, so this result is locked. Revert that one first.
+                  A later match already depends on this result, so it is locked. Revert that match
+                  first — if its series is still running, finish it first.
                 </p>
               )}
 
@@ -518,7 +521,7 @@ export default function MatchPage() {
                 })}
               </div>
 
-              {played && (
+              {canRevert && (
                 <div className="mt-4">
                   <Button
                     size="sm"

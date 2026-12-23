@@ -137,12 +137,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (match.Status is MatchStatus.Done or MatchStatus.Forfeit)
                 return new MatchResponseDTO { IsSuccess = false, Message = "This match already has a result. Revert it first." };
 
-            if (await IsLockedAsync(match))
-                return new MatchResponseDTO
-                {
-                    IsSuccess = false,
-                    Message = "A later match has already been played. Revert that result first."
-                };
+            var lockMessage = await LockMessageAsync(match);
+            if (lockMessage is not null)
+                return new MatchResponseDTO { IsSuccess = false, Message = lockMessage };
 
             if (mapNumber < 1 || mapNumber > match.BestOf)
                 return new MatchResponseDTO
@@ -278,12 +275,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (match.Status is MatchStatus.Done or MatchStatus.Forfeit)
                 return new MatchResponseDTO { IsSuccess = false, Message = "This match already has a result. Revert it first." };
 
-            if (await IsLockedAsync(match))
-                return new MatchResponseDTO
-                {
-                    IsSuccess = false,
-                    Message = "A later match has already been played. Revert that result first."
-                };
+            var lockMessage = await LockMessageAsync(match);
+            if (lockMessage is not null)
+                return new MatchResponseDTO { IsSuccess = false, Message = lockMessage };
 
             int winnerId = forfeitMatchDTO.WinnerTeamId;
 
@@ -341,19 +335,26 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (match.Status is not (MatchStatus.Done or MatchStatus.Forfeit))
                 return new MatchResponseDTO { IsSuccess = false, Message = "Only a confirmed result can be reverted." };
 
-            if (await IsLockedAsync(match))
+            // Both teams withdrew, so nobody won and nothing was placed downstream.
+            // Reverting it would only hand the match back to two withdrawn teams for
+            // the resolver to forfeit again on the next pass.
+            if (match.WinnerTeamId is null)
                 return new MatchResponseDTO
                 {
                     IsSuccess = false,
-                    Message = "A later match has already been played. Revert that result first."
+                    Message = "Both teams withdrew from this match, so there is no result to revert."
                 };
+
+            var lockMessage = await LockMessageAsync(match);
+            if (lockMessage is not null)
+                return new MatchResponseDTO { IsSuccess = false, Message = lockMessage };
 
             // The team is about to be taken back out of the next match, so anything that match
             // already holds from it has to go too: its veto was played by a team that will not be
             // there, and its map rows name a side picker who is gone. That reaches past the next
             // match when the team walked through a bye, so every downstream match is cleaned.
-            // If a map result is already entered down there, the revert is refused rather than
-            // wiping it silently.
+            // Entered map results downstream already refused the revert above, in the lock
+            // check, so what is cleaned here is only vetoes that were never played out.
             var siblings = await _context.Matches
                 .AsNoTracking()
                 .Where(m => m.TournamentId == match.TournamentId)
@@ -362,19 +363,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var downstreamIds = BracketResolver.DownstreamIds(siblings, match).ToList();
 
             if (downstreamIds.Count > 0)
-            {
-                var enteredDownstream = await _context.MatchMaps.AnyAsync(m =>
-                    downstreamIds.Contains(m.MatchId) && m.ResultEnteredAt != null);
-
-                if (enteredDownstream)
-                    return new MatchResponseDTO
-                    {
-                        IsSuccess = false,
-                        Message = "A map result is already entered in the next match. Revert that one first."
-                    };
-
                 await ClearDownstreamVetoAsync(downstreamIds);
-            }
 
             // Clearing the maps, pulling both teams out of the next matches, the log entry and the
             // bracket recompute are one change. Half of it would leave the bracket lying.
@@ -390,11 +379,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             }
 
             var winnerId = match.WinnerTeamId;
-            // A forfeit with no winner (both teams withdrew) placed nobody anywhere, so
-            // there is no loser to pull back either.
-            var loserId = winnerId is null
-                ? null
-                : winnerId == match.TeamAId ? match.TeamBId : match.TeamAId;
+            var loserId = winnerId == match.TeamAId ? match.TeamBId : match.TeamAId;
 
             if (match.NextMatchId is not null && winnerId is not null)
                 await BracketResolver.RemoveTeamAsync(_context, match.NextMatchId.Value, winnerId.Value);
@@ -493,11 +478,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         }
 
         // Locked once a match fed by this one has been played: no silent cascade. The
-        // check walks every downstream match, through byes, and shares its definition
-        // with the DTO's ResultLocked flag so the UI and the API never disagree.
-        private async Task<bool> IsLockedAsync(Match match)
+        // check walks every downstream match, through byes. The message names the way
+        // out, because the two lock reasons unwind differently: a played match can be
+        // reverted, but a series with a map entered and no result yet cannot — telling
+        // the admin to revert it sends them in a circle.
+        private async Task<string?> LockMessageAsync(Match match)
         {
-            if (match.NextMatchId is null && match.LoserNextMatchId is null) return false;
+            if (match.NextMatchId is null && match.LoserNextMatchId is null) return null;
 
             var siblings = await _context.Matches
                 .AsNoTracking()
@@ -505,7 +492,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Where(m => m.TournamentId == match.TournamentId)
                 .ToListAsync();
 
-            return MatchMapper.LockedMatches(siblings).Contains(match.Id);
+            var downstream = BracketResolver.DownstreamIds(siblings, match);
+            var later = siblings.Where(m => downstream.Contains(m.Id)).ToList();
+
+            if (later.Any(m => m.Status == MatchStatus.Done
+                               || (m.Status == MatchStatus.Forfeit && m.WinnerTeamId is not null)))
+                return "A later match has already been played. Revert that result first.";
+
+            if (later.Any(m => m.Maps.Any(map => map.ResultEnteredAt != null)))
+                return "A map result is already entered in a later match, but that series is not finished yet. Finish that series and revert it first.";
+
+            return null;
         }
 
         private async Task SyncTournamentStatusAsync(int tournamentId)
