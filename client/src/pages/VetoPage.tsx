@@ -240,6 +240,22 @@ export default function VetoPage() {
         </Panel>
       )}
 
+      {veto && (veto.state === 'Pending' || veto.state === 'Cancelled') && (
+        <Panel className="mt-8 p-6">
+          <p className="text-sm text-val-muted">
+            {veto.state === 'Cancelled'
+              ? 'This veto was cancelled. Starting again replaces it with a fresh one.'
+              : 'This veto has not started yet.'}
+          </p>
+          <div className="mt-4">
+            <Button disabled={busy} onClick={start}>
+              Start veto
+            </Button>
+          </div>
+          {error && <p className="mt-3 text-sm text-val-red">{error}</p>}
+        </Panel>
+      )}
+
       {veto && running && (
         <Panel className="mt-8 p-6">
           <div className="flex flex-wrap items-center justify-between gap-4">

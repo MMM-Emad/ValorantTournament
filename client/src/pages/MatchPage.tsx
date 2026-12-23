@@ -98,8 +98,13 @@ export default function MatchPage() {
     })
   }, [])
 
+  // Keyed by the match id, not the match object: every refresh replaces the
+  // object, and depending on it tore the chat connection down and refetched
+  // the whole history each time.
+  const loadedMatchId = match?.id ?? null
+
   useEffect(() => {
-    if (!match || !signedIn) {
+    if (!loadedMatchId || !signedIn) {
       setChat(null)
       return
     }
@@ -109,12 +114,12 @@ export default function MatchPage() {
 
     const open = async () => {
       try {
-        const messages = await getChat(match.id)
+        const messages = await getChat(loadedMatchId)
         if (cancelled) return
         setChat(messages)
 
         try {
-          const hub = await connectMatchRoom(match.id, {
+          const hub = await connectMatchRoom(loadedMatchId, {
             onMessage: addMessage,
             // The veto finishing creates the maps, so the page refetches when it moves.
             onVetoChanged: () => void refresh(),
@@ -138,7 +143,7 @@ export default function MatchPage() {
       cancelled = true
       void connection?.stop()
     }
-  }, [match, signedIn, addMessage, refresh])
+  }, [loadedMatchId, signedIn, addMessage, refresh])
 
   useEffect(() => {
     chatEnd.current?.scrollIntoView({ block: 'nearest' })

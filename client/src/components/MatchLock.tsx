@@ -10,7 +10,11 @@ export default function MatchLock({ scheduledAt }: { scheduledAt: string | null 
     const opensIn = new Date(scheduledAt).getTime() - Date.now()
     if (opensIn <= 0) return
 
-    const timer = window.setTimeout(() => window.location.reload(), opensIn + 1000)
+    // setTimeout overflows past about 24.8 days and fires immediately, which
+    // would reload-loop a match scheduled further out. Cap the wait at a day;
+    // the reload re-arms it, and the match still opens on time.
+    const wait = Math.min(opensIn + 1000, 24 * 60 * 60 * 1000)
+    const timer = window.setTimeout(() => window.location.reload(), wait)
     return () => window.clearTimeout(timer)
   }, [scheduledAt])
 
