@@ -840,12 +840,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return user.UserName ?? string.Empty;
         }
 
-        private static void RefreshStatus(Team team)
+        private void RefreshStatus(Team team)
         {
             if (team.Status is TeamStatus.Withdrawn or TeamStatus.WithdrawalRequested)
                 return;
 
             team.Status = team.Members.Count >= MinTeamSize ? TeamStatus.Registered : TeamStatus.Incomplete;
+
+            // The roster size is what two players can race for, and the team's RowVersion is the only
+            // thing that makes the loser of that race fail. Without this the team row is untouched
+            // when the status does not change (6 members going to 7), so the write carries no token
+            // and both players land. Marking the property modified forces the row into the save.
+            var entry = _context.Entry(team);
+
+            if (entry.State != EntityState.Detached)
+                entry.Property(t => t.Status).IsModified = true;
         }
 
         private const string RosterLockedMessage =
