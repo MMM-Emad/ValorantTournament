@@ -104,10 +104,8 @@ export default function Layout() {
   const [open, setOpen] = useState(false)
   const [inviteCount, setInviteCount] = useState(0)
   const [sherlockOpen, setSherlockOpen] = useState(false)
-  const [copied, setCopied] = useState(false)
   const sherlockWrapRef = useRef<HTMLDivElement | null>(null)
   const sherlockButtonRef = useRef<HTMLButtonElement | null>(null)
-  const copyTimer = useRef<number | null>(null)
   const isLogin = pathname === '/login'
   const user = useSession()
   const signedIn = Boolean(user)
@@ -150,24 +148,6 @@ export default function Layout() {
     sherlockButtonRef.current?.focus()
   }
 
-  const copyEmail = async () => {
-    try {
-      await navigator.clipboard.writeText(CONTACT_EMAIL)
-    } catch {
-      const area = document.createElement('textarea')
-      area.value = CONTACT_EMAIL
-      area.setAttribute('readonly', '')
-      area.style.position = 'fixed'
-      area.style.opacity = '0'
-      document.body.appendChild(area)
-      area.select()
-      document.execCommand('copy')
-      document.body.removeChild(area)
-    }
-    setCopied(true)
-    if (copyTimer.current) window.clearTimeout(copyTimer.current)
-    copyTimer.current = window.setTimeout(() => setCopied(false), 1600)
-  }
 
   useEffect(() => {
     if (!sherlockOpen) return
@@ -186,13 +166,6 @@ export default function Layout() {
       document.removeEventListener('mousedown', onDown)
     }
   }, [sherlockOpen])
-
-  useEffect(
-    () => () => {
-      if (copyTimer.current) window.clearTimeout(copyTimer.current)
-    },
-    [],
-  )
 
   const footerColumns = [
     { title: 'Play', links: publicLinks.map((l) => ({ to: l.to, label: l.label })) },
@@ -342,13 +315,6 @@ export default function Layout() {
                   >
                     {CONTACT_EMAIL}
                   </a>
-                  <button
-                    type="button"
-                    onClick={() => void copyEmail()}
-                    className="cut-tr mt-2 h-[32px] w-full border border-line font-display text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted transition-colors hover:border-val-red hover:text-val-red"
-                  >
-                    {copied ? 'Copied' : 'Copy'}
-                  </button>
                   <a
                     href={'https://wa.me/2' + CONTACT_WHATSAPP}
                     target="_blank"
