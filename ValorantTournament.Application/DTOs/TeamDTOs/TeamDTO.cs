@@ -15,6 +15,8 @@
         public int Id { get; set; }
         public int TournamentId { get; set; }
         public string TournamentName { get; set; } = null!;
+        // The tournament page route takes the slug, so links need it, not the id.
+        public string TournamentSlug { get; set; } = string.Empty;
         public string TournamentStatus { get; set; } = null!;
 
         // The page needs the same answer the API gives, window and draw included, not just the status.

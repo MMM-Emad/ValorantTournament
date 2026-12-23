@@ -122,6 +122,7 @@ export type Team = {
   id: number
   tournamentId: number
   tournamentName: string
+  tournamentSlug: string
   tournamentStatus: string
   registrationOpen: boolean
   name: string

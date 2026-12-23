@@ -35,10 +35,12 @@ export default function TeamPage() {
   const [joinCode, setJoinCode] = useState('')
   const [copiedCode, setCopiedCode] = useState<number | null>(null)
 
-  // A code can be redeemed for any open tournament the player is not in yet.
-  const canJoinWithCode =
-    teams.length === 0 ||
-    openTournaments.some((t) => !teams.some((mine) => mine.tournamentId === t.id))
+  // One team per tournament, not one team ever: creating and joining by code
+  // stay available for any open tournament the player is not in yet.
+  const joinableTournaments = openTournaments.filter(
+    (t) => !teams.some((mine) => mine.tournamentId === t.id),
+  )
+  const canJoinWithCode = teams.length === 0 || joinableTournaments.length > 0
 
   const refresh = useCallback(async () => {
     // Signed out there is nothing to fetch: the page shows the sign in panel.
@@ -361,7 +363,7 @@ export default function TeamPage() {
                     Withdraw
                   </Button>
                 )}
-                <Button to={`/tournaments/${team.tournamentId}`} size="sm" variant="ghost">
+                <Button to={`/tournaments/${team.tournamentSlug || team.tournamentId}`} size="sm" variant="ghost">
                   Tournament
                 </Button>
               </div>
@@ -370,11 +372,11 @@ export default function TeamPage() {
         )
       })}
 
-      {teams.length === 0 && (
+      {(teams.length === 0 || joinableTournaments.length > 0) && (
         <section className="mt-10">
           <SectionTitle label="New team" title="Start a team" />
           <Panel className="mt-4 p-6">
-            {openTournaments.length === 0 ? (
+            {joinableTournaments.length === 0 ? (
               <p className="text-sm text-val-muted">
                 No tournament has registration open right now.{' '}
                 <Link to="/tournaments" className="text-val-red hover:underline">
@@ -394,7 +396,7 @@ export default function TeamPage() {
                       className="mt-2 w-full border border-line bg-ink px-4 py-3 text-sm outline-none focus:border-val-red"
                     >
                       <option value="">Pick one</option>
-                      {openTournaments.map((t) => (
+                      {joinableTournaments.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.name}
                         </option>

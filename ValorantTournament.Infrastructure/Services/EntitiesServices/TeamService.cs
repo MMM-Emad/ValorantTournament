@@ -990,6 +990,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             Id = team.Id,
             TournamentId = team.TournamentId,
             TournamentName = team.Tournament?.Name ?? string.Empty,
+            TournamentSlug = team.Tournament?.Slug ?? string.Empty,
             TournamentStatus = team.Tournament?.Status.ToString() ?? string.Empty,
             RegistrationOpen = team.Tournament is not null && IsRegistrationOpen(team.Tournament),
             Name = team.Name,
