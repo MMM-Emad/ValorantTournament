@@ -31,9 +31,9 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
   return (
     <Link
       to={`/tournaments/${slug}`}
-      className="group flex flex-col cut-tl-br border border-line bg-surface/50 transition-all duration-300 hover:-translate-y-1 hover:border-val-red/70 hover:bg-surface"
+      className="panel group relative flex flex-col cut-tl-br border border-line transition-all duration-300 hover:-translate-y-1.5 hover:border-val-red/70 hover:drop-shadow-[0_22px_36px_rgba(255,70,85,0.16)] focus-visible:border-val-red"
     >
-      <div className="relative h-28 overflow-hidden">
+      <div className="relative h-32 overflow-hidden">
         {bannerUrl ? (
           <>
             <img
@@ -68,7 +68,7 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
           {formatOf(tournament)}
         </p>
 
-        <div className="mt-5 flex items-center justify-between text-[12px] uppercase tracking-[0.2em]">
+        <div className="mt-5 flex items-center justify-between border-t border-line-soft pt-4 text-[12px] uppercase tracking-[0.2em]">
           <span className="text-val-muted">
             {status === 'Registration' ? 'Closes' : 'Starts'}
           </span>

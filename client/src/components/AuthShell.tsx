@@ -11,7 +11,7 @@ type AuthShellProps = {
 export default function AuthShell({ eyebrow, title, description, bullets, children }: AuthShellProps) {
   return (
     <div className="mx-auto grid max-w-5xl gap-0 px-5 py-16 lg:grid-cols-2 lg:py-20">
-      <div className="relative hidden flex-col overflow-hidden border border-line bg-surface/40 p-10 lg:flex cut-tl-br">
+      <div className="panel relative hidden flex-col overflow-hidden border border-line p-10 lg:flex cut-tl-br">
         <div
           className="pointer-events-none absolute inset-0 opacity-80"
           style={{
@@ -42,7 +42,7 @@ export default function AuthShell({ eyebrow, title, description, bullets, childr
         ) : null}
       </div>
 
-      <div className="border border-line-soft bg-ink-2 p-8 sm:p-10">{children}</div>
+      <div className="panel-flat border border-line-soft p-8 shadow-[0_24px_48px_rgba(0,0,0,0.4)] sm:p-10">{children}</div>
     </div>
   )
 }

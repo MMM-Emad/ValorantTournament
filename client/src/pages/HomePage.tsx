@@ -45,7 +45,7 @@ export default function HomePage() {
   return (
     <div>
       {/* hero */}
-      <section className="relative overflow-hidden border-b border-line-soft">
+      <section className="relative overflow-hidden border-b border-line-soft after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-gradient-to-r after:from-transparent after:via-val-red/50 after:to-transparent">
         <div className="absolute inset-0 grid-lines opacity-70" />
         <div className="absolute inset-0 vignette" />
         <div
@@ -65,12 +65,12 @@ export default function HomePage() {
                 <p className="label">Season 01 / Egypt</p>
               </div>
 
-              <h1 className="mt-7 text-6xl leading-[0.96] tracking-[0.01em] sm:text-7xl md:text-8xl">
+              <h1 className="mt-7 text-6xl leading-[0.94] tracking-[0.01em] sm:text-7xl md:text-[92px]">
                 Five players.
                 <br />
-                One bracket.
+                <span className="text-outline">One bracket.</span>
                 <br />
-                <span className="text-val-red">No excuses.</span>
+                <span className="text-val-red [text-shadow:0_0_42px_rgba(255,70,85,0.45)]">No excuses.</span>
               </h1>
 
               <p className="mt-8 max-w-lg text-base leading-relaxed text-val-muted">
@@ -96,7 +96,7 @@ export default function HomePage() {
 
             {/* featured panel */}
             <div className="animate-rise [animation-delay:120ms]">
-              <div className="cut-tl-br border border-line bg-surface/70 p-6 backdrop-blur">
+              <div className="panel cut-tl-br border border-line p-6">
                 <div className="flex items-center justify-between">
                   <p className="label">Featured</p>
                   <Chip tone={featured?.status === 'Running' ? 'live' : 'soon'}>
@@ -175,9 +175,10 @@ export default function HomePage() {
 
           <div className="mt-10 grid gap-8 md:grid-cols-3">
             {steps.map((s) => (
-              <div key={s.n} className="relative border-l border-line pl-6">
-                <h3 className="text-xl">{s.title}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-val-muted">{s.body}</p>
+              <div key={s.n} className="group relative border-l border-line pl-6 transition-colors hover:border-val-red/60">
+                <span aria-hidden className="ghost-number pointer-events-none absolute -top-7 right-0 font-display text-[64px] font-bold leading-none">{s.n}</span>
+                <h3 className="relative text-xl">{s.title}</h3>
+                <p className="relative mt-2 text-sm leading-relaxed text-val-muted">{s.body}</p>
               </div>
             ))}
           </div>
@@ -186,7 +187,7 @@ export default function HomePage() {
 
       {/* closing */}
       <section className="mx-auto max-w-6xl px-5 py-20">
-        <div className="cut-tl-br relative overflow-hidden border border-line bg-surface/40 px-8 py-14 text-center">
+        <div className="panel cut-tl-br relative overflow-hidden border border-line px-8 py-14 text-center">
           <div className="absolute inset-0 diagonal-lines opacity-20" aria-hidden />
           <div className="relative">
             <h2 className="text-4xl md:text-5xl">

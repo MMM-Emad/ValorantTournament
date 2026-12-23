@@ -19,9 +19,9 @@ const sizes = {
 }
 
 const variants = {
-  primary: 'bg-val-red text-white hover:bg-val-red-dark',
+  primary: 'bg-gradient-to-b from-val-red-bright via-val-red to-val-red-dark text-white shadow-[0_10px_28px_rgba(255,70,85,0.28)] hover:shadow-[0_12px_36px_rgba(255,70,85,0.42)] hover:brightness-110 active:brightness-95',
   ghost:
-    'text-val-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)] hover:text-val-red hover:shadow-[inset_0_0_0_1px_var(--color-val-red)]',
+    'bg-white/[0.03] text-val-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)] backdrop-blur hover:bg-val-red/10 hover:text-val-white hover:shadow-[inset_0_0_0_1px_var(--color-val-red)]',
   quiet: 'text-val-red hover:text-val-white',
 }
 
@@ -54,7 +54,7 @@ export function Button({
   className = '',
 }: ButtonProps) {
   const cls = [
-    'group inline-flex items-center justify-center gap-2.5 font-display font-bold uppercase tracking-[0.12em] transition-colors duration-200',
+    'group inline-flex items-center justify-center gap-2.5 font-display font-bold uppercase tracking-[0.12em] transition-all duration-200 hover:-translate-y-px active:translate-y-0',
     sizes[size],
     variants[variant],
     variant === 'quiet' ? 'h-auto px-0' : 'cut-btn',
@@ -92,14 +92,14 @@ export function Chip({
   tone?: 'live' | 'soon' | 'done' | 'muted'
 }) {
   const tones = {
-    live: 'bg-val-red text-white',
-    soon: 'text-val-muted shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)]',
-    done: 'bg-surface-2 text-val-muted',
-    muted: 'bg-surface-2 text-val-muted',
+    live: 'bg-gradient-to-b from-val-red-bright to-val-red-dark text-white shadow-[0_6px_18px_rgba(255,70,85,0.35)]',
+    soon: 'bg-ink-deep/60 text-val-white shadow-[inset_0_0_0_1px_rgba(143,184,216,0.45)] backdrop-blur',
+    done: 'bg-surface-2/90 text-val-muted shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]',
+    muted: 'bg-surface-2/90 text-val-muted shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]',
   }
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-[9px] py-[5px] font-display text-[12px] font-bold uppercase tracking-[0.14em] ${tones[tone]}`}
+      className={`cut-tr inline-flex items-center gap-1.5 px-[10px] py-[5px] font-display text-[12px] font-bold uppercase tracking-[0.14em] ${tones[tone]}`}
     >
       {tone === 'live' && <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />}
       {children}
@@ -121,10 +121,10 @@ export function SectionTitle({
   action?: ReactNode
 }) {
   return (
-    <div className="flex items-end justify-between gap-8 border-b border-line pb-[18px]">
+    <div className="relative flex items-end justify-between gap-8 border-b border-line pb-[18px] after:absolute after:-bottom-px after:left-0 after:h-[2px] after:w-24 after:bg-gradient-to-r after:from-val-red after:to-transparent">
       <div className="flex flex-col gap-2.5">
         {label && <p className="label">{label}</p>}
-        <h2 className="text-[26px] leading-none tracking-[-0.015em] md:text-[30px]">{title}</h2>
+        <h2 className="text-[28px] leading-none tracking-[-0.015em] md:text-[34px]">{title}</h2>
       </div>
       {action}
     </div>
@@ -133,7 +133,7 @@ export function SectionTitle({
 
 export function Stat({ value, label }: { value: string; label: string }) {
   return (
-    <div className="border-l border-line pl-4">
+    <div className="relative border-l border-line pl-4 before:absolute before:-left-px before:top-0 before:h-7 before:w-[2px] before:bg-val-red">
       <div className="font-display text-[32px] font-bold leading-none tracking-[-0.02em] tabular md:text-[38px]">
         {value}
       </div>
@@ -143,7 +143,7 @@ export function Stat({ value, label }: { value: string; label: string }) {
 }
 
 export function Panel({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <div className={`cut-tl-br border border-line bg-surface ${className}`}>{children}</div>
+  return <div className={`panel cut-tl-br border border-line ${className}`}>{children}</div>
 }
 
 export function Field({
@@ -155,7 +155,7 @@ export function Field({
       <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">{label}</span>
       <input
         {...props}
-        className="mt-2 h-[46px] w-full border border-line bg-ink-2 px-4 text-[14px] font-medium text-val-white outline-none transition-colors duration-200 placeholder:text-val-muted/50 focus:border-val-red focus:shadow-[inset_2px_0_0_0_var(--color-val-red)]"
+        className="mt-2 h-[48px] w-full border border-line bg-ink-deep/70 px-4 text-[14px] font-medium text-val-white shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] outline-none transition-all duration-200 placeholder:text-val-muted/45 hover:border-val-muted/40 focus:border-val-red focus:bg-ink-2 focus:shadow-[inset_2px_0_0_0_var(--color-val-red),0_0_0_3px_rgba(255,70,85,0.14)]"
       />
     </label>
   )
@@ -171,8 +171,8 @@ export function EmptyState({
   action?: ReactNode
 }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-2.5 border border-dashed border-line px-6 py-16 text-center">
-      <span className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-val-muted/60 font-display text-lg font-bold text-val-muted">
+    <div className="panel-flat relative flex flex-col items-center justify-center gap-2.5 overflow-hidden border border-dashed border-line px-6 py-16 text-center">
+      <span className="cut-btn flex h-11 w-11 items-center justify-center border border-val-red/50 bg-val-red/10 font-display text-lg font-bold text-val-red">
         !
       </span>
       <p className="mt-1 font-display text-[20px] font-bold uppercase tracking-[0.02em] text-val-white">

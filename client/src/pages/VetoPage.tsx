@@ -302,8 +302,8 @@ export default function VetoPage() {
                   disabled={!canAct || busy}
                   onClick={() => act(0, side)}
                   className={[
-                    'h-24 border border-line bg-surface/60 font-display text-xl uppercase tracking-[0.15em] transition-all duration-200',
-                    canAct ? 'hover:-translate-y-0.5 hover:border-val-red' : 'cursor-not-allowed opacity-60',
+                    'panel-flat cut-tl-br h-24 border border-line font-display text-xl uppercase tracking-[0.15em] transition-all duration-200',
+                    canAct ? 'hover:-translate-y-0.5 hover:border-val-red hover:shadow-[0_14px_32px_rgba(255,70,85,0.18)]' : 'cursor-not-allowed opacity-60',
                   ].join(' ')}
                 >
                   {side}
@@ -318,9 +318,9 @@ export default function VetoPage() {
                   disabled={!canAct || busy}
                   onClick={() => act(map.id)}
                   className={[
-                    'cut-tl-br group relative h-24 overflow-hidden border border-line bg-surface/60 text-left transition-all duration-200',
+                    'panel-flat cut-tl-br group relative h-28 overflow-hidden border border-line text-left transition-all duration-200',
                     canAct
-                      ? 'hover:-translate-y-0.5 hover:border-val-red'
+                      ? 'hover:-translate-y-0.5 hover:border-val-red hover:shadow-[0_14px_32px_rgba(255,70,85,0.18)]'
                       : 'cursor-not-allowed opacity-60',
                   ].join(' ')}
                 >
@@ -328,7 +328,7 @@ export default function VetoPage() {
                     <img
                       src={map.imageUrl}
                       alt=""
-                      className="absolute inset-0 h-full w-full object-cover opacity-40 transition-opacity duration-200 group-hover:opacity-55"
+                      className="absolute inset-0 h-full w-full object-cover opacity-45 transition-all duration-300 group-hover:scale-105 group-hover:opacity-65"
                     />
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/60 to-transparent" />

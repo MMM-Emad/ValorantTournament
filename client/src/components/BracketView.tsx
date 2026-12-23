@@ -50,7 +50,7 @@ function Side({
     <div
       className={[
         'flex items-center justify-between gap-3 py-1.5 text-[13px] font-bold uppercase tracking-[0.05em]',
-        winner ? '-ml-2.5 border-l-2 border-val-red pl-2' : '',
+        winner ? '-ml-2.5 border-l-2 border-val-red bg-gradient-to-r from-val-red/12 to-transparent pl-2' : '',
         name ? (winner ? 'text-val-white' : 'text-val-muted') : 'text-val-muted/50',
       ].join(' ')}
     >
@@ -70,10 +70,10 @@ function MatchCard({ match, connector }: { match: Match; connector: boolean }) {
     <div
       data-bracket-card
       className={[
-        'relative border bg-surface px-4 py-3 transition-colors duration-200',
-        match.status === 'AwaitingResult' ? 'border-val-red/35' : 'border-line',
+        'panel-flat cut-tr relative border px-4 py-3 transition-all duration-200',
+        match.status === 'AwaitingResult' ? 'border-val-red/45 shadow-[0_0_24px_rgba(255,70,85,0.10)]' : 'border-line',
         empty ? 'opacity-60' : '',
-        match.teamAName || match.teamBName ? 'hover:border-val-red/50' : '',
+        match.teamAName || match.teamBName ? 'hover:-translate-y-0.5 hover:border-val-red/60' : '',
       ].join(' ')}
     >
       {connector && (

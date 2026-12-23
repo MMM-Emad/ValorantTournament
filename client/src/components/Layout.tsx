@@ -89,7 +89,7 @@ function FooterColumn({ title, links }: { title: string; links: { to: string; la
         <Link
           key={l.to}
           to={l.to}
-          className="block py-[5px] text-[13px] text-val-muted transition-colors hover:text-val-white"
+          className="block py-[5px] text-[13px] text-val-muted transition-all hover:translate-x-0.5 hover:text-val-white"
         >
           {l.label}
         </Link>
@@ -220,7 +220,7 @@ export default function Layout() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-ink/80 backdrop-blur-xl">
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-gradient-to-b from-ink-2/95 to-ink/85 shadow-[0_12px_36px_rgba(0,0,0,0.45)] backdrop-blur-xl after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-gradient-to-r after:from-transparent after:via-val-red/60 after:to-transparent">
         <div className="mx-auto flex h-20 max-w-7xl items-center gap-4 px-6 lg:gap-12">
           <Link to="/" className="flex items-baseline gap-2" onClick={() => setOpen(false)}>
             <span className={`${wordmark} text-[26px] text-val-white`}>VALORANT</span>
@@ -260,7 +260,7 @@ export default function Layout() {
             <button
               onClick={() => setOpen((v) => !v)}
               aria-label="Menu"
-              className="flex h-10 w-10 flex-col items-center justify-center gap-1.5 border border-white/10 md:hidden"
+              className="cut-tr flex h-10 w-10 flex-col items-center justify-center gap-1.5 border border-white/15 bg-white/[0.03] transition-colors hover:border-val-red/60 md:hidden"
             >
               <span className="h-px w-4 bg-val-white" />
               <span className="h-px w-4 bg-val-white" />
@@ -294,7 +294,7 @@ export default function Layout() {
         <Outlet />
       </main>
 
-      <footer className="mt-24 border-t border-line">
+      <footer className="relative mt-24 border-t border-line bg-gradient-to-b from-ink-2/70 to-ink-deep before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-val-red/50 before:to-transparent">
         <div className="mx-auto max-w-7xl px-6">
           <div className={`grid gap-10 py-14 sm:grid-cols-2 ${footerGrid}`}>
             <div>
@@ -331,7 +331,7 @@ export default function Layout() {
               {sherlockOpen && (
                 <div
                   id="sherlock-contact"
-                  className="cut-tl-br absolute bottom-full right-0 z-40 mb-3 w-[300px] max-w-[calc(100vw-3rem)] border border-line bg-surface p-4 text-left font-normal normal-case tracking-normal"
+                  className="panel cut-tl-br absolute bottom-full right-0 z-40 mb-3 w-[300px] max-w-[calc(100vw-3rem)] border border-line p-4 text-left font-normal normal-case tracking-normal"
                 >
                   <p className="font-display text-[12px] font-bold uppercase tracking-[0.14em] text-val-red">
                     Feel free to contact me
