@@ -8,6 +8,7 @@ import MatchLock from '../components/MatchLock'
 import { connectMatchRoom } from '../lib/matchChat'
 import type { MatchRoomStatus } from '../lib/matchChat'
 import { session } from '../lib/session'
+import { useAdminScope } from '../lib/adminScope'
 import type { Match, Team, Veto } from '../types'
 
 export default function VetoPage() {
@@ -16,7 +17,7 @@ export default function VetoPage() {
   // Read the session once: session.get() returns a fresh object each call, which would
   // make the loader a new function on every render and loop forever.
   const [user] = useState(() => session.get())
-  const isAdmin = session.isAdmin()
+  const { canManage } = useAdminScope()
 
   const [match, setMatch] = useState<Match | null>(null)
   const [veto, setVeto] = useState<Veto | null>(null)
@@ -139,6 +140,8 @@ export default function VetoPage() {
       </div>
     )
   }
+
+  const isAdmin = canManage(match.tournamentId)
 
   if (match.isLocked && !isAdmin) {
     return (

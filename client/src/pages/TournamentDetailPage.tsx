@@ -9,6 +9,7 @@ import { listTeams } from '../api/teams'
 import { generateBracket, getBracket, publishBracket } from '../api/bracket'
 import { listMatches } from '../api/matches'
 import { session } from '../lib/session'
+import { useAdminScope } from '../lib/adminScope'
 import type { Bracket, Match, Team, Tournament } from '../types'
 
 const tabs = ['Overview', 'Bracket', 'Matches', 'Teams'] as const
@@ -106,7 +107,10 @@ export default function TournamentDetailPage() {
   }
 
   const signedIn = Boolean(session.get())
-  const isAdmin = session.isAdmin()
+  // The bracket and withdrawal controls follow the API: a main admin, or an admin
+  // of this tournament.
+  const { canManage } = useAdminScope()
+  const isAdmin = canManage(tournament.id)
   const me = session.get()
 
   const myTeamIds = me

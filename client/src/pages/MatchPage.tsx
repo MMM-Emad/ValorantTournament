@@ -8,6 +8,7 @@ import { connectMatchRoom } from '../lib/matchChat'
 import { getChat, sendChat } from '../api/chat'
 import { getVeto, startVeto } from '../api/veto'
 import { session } from '../lib/session'
+import { useAdminScope } from '../lib/adminScope'
 import type { ChatMessage, Match, Veto } from '../types'
 
 const statusTone = (status: Match['status']) =>
@@ -48,7 +49,7 @@ export default function MatchPage() {
       [mapNumber]: { a: prev[mapNumber]?.a ?? '', b: prev[mapNumber]?.b ?? '', [side]: value },
     }))
 
-  const isAdmin = session.isAdmin()
+  const { canManage } = useAdminScope()
   const signedIn = Boolean(session.get())
 
   const load = useCallback(async () => {
@@ -191,7 +192,9 @@ export default function MatchPage() {
     )
   }
 
-  // Players wait for the round time; the admin keeps working.
+  // A main admin, or an admin of this match's tournament, keeps working.
+  const isAdmin = canManage(match.tournamentId)
+
   if (match.isLocked && !isAdmin) {
     return (
       <div className="mx-auto max-w-4xl px-5 py-12">

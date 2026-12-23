@@ -18,9 +18,11 @@ import TournamentsAdminPage from './pages/admin/TournamentsAdminPage'
 import MapsPage from './pages/admin/MapsPage'
 import AdminsPage from './pages/admin/AdminsPage'
 import FeedbackPage from './pages/FeedbackPage'
+import { AdminScopeProvider } from './lib/adminScope'
 
 export default function App() {
   return (
+    <AdminScopeProvider>
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<HomePage />} />
@@ -79,7 +81,7 @@ export default function App() {
         <Route
           path="admin/tournaments"
           element={
-            <ProtectedRoute adminOnly>
+            <ProtectedRoute staffOnly>
               <TournamentsAdminPage />
             </ProtectedRoute>
           }
@@ -106,5 +108,6 @@ export default function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
+    </AdminScopeProvider>
   )
 }

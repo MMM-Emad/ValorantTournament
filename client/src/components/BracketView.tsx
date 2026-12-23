@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Chip } from './ui'
 import { setRoundTime } from '../api/bracket'
-import { session } from '../lib/session'
+import { useAdminScope } from '../lib/adminScope'
 import type { Bracket, BracketRound, Match } from '../types'
 
 const toLocalInput = (value: string | null) => {
@@ -122,12 +122,16 @@ function RoundColumn({
   round,
   onSaved,
   connector,
+  tournamentId,
 }: {
   round: BracketRound
   onSaved: () => void
   connector: boolean
+  tournamentId: number
 }) {
-  const isAdmin = session.isAdmin()
+  // Round times are a tournament admin's to set, on their own tournament.
+  const { canManage } = useAdminScope()
+  const isAdmin = canManage(tournamentId)
   // The grand final is drawn as its own column with a synthetic id, so its real round id
   // comes from the match itself.
   const roundId = round.id > 0 ? round.id : round.matches[0]?.roundId
@@ -353,6 +357,7 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
                 round={round}
                 onSaved={afterSave}
                 connector={index < rounds.length - 1}
+                tournamentId={bracket.tournamentId}
               />
             ))}
           </div>

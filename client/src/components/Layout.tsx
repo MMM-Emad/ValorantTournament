@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { logout } from '../api/auth'
 import { listMyInvites } from '../api/teams'
 import { session } from '../lib/session'
+import { useAdminScope } from '../lib/adminScope'
 import { Button } from './ui'
 import { CONTACT_EMAIL } from '../pages/ContactPage'
 
@@ -107,11 +108,15 @@ export default function Layout() {
   const isLogin = pathname === '/login'
   const user = session.get()
   const signedIn = Boolean(user)
-  const isAdmin = user?.role === 'Admin'
+  const { isMainAdmin, tournamentIds } = useAdminScope()
+  // A tournament admin gets the Manage tab and nothing else: maps, feedback and
+  // adding a main admin stay with a main admin.
+  const managesAny = isMainAdmin || tournamentIds.length > 0
+  const staffLinks = isMainAdmin ? adminLinks : adminLinks.slice(0, 1)
   const links = !signedIn
     ? publicNavLinks
-    : isAdmin
-      ? [...publicNavLinks, ...playerLinks, ...adminLinks]
+    : managesAny
+      ? [...publicNavLinks, ...playerLinks, ...staffLinks]
       : [...publicNavLinks, ...playerLinks]
 
   useEffect(() => {
@@ -198,8 +203,8 @@ export default function Layout() {
           ],
         },
     { title: 'Help', links: [{ to: '/contact', label: 'Contact' }] },
-    ...(isAdmin
-      ? [{ title: 'Admin', links: adminLinks.map((l) => ({ to: l.to, label: l.label })) }]
+    ...(managesAny
+      ? [{ title: 'Admin', links: staffLinks.map((l) => ({ to: l.to, label: l.label })) }]
       : []),
   ]
 

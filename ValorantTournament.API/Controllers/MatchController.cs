@@ -27,7 +27,8 @@ namespace ValorantTournament.API.Controllers
         [HttpGet("tournament/{tournamentId:int}")]
         public async Task<IActionResult> GetByTournament(int tournamentId)
         {
-            var result = await _matchService.GetByTournamentAsync(tournamentId, User.IsInRole("Admin"));
+            var canManage = await _tournamentAdmins.CanManageAsync(tournamentId, CurrentUserId);
+            var result = await _matchService.GetByTournamentAsync(tournamentId, canManage);
             var response = ApiResponse.Success(result);
             return Ok(response);
         }

@@ -8,6 +8,13 @@ export async function listTournaments(status?: string): Promise<Tournament[]> {
   return result?.tournaments ?? []
 }
 
+// The admin area's list: every tournament for a main admin, only the ones this user
+// runs for a tournament admin. The server decides which, never the browser.
+export async function listManagedTournaments(): Promise<Tournament[]> {
+  const result = await get<TournamentList>('/api/tournament/managed')
+  return result?.tournaments ?? []
+}
+
 export async function getTournament(id: number): Promise<Tournament | null> {
   const result = await get<TournamentResult>(`/api/tournament/${id}`)
   return result?.tournament ?? null

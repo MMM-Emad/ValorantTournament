@@ -5,11 +5,18 @@ import { formatDate } from '../../components/TournamentCard'
 import {
   createTournament,
   deleteTournament,
+  listManagedTournaments,
   listTournaments,
   setTournamentStatus,
   uploadTournamentBanner,
 } from '../../api/tournaments'
-import type { Tournament } from '../../types'
+import {
+  addTournamentAdmin,
+  listTournamentAdmins,
+  removeTournamentAdmin,
+} from '../../api/tournamentAdmins'
+import { useAdminScope } from '../../lib/adminScope'
+import type { Tournament, TournamentAdmin } from '../../types'
 
 const toIso = (value: string) => (value ? new Date(value).toISOString() : '')
 
@@ -84,6 +91,67 @@ export default function TournamentsAdminPage() {
   const [bannerFile, setBannerFile] = useState<File | null>(null)
   const [bannerPreview, setBannerPreview] = useState<string | null>(null)
 
+  const { isMainAdmin } = useAdminScope()
+  const [adminsFor, setAdminsFor] = useState<number | null>(null)
+  const [admins, setAdmins] = useState<TournamentAdmin[] | null>(null)
+  const [adminEmail, setAdminEmail] = useState('')
+  const [adminsError, setAdminsError] = useState('')
+  const [adminsNote, setAdminsNote] = useState('')
+
+  const loadAdmins = useCallback(async (tournamentId: number) => {
+    setAdminsError('')
+    setAdminsNote('')
+    try {
+      const result = await listTournamentAdmins(tournamentId)
+      setAdmins(result?.admins ?? [])
+    } catch (err) {
+      setAdmins(null)
+      setAdminsError(err instanceof Error ? err.message : 'Could not load the admins.')
+    }
+  }, [])
+
+  const openAdmins = (tournamentId: number) => {
+    if (adminsFor === tournamentId) {
+      setAdminsFor(null)
+      return
+    }
+    setAdminsFor(tournamentId)
+    setAdmins(null)
+    void loadAdmins(tournamentId)
+  }
+
+  async function addAdminByEmail(event: React.FormEvent, tournamentId: number) {
+    event.preventDefault()
+    setAdminsError('')
+    setAdminsNote('')
+    setBusy(true)
+    try {
+      const result = await addTournamentAdmin(tournamentId, adminEmail)
+      setAdminsNote(result?.message ?? 'Tournament admin added.')
+      setAdminEmail('')
+      await loadAdmins(tournamentId)
+    } catch (err) {
+      setAdminsError(err instanceof Error ? err.message : 'Could not add the admin.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function dropAdmin(tournamentId: number, userId: string) {
+    setAdminsError('')
+    setAdminsNote('')
+    setBusy(true)
+    try {
+      const result = await removeTournamentAdmin(tournamentId, userId)
+      setAdminsNote(result?.message ?? 'Tournament admin removed.')
+      await loadAdmins(tournamentId)
+    } catch (err) {
+      setAdminsError(err instanceof Error ? err.message : 'Could not remove the admin.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   // The preview is a local blob URL; revoke it whenever the picked file changes.
   useEffect(() => {
     if (!bannerFile) {
@@ -97,13 +165,15 @@ export default function TournamentsAdminPage() {
 
   const refresh = useCallback(async () => {
     try {
-      setTournaments(await listTournaments())
+      // A main admin gets every tournament; a tournament admin gets only their own,
+      // and the server is what decides that.
+      setTournaments(isMainAdmin ? await listTournaments() : await listManagedTournaments())
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load tournaments.')
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [isMainAdmin])
 
   useEffect(() => {
     void refresh()
@@ -164,6 +234,7 @@ export default function TournamentsAdminPage() {
         </div>
       )}
 
+      {isMainAdmin && (
       <Panel className="mt-8 p-5">
         <form onSubmit={onCreate} className="grid gap-5 sm:grid-cols-2">
           <div className="sm:col-span-2">
@@ -236,6 +307,7 @@ export default function TournamentsAdminPage() {
           </div>
         </form>
       </Panel>
+      )}
 
       <section className="mt-12">
         <SectionTitle label="All" title="Every tournament" />
@@ -280,11 +352,81 @@ export default function TournamentsAdminPage() {
                     size="sm"
                     variant="ghost"
                     disabled={busy}
-                    onClick={() => run(() => deleteTournament(t.id), 'Tournament deleted.')}
+                    onClick={() => void openAdmins(t.id)}
                   >
-                    Delete
+                    Admins
                   </Button>
+                  {isMainAdmin && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => run(() => deleteTournament(t.id), 'Tournament deleted.')}
+                    >
+                      Delete
+                    </Button>
+                  )}
                 </div>
+
+                {adminsFor === t.id && (
+                  <div className="w-full border-t border-line pt-4">
+                    <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted">
+                      Admins of this tournament
+                    </p>
+
+                    {adminsError && <p className="mt-2 text-sm text-val-red">{adminsError}</p>}
+                    {adminsNote && <p className="mt-2 text-sm text-val-muted">{adminsNote}</p>}
+
+                    {admins === null ? (
+                      <p className="mt-2 text-sm text-val-muted">Loading.</p>
+                    ) : admins.length === 0 ? (
+                      <p className="mt-2 text-sm text-val-muted">Nobody yet.</p>
+                    ) : (
+                      <ul className="mt-3 space-y-2">
+                        {admins.map((a) => (
+                          <li key={a.userId} className="flex flex-wrap items-center gap-3 text-sm">
+                            <span className="text-val-white">{a.userName}</span>
+                            <span className="text-val-muted">{a.email}</span>
+                            <span className="text-xs text-val-muted/70">
+                              added by {a.addedByName} on {formatDate(a.addedAt)}
+                            </span>
+                            {isMainAdmin && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void dropAdmin(t.id, a.userId)}
+                                className="ml-auto font-display text-[12px] font-bold uppercase tracking-[0.12em] text-val-red"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {isMainAdmin && (
+                      <form
+                        onSubmit={(e) => void addAdminByEmail(e, t.id)}
+                        className="mt-4 flex flex-wrap items-end gap-3"
+                      >
+                        <div className="min-w-[220px] flex-1">
+                          <Field
+                            label="Add by email"
+                            type="email"
+                            required
+                            value={adminEmail}
+                            onChange={(e) => setAdminEmail(e.target.value)}
+                            placeholder="them@example.com"
+                          />
+                        </div>
+                        <Button type="submit" size="sm" disabled={busy}>
+                          Add admin
+                        </Button>
+                      </form>
+                    )}
+                  </div>
+                )}
               </Panel>
             ))}
           </div>
