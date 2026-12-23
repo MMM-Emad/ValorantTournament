@@ -34,6 +34,12 @@ namespace ValorantTournament.Domain.Entites
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
+        // Two people changing this row at the same time used to mean the second one silently won.
+        // SQL Server bumps this on every update and EF puts it in the WHERE clause, so the second
+        // write fails with a conflict instead.
+        [Timestamp]
+        public byte[] RowVersion { get; set; } = Array.Empty<byte>();
+
         public List<TeamMember> Members { get; set; } = new List<TeamMember>();
 
         public List<TeamInvite> Invites { get; set; } = new List<TeamInvite>();

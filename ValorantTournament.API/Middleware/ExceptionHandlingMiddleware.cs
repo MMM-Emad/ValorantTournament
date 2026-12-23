@@ -1,4 +1,5 @@
 ﻿using System.Net;
+using Microsoft.EntityFrameworkCore;
 using ValorantTournament.Application.Exceptions;
 using ValorantTournament.Application.Wrappers;
 
@@ -27,6 +28,11 @@ namespace ValorantTournament.API.Middleware
                 {
                     NotFoundException => (HttpStatusCode.NotFound, ex.Message),
                     ConflictException => (HttpStatusCode.Conflict, ex.Message),
+
+                    // A RowVersion clash: somebody changed the same row between our read and our
+                    // write. Telling them to reload is the honest answer, and the retry is theirs.
+                    DbUpdateConcurrencyException => (HttpStatusCode.Conflict,
+                        "Someone else changed this at the same time. Reload the page and try again."),
                     BadRequestException => (HttpStatusCode.BadRequest, ex.Message),
                     ForbiddenException => (HttpStatusCode.Forbidden, ex.Message),
                     UnauthorizedException => (HttpStatusCode.Unauthorized, ex.Message),

@@ -68,8 +68,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             // A team created before join codes existed gets one here, the first time
             // one of its members opens this page, so no backfill migration is needed.
-            if (await EnsureJoinCodesAsync(teams))
-                await _context.SaveChangesAsync();
+            await EnsureJoinCodesAsync(teams);
 
             var users = await LoadUsersAsync(teams);
 
@@ -404,7 +403,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (await _context.TournamentAdmins.AnyAsync(a => a.TournamentId == team.TournamentId && a.UserId == userId))
                 return new InviteResponseDTO { Message = "You run this tournament, so you cannot play in it!" };
 
-            _context.TeamMembers.Add(new TeamMember
+            team.Members.Add(new TeamMember
             {
                 TeamId = team.Id,
                 TournamentId = team.TournamentId,
@@ -417,14 +416,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             invite.Status = InviteStatus.Accepted;
             invite.RespondedAt = DateTime.UtcNow;
 
-            await _context.SaveChangesAsync();
+            // The member row and the team row go in one save. The team row carries the concurrency
+            // token, so two players accepting the last seat at the same moment cannot both win, and
+            // the one that loses leaves no half-joined member behind.
+            RefreshStatus(team);
 
-            var updated = await LoadTeamAsync(team.Id);
-            if (updated is not null)
-            {
-                RefreshStatus(updated);
-                await _context.SaveChangesAsync();
-            }
+            await _context.SaveChangesAsync();
 
             var users = await LoadInvitedUsersAsync(new List<TeamInvite> { invite });
 
@@ -854,20 +851,31 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private const string RosterLockedMessage =
             "The roster is locked because the tournament has started. Players can no longer be added, removed, or leave.";
 
-        private async Task<bool> EnsureJoinCodesAsync(List<Team> teams)
+        // This used to assign the code in memory and save the whole list. Two members opening the
+        // page at the same moment both generated one and the second save overwrote the first, so a
+        // captain could hand out a code that no longer worked. Each code is now claimed with a
+        // single conditional UPDATE: whoever gets there first wins and nobody overwrites anybody.
+        private async Task EnsureJoinCodesAsync(List<Team> teams)
         {
-            var changed = false;
-
             foreach (var team in teams)
             {
                 if (!string.IsNullOrEmpty(team.JoinCode))
                     continue;
 
-                team.JoinCode = await GenerateJoinCodeAsync();
-                changed = true;
-            }
+                var code = await GenerateJoinCodeAsync();
 
-            return changed;
+                var claimed = await _context.Teams
+                    .Where(t => t.Id == team.Id && (t.JoinCode == null || t.JoinCode == ""))
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(t => t.JoinCode, code));
+
+                team.JoinCode = claimed > 0
+                    ? code
+                    : await _context.Teams
+                        .AsNoTracking()
+                        .Where(t => t.Id == team.Id)
+                        .Select(t => t.JoinCode)
+                        .FirstOrDefaultAsync();
+            }
         }
 
         private async Task<string> GenerateJoinCodeAsync()

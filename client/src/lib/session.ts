@@ -18,10 +18,9 @@ export const session = {
   get(): AuthUser | null {
     const user = read()
     if (!user) return null
-    if (new Date(user.expiresOn).getTime() < Date.now()) {
-      session.clear()
-      return null
-    }
+    // An expired access token is not a logged-out session. It lives ten minutes now, and the API
+    // client refreshes it silently on the first 401 with the HttpOnly cookie. Only a refresh that
+    // fails ends the session, which the interceptor already handles.
     return user
   },
   set(user: AuthUser) {

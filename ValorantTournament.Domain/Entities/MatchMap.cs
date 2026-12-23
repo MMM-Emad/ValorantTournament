@@ -41,5 +41,11 @@ namespace ValorantTournament.Domain.Entites
         public string? ResultEnteredByAdminId { get; set; }
 
         public DateTime? ResultEnteredAt { get; set; }
+
+        // Two people changing this row at the same time used to mean the second one silently won.
+        // SQL Server bumps this on every update and EF puts it in the WHERE clause, so the second
+        // write fails with a conflict instead.
+        [Timestamp]
+        public byte[] RowVersion { get; set; } = Array.Empty<byte>();
     }
 }
