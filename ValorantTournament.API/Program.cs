@@ -1,4 +1,5 @@
-﻿using Microsoft.OpenApi;
+﻿using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.OpenApi;
 using ValorantTournament.API.Json;
 using ValorantTournament.API.Middleware;
 using ValorantTournament.API.Hubs;
@@ -12,6 +13,23 @@ namespace ValorantTournament.API
         public static void Main(string[] args)
         {
             var builder = WebApplication.CreateBuilder(args);
+
+            // Behind Cloudflare or Azure App Service the request reaches the app as plain HTTP
+            // from the proxy, and the real scheme and client IP travel in the X-Forwarded-*
+            // headers. Without this the app answers every call with a redirect to https the
+            // browser can never satisfy, and the rate limiter sees one address for everybody.
+            builder.Services.Configure<ForwardedHeadersOptions>(options =>
+            {
+                options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+
+                // The hop addresses are not known ahead of time (Cloudflare rotates them and the
+                // app only ever sees App Service's front end), so trust the hop. That is safe
+                // only while the app is reachable through the proxy alone: keep the App Service
+                // access restrictions on so nothing can call it directly and forge the header.
+                options.KnownIPNetworks.Clear();
+                options.KnownProxies.Clear();
+            });
+
 
             builder.Services.AddCors(options =>
             {
@@ -58,6 +76,10 @@ namespace ValorantTournament.API
             builder.Services.InfrastructureConfiguration(builder.Configuration, builder.Environment);
 
             var app = builder.Build();
+
+            // First in the pipeline: everything below, including the HTTPS redirect and the
+            // rate limiter, reads the real scheme and client IP from here.
+            app.UseForwardedHeaders();
 
             app.UseMiddleware<ExceptionHandlingMiddleware>();
 

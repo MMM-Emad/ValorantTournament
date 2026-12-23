@@ -869,6 +869,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         private static bool IsRegistrationOpen(Tournament tournament)
         {
+            // The draw freezes the entry list: a team that registers after it would count in the
+            // tournament but have no place in the bracket and could never get one. Every entry
+            // point goes through here, so the check lives here rather than in each of them.
+            if (tournament.BracketGeneratedAt is not null)
+                return false;
+
             var now = DateTime.UtcNow;
             return tournament.Status == TournamentStatus.Registration
                 && now >= tournament.RegistrationOpenAt

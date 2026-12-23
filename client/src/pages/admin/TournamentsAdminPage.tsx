@@ -16,9 +16,25 @@ import {
   removeTournamentAdmin,
 } from '../../api/tournamentAdmins'
 import { useAdminScope } from '../../lib/adminScope'
-import type { Tournament, TournamentAdmin } from '../../types'
+import type { Tournament, TournamentAdmin, TournamentStatus } from '../../types'
 
 const toIso = (value: string) => (value ? new Date(value).toISOString() : '')
+
+// Mirrors the transition table in TournamentService.SetStatusAsync, so the page never offers a
+// move the API will refuse. Registration comes back only as the undo for closing it too early,
+// and only until the draw: after that the entry list is frozen.
+const STATUS_MOVES: Record<TournamentStatus, TournamentStatus[]> = {
+  Draft: ['Registration'],
+  Registration: ['Running'],
+  Running: ['Registration', 'Finished'],
+  Finished: ['Running'],
+}
+
+function nextStatuses(tournament: Tournament): TournamentStatus[] {
+  return STATUS_MOVES[tournament.status].filter(
+    (status) => status !== 'Registration' || !tournament.bracketGeneratedAt,
+  )
+}
 
 // One picker for the create form and for every row: a preview plus a button that opens the
 // file dialog. The input is hidden and cleared after each pick so the same file can be
@@ -333,8 +349,7 @@ export default function TournamentsAdminPage() {
                   onPick={(file) => run(() => uploadTournamentBanner(t.id, file), 'Banner saved.')}
                 />
                 <div className="flex flex-wrap gap-2">
-                  {(['Draft', 'Registration', 'Running', 'Finished'] as const)
-                    .filter((s) => s !== t.status)
+                  {nextStatuses(t)
                     .map((s) => (
                       <Button
                         key={s}

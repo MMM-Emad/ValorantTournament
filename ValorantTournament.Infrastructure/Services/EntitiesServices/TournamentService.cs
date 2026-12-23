@@ -168,6 +168,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (!Enum.TryParse<TournamentStatus>(updateTournamentStatusDTO.Status.Trim(), true, out var status))
                 return new TournamentResponseDTO { Message = "Unknown tournament status!" };
 
+            if (!IsAllowedStatusMove(tournament.Status, status))
+                return new TournamentResponseDTO { Message = $"A tournament cannot move from {tournament.Status} to {status}!" };
+
+            // The draw freezes the entry list. Reopening registration after it would let teams
+            // in that have no place in the bracket and can never get one, so it is refused.
+            if (status == TournamentStatus.Registration && tournament.BracketGeneratedAt is not null)
+                return new TournamentResponseDTO { Message = "The bracket is already drawn, so registration cannot reopen!" };
+
+            // Going back to Registration from Running is the undo for closing it too early, and
+            // it stays available until the draw. Finished -> Running is the correction path.
             // Reopening is allowed: a Finished tournament can be brought back after a correction.
             tournament.Status = status;
             await _context.SaveChangesAsync();
@@ -322,5 +332,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             RegistrationOpen = IsRegistrationOpen(tournament),
             CreatedAt = tournament.CreatedAt
         };
+
+        // The only moves an admin can make. Anything else - reopening a finished tournament to
+        // registration, jumping Draft straight to Running, skipping the draw - is refused here.
+        private static bool IsAllowedStatusMove(TournamentStatus from, TournamentStatus to)
+        {
+            return (from, to) switch
+            {
+                (TournamentStatus.Draft, TournamentStatus.Registration) => true,
+                (TournamentStatus.Registration, TournamentStatus.Running) => true,
+                (TournamentStatus.Running, TournamentStatus.Registration) => true,
+                (TournamentStatus.Running, TournamentStatus.Finished) => true,
+                (TournamentStatus.Finished, TournamentStatus.Running) => true,
+                _ => false
+            };
+        }
     }
 }
