@@ -35,7 +35,22 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
             });
 
             services
-                .AddIdentity<AppUser, IdentityRole>()
+                .AddIdentity<AppUser, IdentityRole>(options =>
+                {
+                    // Explicit rather than inherited defaults, so the policy the site
+                    // actually enforces can be read in one place.
+                    options.Password.RequiredLength = 8;
+                    options.Password.RequireDigit = true;
+                    options.Password.RequireUppercase = true;
+                    options.Password.RequireLowercase = true;
+                    options.Password.RequireNonAlphanumeric = true;
+
+                    // Per-account lockout, counted in AuthService.LoginAsync. The IP rate
+                    // limiter alone does not stop a distributed guess at one account.
+                    options.Lockout.MaxFailedAccessAttempts = 5;
+                    options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+                    options.Lockout.AllowedForNewUsers = true;
+                })
                 .AddEntityFrameworkStores<AppDbContext>()
                 .AddDefaultTokenProviders();
 
@@ -73,8 +88,11 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuerSigningKey = true,
-                    ValidateIssuer = false,
-                    ValidateAudience = false,
+                    // Issuer and audience are configured and stamped into every token this
+                    // API issues, so validate them: a token minted for another service
+                    // with the same key should not open this one.
+                    ValidateIssuer = true,
+                    ValidateAudience = true,
                     ValidateLifetime = true,
                     ValidIssuer = configuration["JWT:Issuer"],
                     ValidAudience = configuration["JWT:Audience"],

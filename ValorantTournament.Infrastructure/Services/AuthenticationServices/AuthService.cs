@@ -106,10 +106,20 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             var loginResponse = new LoginResponseDTO();
             var user = await _userManager.FindByEmailAsync(loginDto.Email);
 
+            // Lockout is counted per account, not per address: the rate limiter slows one
+            // source down, but a distributed guess at one account walked straight past it.
+            if (user is not null && await _userManager.IsLockedOutAsync(user))
+                throw new UnauthorizedException("Too many failed attempts. Try again in a few minutes.");
+
             if (user is null || !await _userManager.CheckPasswordAsync(user, loginDto.Password))
             {
+                if (user is not null)
+                    await _userManager.AccessFailedAsync(user);
+
                 throw new UnauthorizedException("Email or Password is incorrect!");
             }
+
+            await _userManager.ResetAccessFailedCountAsync(user);
 
             var role = await _userManager.GetRolesAsync(user);
             var session = await CreateSessionAsync(user);
@@ -132,7 +142,8 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         {
             var loginResponse = new LoginResponseDTO();
 
-            var user = await _userManager.Users.SingleOrDefaultAsync(u => u.RefreshTokens.Any(rf => rf.Token == token));
+            var tokenHash = HashToken(token);
+            var user = await _userManager.Users.SingleOrDefaultAsync(u => u.RefreshTokens.Any(rf => rf.Token == tokenHash));
 
             if (user == null)
             {
@@ -140,10 +151,24 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 return loginResponse;
             }
 
-            var refreshToken = user.RefreshTokens.Single(rt => rt.Token == token);
+            var refreshToken = user.RefreshTokens.Single(rt => rt.Token == tokenHash);
 
             if (!refreshToken.IsActive)
             {
+                // A revoked-but-unexpired token presented again means somebody kept a copy
+                // of a token that was already rotated away: the classic stolen-cookie
+                // signal. Kill every session the account has, not just this one. The short
+                // grace window covers two tabs refreshing with the same cookie at once.
+                if (refreshToken.RevokedOn is not null && !refreshToken.IsExpired &&
+                    refreshToken.RevokedOn < DateTime.UtcNow.AddSeconds(-30))
+                {
+                    foreach (var active in user.RefreshTokens.Where(t => t.IsActive))
+                        active.RevokedOn = DateTime.UtcNow;
+
+                    await _userManager.UpdateAsync(user);
+                    _logger.LogWarning("Refresh token reuse detected for user {UserId}; all sessions revoked.", user.Id);
+                }
+
                 loginResponse.Message = "Inactive Refresh Token!";
                 return loginResponse;
             }
@@ -152,8 +177,9 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             refreshToken.RevokedOn = DateTime.UtcNow;
 
             // Generate New RefreshToken and Append It to The User
-            var newRefreshToken = GenerateRefreshToken();
+            var (plainToken, newRefreshToken) = GenerateRefreshToken();
             user.RefreshTokens.Add(newRefreshToken);
+            PruneExpiredTokens(user);
             await _userManager.UpdateAsync(user);
 
             // Create New JWT Token
@@ -169,7 +195,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             loginResponse.ExpiresOn = jwtToken.ValidTo;
             var role = await _userManager.GetRolesAsync(user);
             loginResponse.Role = role.FirstOrDefault();
-            loginResponse.RefreshToken = newRefreshToken.Token;
+            loginResponse.RefreshToken = plainToken;
             loginResponse.RefreshTokenExpiration = newRefreshToken.ExpiresOn;
 
             return loginResponse;
@@ -288,12 +314,13 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
         public async Task<bool> RevokeTokenAsync(string token)
         {
-            var user = await _userManager.Users.SingleOrDefaultAsync(u => u.RefreshTokens.Any(rf => rf.Token == token));
+            var tokenHash = HashToken(token);
+            var user = await _userManager.Users.SingleOrDefaultAsync(u => u.RefreshTokens.Any(rf => rf.Token == tokenHash));
 
             if (user == null)
                 return false;
 
-            var refreshToken = user.RefreshTokens.Single(rt => rt.Token == token);
+            var refreshToken = user.RefreshTokens.Single(rt => rt.Token == tokenHash);
 
             if (!refreshToken.IsActive)
                 return false;
@@ -337,18 +364,26 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             return jwtSecurityToken;
         }
 
-        private RefreshTokenModel GenerateRefreshToken()
+        // Only the hash is stored: a database leak then hands out nothing that can be
+        // presented as a cookie. The plain token exists in the response and nowhere else.
+        private static string HashToken(string token) =>
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+        private static (string PlainToken, RefreshTokenModel Stored) GenerateRefreshToken()
         {
-            var randomNumber = new byte[32];
-            using var generator = new RNGCryptoServiceProvider();
-            generator.GetBytes(randomNumber);
-            return new RefreshTokenModel
+            var plainToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+            return (plainToken, new RefreshTokenModel
             {
-                Token = Convert.ToBase64String(randomNumber),
+                Token = HashToken(plainToken),
                 ExpiresOn = DateTime.UtcNow.AddDays(7),
                 CreatedOn = DateTime.UtcNow
-            };
+            });
         }
+
+        // Expired rows are dead weight; revoked-but-unexpired ones stay, because reuse
+        // detection above needs to recognise them.
+        private static void PruneExpiredTokens(AppUser user) =>
+            user.RefreshTokens?.RemoveAll(t => t.IsExpired);
 
         private async Task SendPasswordResetOtpAsync(string email)
         {
@@ -358,32 +393,20 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             await _emailService.SendEmailAsync(email, subject, htmlBody);
         }
 
-        // One place issues the session: the JWT plus the refresh token, reusing the
-        // active refresh token when the user already has one.
+        // One place issues the session: the JWT plus a refresh token of its own. Every
+        // login gets a fresh token instead of sharing the account's one active token
+        // across devices, so revoking one session leaves the others alone and reuse of
+        // a rotated token can be told apart from a second device signing in.
         private async Task<(string Token, DateTime ExpiresOn, string RefreshToken, DateTime RefreshTokenExpiration)> CreateSessionAsync(AppUser user)
         {
             var jwtSecurityToken = await CreateJwtToken(user);
 
-            string refreshToken;
-            DateTime refreshTokenExpiration;
+            var (plainToken, newRefreshToken) = GenerateRefreshToken();
+            user.RefreshTokens.Add(newRefreshToken);
+            PruneExpiredTokens(user);
+            await _userManager.UpdateAsync(user);
 
-            var activeRefreshToken = user.RefreshTokens.FirstOrDefault(t => t.IsActive);
-
-            if (activeRefreshToken is not null)
-            {
-                refreshToken = activeRefreshToken.Token;
-                refreshTokenExpiration = activeRefreshToken.ExpiresOn;
-            }
-            else
-            {
-                var newRefreshToken = GenerateRefreshToken();
-                refreshToken = newRefreshToken.Token;
-                refreshTokenExpiration = newRefreshToken.ExpiresOn;
-                user.RefreshTokens.Add(newRefreshToken);
-                await _userManager.UpdateAsync(user);
-            }
-
-            return (new JwtSecurityTokenHandler().WriteToken(jwtSecurityToken), jwtSecurityToken.ValidTo, refreshToken, refreshTokenExpiration);
+            return (new JwtSecurityTokenHandler().WriteToken(jwtSecurityToken), jwtSecurityToken.ValidTo, plainToken, newRefreshToken.ExpiresOn);
         }
     }
 }
