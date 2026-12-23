@@ -31,7 +31,11 @@ const STATUS_MOVES: Record<TournamentStatus, TournamentStatus[]> = {
 }
 
 function nextStatuses(tournament: Tournament): TournamentStatus[] {
-  return STATUS_MOVES[tournament.status].filter(
+  // A status the page does not know about must not take it down: offering no moves is the safe
+  // answer, and the row still shows what the API says.
+  const moves = STATUS_MOVES[tournament.status] ?? []
+
+  return moves.filter(
     (status) => status !== 'Registration' || !tournament.bracketGeneratedAt,
   )
 }
