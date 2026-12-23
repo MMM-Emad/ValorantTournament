@@ -37,6 +37,10 @@ namespace ValorantTournament.API.Middleware
             };
         }
 
+        private static bool IsUniqueViolation(DbUpdateException exception) =>
+            exception.InnerException is Microsoft.Data.SqlClient.SqlException sql
+            && sql.Number is 2601 or 2627;
+
         public async Task InvokeAsync(HttpContext context)
         {
             try
@@ -55,6 +59,13 @@ namespace ValorantTournament.API.Middleware
                     // this" on a score entry reads as if the score was wrong.
                     DbUpdateConcurrencyException concurrency => (HttpStatusCode.Conflict,
                         ConcurrencyMessage(concurrency)),
+
+                    // A unique index lost a race the checks could not see: the same
+                    // slug, invite or roster slot taken between our read and write.
+                    // That is a conflict to retry, not a server fault.
+                    DbUpdateException update when IsUniqueViolation(update) =>
+                        (HttpStatusCode.Conflict,
+                         "Someone else just took that. Reload the page and try again."),
                     BadRequestException => (HttpStatusCode.BadRequest, ex.Message),
                     ForbiddenException => (HttpStatusCode.Forbidden, ex.Message),
                     UnauthorizedException => (HttpStatusCode.Unauthorized, ex.Message),

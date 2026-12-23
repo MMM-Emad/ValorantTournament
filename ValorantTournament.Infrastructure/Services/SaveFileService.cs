@@ -31,6 +31,7 @@ namespace ValorantTournament.Infrastructure.Services
         public async Task<SaveFileResultDTO> UploadImageAsync(IFormFile file)
         {
             ValidateFile(file, MaxSize);
+            ValidateImage(file);
 
             var uploadParams = new ImageUploadParams
             {
@@ -71,6 +72,20 @@ namespace ValorantTournament.Infrastructure.Services
 
             var result = await _cloudinary.DestroyAsync(deletionParams);
             return result.StatusCode == HttpStatusCode.OK;
+        }
+
+        // Screenshots and banners are images; anything else is refused here rather
+        // than trusted to Cloudinary, whatever the caller checked.
+        private static readonly HashSet<string> ImageExtensions =
+            new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".webp" };
+        private static readonly HashSet<string> ImageContentTypes =
+            new(StringComparer.OrdinalIgnoreCase) { "image/png", "image/jpeg", "image/webp" };
+
+        private static void ValidateImage(IFormFile file)
+        {
+            if (!ImageExtensions.Contains(Path.GetExtension(file.FileName))
+                || !ImageContentTypes.Contains(file.ContentType))
+                throw new BadRequestException("Only png, jpg or webp images can be uploaded.");
         }
 
         private static void ValidateFile(IFormFile file, long maxSize)

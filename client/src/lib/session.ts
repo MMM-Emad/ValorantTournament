@@ -2,12 +2,22 @@
 import type { AuthUser } from '../types'
 
 const USER_KEY = 'vt.user'
-const TOKEN_KEY = 'vt.token'
+
+// The access token lives in memory only. Persisting it put a bearer credential
+// where any script on the page could read it; the HttpOnly refresh cookie is
+// the durable half, and the API client silently exchanges it for a fresh
+// access token after a reload. Only the profile is stored, without the token.
+let memoryToken: string | null = null
+localStorage.removeItem('vt.token')
 
 export const tokenStore = {
-  get: () => localStorage.getItem(TOKEN_KEY),
-  set: (token: string) => localStorage.setItem(TOKEN_KEY, token),
-  clear: () => localStorage.removeItem(TOKEN_KEY),
+  get: () => memoryToken,
+  set: (token: string) => {
+    memoryToken = token
+  },
+  clear: () => {
+    memoryToken = null
+  },
 }
 
 function read(): AuthUser | null {
@@ -15,7 +25,7 @@ function read(): AuthUser | null {
   if (!raw) return null
   try {
     const parsed = JSON.parse(raw) as AuthUser
-    return parsed?.token ? parsed : null
+    return parsed?.id ? { ...parsed, token: memoryToken ?? '' } : null
   } catch {
     return null
   }
@@ -42,7 +52,7 @@ function subscribe(listener: () => void) {
 
 // Another tab signing in or out writes the same keys; follow it here too.
 window.addEventListener('storage', (event) => {
-  if (event.key !== USER_KEY && event.key !== TOKEN_KEY) return
+  if (event.key !== USER_KEY) return
   current = read()
   emit()
 })
@@ -56,15 +66,14 @@ export const session = {
   },
   set(user: AuthUser) {
     current = user
-    localStorage.setItem(USER_KEY, JSON.stringify(user))
     tokenStore.set(user.token)
+    localStorage.setItem(USER_KEY, JSON.stringify({ ...user, token: '' }))
     emit()
   },
   updateToken(token: string) {
     tokenStore.set(token)
     if (current && current.token !== token) {
       current = { ...current, token }
-      localStorage.setItem(USER_KEY, JSON.stringify(current))
       emit()
     }
   },

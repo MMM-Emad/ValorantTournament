@@ -8,8 +8,14 @@ export const api = axios.create({
   withCredentials: true,
 })
 
-api.interceptors.request.use((config) => {
-  const token = tokenStore.get()
+api.interceptors.request.use(async (config) => {
+  let token = tokenStore.get()
+  // After a reload the profile is restored but the access token is not: it is
+  // memory-only now. Exchange the refresh cookie before the first signed-in
+  // call instead of sending it bare and eating a 401.
+  if (!token && session.get() && !String(config.url ?? '').includes('/api/auth/')) {
+    token = await refreshAccessToken()
+  }
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
