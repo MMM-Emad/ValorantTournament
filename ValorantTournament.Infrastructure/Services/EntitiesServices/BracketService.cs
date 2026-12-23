@@ -98,9 +98,26 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                   Message = "The bracket is published, so it can no longer be redrawn."
               };
 
+            var teamIds = await _context.Teams
+                .Where(t => t.TournamentId == tournamentId && t.Status == TeamStatus.Registered)
+                .Select(t => t.Id)
+                .ToListAsync();
+
+            if (teamIds.Count < 2)
+                return new BracketResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "At least two registered teams are needed to draw a bracket."
+                };
+
             var existingRounds = await _context.Rounds
                 .Where(r => r.TournamentId == tournamentId)
                 .ToListAsync();
+
+            // Everything below writes: the old bracket is torn down and the new one built over about
+            // ten saves. In one transaction, a failure halfway leaves the old bracket in place
+            // instead of half a new one. An early return from here on disposes it uncommitted.
+            await using var transaction = await _context.Database.BeginTransactionAsync();
 
             if (existingRounds.Count > 0)
             {
@@ -136,18 +153,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 _context.Rounds.RemoveRange(existingRounds);
                 await _context.SaveChangesAsync();
             }
-
-            var teamIds = await _context.Teams
-                .Where(t => t.TournamentId == tournamentId && t.Status == TeamStatus.Registered)
-                .Select(t => t.Id)
-                .ToListAsync();
-
-            if (teamIds.Count < 2)
-                return new BracketResponseDTO
-                {
-                    IsSuccess = false,
-                    Message = "At least two registered teams are needed to draw a bracket."
-                };
 
             var random = Random.Shared;
             var shuffled = teamIds.OrderBy(_ => random.Next()).ToList();
@@ -383,6 +388,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             tournament.BracketGeneratedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
+
+            await transaction.CommitAsync();
 
             var allRounds = await _context.Rounds
                 .AsNoTracking()

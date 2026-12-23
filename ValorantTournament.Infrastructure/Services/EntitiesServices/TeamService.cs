@@ -211,6 +211,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.Status == TeamStatus.Withdrawn)
                 return new TeamResponseDTO { Message = "This team has already withdrawn!" };
 
+            // A team that is in the bracket cannot be deleted: the matches point at it with a
+            // Restrict foreign key, so the delete would come back as a 500 halfway through.
+            // Withdrawing is the way out for a team that has already been drawn.
+            var inBracket = await _context.Matches.AnyAsync(m =>
+                m.TournamentId == team.TournamentId &&
+                (m.TeamAId == team.Id || m.TeamBId == team.Id || m.WinnerTeamId == team.Id));
+
+            if (inBracket)
+                return new TeamResponseDTO { Message = "This team is in the bracket, so it cannot be deleted. Withdraw it instead." };
+
             // Once the tournament is running the roster is frozen, for the admin too.
             if (!IsRegistrationOpen(team.Tournament))
                 return new TeamResponseDTO { Message = RosterLockedMessage };

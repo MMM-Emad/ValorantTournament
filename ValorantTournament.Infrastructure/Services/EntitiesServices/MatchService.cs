@@ -308,6 +308,34 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Message = "A later match has already been played. Revert that result first."
                 };
 
+            // The team is about to be taken back out of the next match, so anything that match
+            // already holds from it has to go too: its veto was played by a team that will not be
+            // there, and its map rows name a side picker who is gone. If a map result is already
+            // entered down there, the revert is refused rather than wiping it silently.
+            var downstreamIds = new List<int>();
+
+            if (match.NextMatchId is not null)
+                downstreamIds.Add(match.NextMatchId.Value);
+
+            if (match.LoserNextMatchId is not null)
+                downstreamIds.Add(match.LoserNextMatchId.Value);
+
+            if (downstreamIds.Count > 0)
+            {
+                var enteredDownstream = await _context.MatchMaps.AnyAsync(m =>
+                    downstreamIds.Contains(m.MatchId) && m.ResultEnteredAt != null);
+
+                if (enteredDownstream)
+                    return new MatchResponseDTO
+                    {
+                        IsSuccess = false,
+                        Message = "A map result is already entered in the next match. Revert that one first."
+                    };
+
+                await ClearDownstreamVetoAsync(downstreamIds);
+            }
+
+
             foreach (var playedMap in await _context.MatchMaps.Where(m => m.MatchId == match.Id).ToListAsync())
             {
                 playedMap.TeamAScore = null;
@@ -388,6 +416,30 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .FirstOrDefaultAsync();
 
             return publishedAt is not null;
+        }
+
+        // Reverting a result used to leave the downstream match's veto and map rows behind, so the
+        // team that replaced the reverted one walked into a veto it never played. This is the same
+        // cleanup an admin would do by hand with "reset veto", done where the problem is created.
+        private async Task ClearDownstreamVetoAsync(List<int> matchIds)
+        {
+            var sessions = await _context.VetoSessions
+                .Include(s => s.Steps)
+                .Where(s => matchIds.Contains(s.MatchId))
+                .ToListAsync();
+
+            if (sessions.Count > 0)
+            {
+                _context.VetoSteps.RemoveRange(sessions.SelectMany(s => s.Steps));
+                _context.VetoSessions.RemoveRange(sessions);
+            }
+
+            var maps = await _context.MatchMaps
+                .Where(m => matchIds.Contains(m.MatchId))
+                .ToListAsync();
+
+            if (maps.Count > 0)
+                _context.MatchMaps.RemoveRange(maps);
         }
 
         // Locked once a match fed by this one has been played: no silent cascade.
