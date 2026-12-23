@@ -160,11 +160,13 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             var currentHash = string.IsNullOrEmpty(currentRefreshToken)
                 ? null
                 : AuthService.HashToken(currentRefreshToken);
-            foreach (var token in user.RefreshTokens?.Where(t => t.IsActive) ?? Enumerable.Empty<RefreshTokenModel>())
-            {
-                if (currentHash is null || token.Token != currentHash)
-                    token.RevokedOn = DateTime.UtcNow;
-            }
+
+            // Removed, not revoked. A revoked-but-unexpired token that comes back is
+            // what the refresh endpoint reads as a stolen cookie, and it answers by
+            // revoking every session the account has - this one included. So a laptop
+            // signed out by a password change would take this session down with it the
+            // next time it tried to refresh. A deleted row is unknown to that check.
+            user.RefreshTokens?.RemoveAll(t => currentHash is null || t.Token != currentHash);
 
             // The event is logged, never the values.
             _context.UserProfileChangeLogs.Add(new UserProfileChangeLog
