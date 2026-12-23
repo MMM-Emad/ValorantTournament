@@ -15,7 +15,12 @@ export class ApiError extends Error {
 // A 404 means the thing really is not there. Anything else is a failure to
 // load, and pages must not dress it up as an empty or not-found state.
 export function isNotFound(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 404
+  // matches, veto, chat and bracket talk to axios directly, so their failures arrive
+  // as a raw AxiosError rather than an ApiError. Reading only ApiError made every real
+  // 404 on the match and veto pages show as "could not load" instead of "not found".
+  if (error instanceof ApiError) return error.status === 404
+  if (axios.isAxiosError(error)) return error.response?.status === 404
+  return false
 }
 
 export function toApiError(error: unknown): ApiError {

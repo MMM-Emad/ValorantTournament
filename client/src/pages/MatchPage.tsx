@@ -161,7 +161,7 @@ export default function MatchPage() {
       setChatBody('')
       setChatFile(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not send that.')
+      setError(e instanceof Error ? errorMessage(e) : 'Could not send that.')
     } finally {
       setChatBusy(false)
     }
@@ -176,7 +176,7 @@ export default function MatchPage() {
       setNote(done)
       await load()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Something went wrong.')
+      setError(e instanceof Error ? errorMessage(e) : 'Something went wrong.')
     } finally {
       setBusy(false)
     }

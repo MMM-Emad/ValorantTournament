@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Chip } from './ui'
 import { setRoundTime } from '../api/bracket'
+import { errorMessage } from '../lib/api'
 import { useAdminScope } from '../lib/adminScope'
 import type { Bracket, BracketRound, Match } from '../types'
 
@@ -192,7 +193,7 @@ function RoundColumn({
       setEditing(false)
       onSaved()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save the time.')
+      setError(e instanceof Error ? errorMessage(e) : 'Could not save the time.')
     } finally {
       setBusy(false)
     }

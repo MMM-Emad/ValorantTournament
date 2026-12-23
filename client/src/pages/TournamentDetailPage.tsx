@@ -111,7 +111,7 @@ export default function TournamentDetailPage() {
       else await rejectWithdrawal(teamId)
       setReloadKey((key) => key + 1)
     } catch (e) {
-      setTeamError(e instanceof Error ? e.message : 'That did not work.')
+      setTeamError(e instanceof Error ? errorMessage(e) : 'That did not work.')
     } finally {
       setBusy(false)
     }
@@ -294,7 +294,7 @@ export default function TournamentDetailPage() {
                           const fresh = await getBracket(tournament.id)
                           setBracket(fresh.bracket)
                         } catch (e) {
-                          setBracketError(e instanceof Error ? e.message : 'Could not draw the bracket.')
+                          setBracketError(e instanceof Error ? errorMessage(e) : 'Could not draw the bracket.')
                         } finally {
                           setBusy(false)
                         }
@@ -321,7 +321,7 @@ export default function TournamentDetailPage() {
                             const fresh = await getBracket(tournament.id)
                             setBracket(fresh.bracket)
                           } catch (e) {
-                            setBracketError(e instanceof Error ? e.message : 'Could not redraw the bracket.')
+                            setBracketError(e instanceof Error ? errorMessage(e) : 'Could not redraw the bracket.')
                           } finally {
                             setBusy(false)
                           }
@@ -353,7 +353,7 @@ export default function TournamentDetailPage() {
                             const played = await listMatches(tournament.id).catch(() => [] as Match[])
                             setMatches(played)
                           } catch (e) {
-                            setBracketError(e instanceof Error ? e.message : 'Could not publish the bracket.')
+                            setBracketError(e instanceof Error ? errorMessage(e) : 'Could not publish the bracket.')
                           } finally {
                             setBusy(false)
                           }
