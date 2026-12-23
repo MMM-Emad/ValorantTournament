@@ -592,6 +592,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.Status != TeamStatus.WithdrawalRequested)
                 return new TeamResponseDTO { Message = "This team has no withdrawal waiting." };
 
+            // The status, the approval row and the bracket recompute are one change: a failure
+            // between them left a team marked Withdrawn with its open matches never forfeited.
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
             team.Status = TeamStatus.Withdrawn;
             team.WithdrawalApprovedByUserId = adminUserId;
             await _context.SaveChangesAsync();
@@ -600,6 +604,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // other team, and the tournament may be over as a result.
             await BracketResolver.ResolveAsync(_context, team.TournamentId, adminUserId);
             await SyncTournamentStatusAsync(team.TournamentId);
+
+            await transaction.CommitAsync();
 
             var users = await LoadUsersAsync(new List<Team> { team });
 

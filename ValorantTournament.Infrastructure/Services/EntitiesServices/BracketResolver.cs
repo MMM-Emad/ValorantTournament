@@ -70,10 +70,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Select(t => t.Id)
                 .ToListAsync();
 
+            // One change per pass, so a big draw needs a pass per match: a flat cap of 60 stopped a
+            // 128-slot bracket four matches short, and the draw still returned success. The cap is
+            // sized to the bracket now, and it is only there so a bug cannot spin forever.
+            var matchCount = await context.Matches.CountAsync(m => m.TournamentId == tournamentId);
+            var maxPasses = matchCount * 3 + 20;
+
             bool changed = true;
             int guard = 0;
 
-            while (changed && guard++ < 60)
+            while (changed && guard++ < maxPasses)
             {
                 changed = false;
 

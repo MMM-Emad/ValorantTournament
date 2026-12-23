@@ -9,6 +9,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 {
     public class MatchService : IMatchService
     {
+        // Real overtimes stop nowhere near this. It exists so one extra digit in a score box
+        // cannot go in as a 500-0 map and poison the map differential in the standings.
+        private const int MaxMapScore = 30;
         private readonly AppDbContext _context;
 
         public MatchService(AppDbContext context)
@@ -175,6 +178,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Message = "A map ends at 13 with a two round lead, or in overtime (13-11, 14-12, 15-13...)."
                 };
 
+            if (high > MaxMapScore)
+                return new MatchResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = $"A map score above {MaxMapScore} is not a real score. Check the digits."
+                };
+
+            // The score, the series row, the result log and the two placements are one change. Each
+            // was its own save, so a failure in the middle left a match marked Done with the winner
+            // never placed in the next round.
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
             map.TeamAScore = a;
             map.TeamBScore = b;
             map.WinnerTeamId = a > b ? match.TeamAId : match.TeamBId;
@@ -190,7 +205,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             int mapsB = match.Maps.Count(m => m.WinnerTeamId is not null && m.WinnerTeamId == match.TeamBId);
 
             if (mapsA < needed && mapsB < needed)
+            {
+                await transaction.CommitAsync();
                 return await GetByIdAsync(matchId, true);
+            }
 
             int winnerId = mapsA >= needed ? match.TeamAId.Value : match.TeamBId.Value;
             int loserId = mapsA >= needed ? match.TeamBId.Value : match.TeamAId.Value;
@@ -222,6 +240,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await _context.SaveChangesAsync();
             await BracketResolver.ResolveAsync(_context, match.TournamentId, adminUserId);
             await SyncTournamentStatusAsync(match.TournamentId);
+
+            await transaction.CommitAsync();
 
             return await GetByIdAsync(matchId, true);
         }
@@ -260,6 +280,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             int loserId = winnerId == match.TeamAId ? match.TeamBId.Value : match.TeamAId.Value;
             int needed = match.BestOf / 2 + 1;
 
+            await using var transaction = await _context.Database.BeginTransactionAsync();
             match.Status = MatchStatus.Forfeit;
             match.WinnerTeamId = winnerId;
             match.ConfirmedAt = DateTime.UtcNow;
@@ -287,6 +308,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await _context.SaveChangesAsync();
             await BracketResolver.ResolveAsync(_context, match.TournamentId, adminUserId);
             await SyncTournamentStatusAsync(match.TournamentId);
+
+            await transaction.CommitAsync();
 
             return await GetByIdAsync(matchId, true);
         }
@@ -335,6 +358,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 await ClearDownstreamVetoAsync(downstreamIds);
             }
 
+            // Clearing the maps, pulling both teams out of the next matches, the log entry and the
+            // bracket recompute are one change. Half of it would leave the bracket lying.
+            await using var transaction = await _context.Database.BeginTransactionAsync();
 
             foreach (var playedMap in await _context.MatchMaps.Where(m => m.MatchId == match.Id).ToListAsync())
             {
@@ -377,6 +403,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // Taking a team back out can leave a bye behind, so the bracket is recomputed.
             await BracketResolver.ResolveAsync(_context, match.TournamentId, adminUserId);
             await SyncTournamentStatusAsync(match.TournamentId);
+
+            await transaction.CommitAsync();
 
             return await GetByIdAsync(matchId, true);
         }

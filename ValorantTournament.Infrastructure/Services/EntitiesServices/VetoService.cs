@@ -241,6 +241,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         TeamId = deciderTeamId,
                         Action = VetoAction.SidePick,
                         IsDeciderSide = true,
+                        MapId = decider.Id,
                         MapName = decider.Name
                     });
 
@@ -249,6 +250,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 }
                 else
                 {
+                    // The decider is the seventh map. If the pool shrank while the veto was running
+                    // there is none left, and completing here would finish the series with fewer
+                    // maps than the best of: a BO3 at 1-1 that can never be entered. Refused, and
+                    // nothing is saved, so the step can simply be repeated once a map is back.
+                    bool deciderChosen = session.Steps.Any(s => s.IsDeciderSide);
+                    int pickedMaps = session.Steps.Count(s => s.Action == VetoAction.Pick && s.MapId is not null);
+                    int seriesMaps = pickedMaps + (deciderChosen || decider is not null ? 1 : 0);
+
+                    if (seriesMaps < match.BestOf)
+                        return new VetoResponseDTO
+                        {
+                            IsSuccess = false,
+                            Message = $"This is a best of {match.BestOf} and only {seriesMaps} maps are left in the pool. Activate another map, then repeat this step."
+                        };
+
                     session.State = VetoState.Completed;
                     session.CompletedAt = DateTime.UtcNow;
 
@@ -321,10 +337,31 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var usedMapIds = session.Steps.Where(s => s.MapId is not null).Select(s => s.MapId!.Value).ToHashSet();
 
-            var decider = await _context.Maps
-                .AsNoTracking()
-                .Where(m => m.IsActive && !usedMapIds.Contains(m.Id))
-                .FirstOrDefaultAsync();
+            // Once the decider's side step exists the map is settled: re-deriving it from the active
+            // pool dropped it out of the series if the admin deactivated it in between. Sessions
+            // created before the step stored a MapId fall back to the name snapshot.
+            Map? decider;
+            var deciderStep = session.Steps.FirstOrDefault(s => s.IsDeciderSide);
+
+            if (deciderStep is null)
+            {
+                decider = await _context.Maps
+                    .AsNoTracking()
+                    .Where(m => m.IsActive && !usedMapIds.Contains(m.Id))
+                    .FirstOrDefaultAsync();
+            }
+            else if (deciderStep.MapId is not null)
+            {
+                decider = await _context.Maps
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(m => m.Id == deciderStep.MapId);
+            }
+            else
+            {
+                decider = await _context.Maps
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(m => m.Name == deciderStep.MapName);
+            }
 
             var sides = session.Steps
                 .Where(s => s.Action == VetoAction.SidePick && s.Side is not null)

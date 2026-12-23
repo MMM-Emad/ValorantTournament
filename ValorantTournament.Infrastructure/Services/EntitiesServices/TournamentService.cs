@@ -141,6 +141,23 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (updateTournamentDTO.RegistrationCloseAt <= updateTournamentDTO.RegistrationOpenAt)
                 return new TournamentResponseDTO { Message = "Registration has to close after it opens!" };
 
+            // Once the bracket is drawn its shape is fixed: toggling the lower bracket would not add
+            // or remove the rounds that already exist, so the card would say double elimination while
+            // the bracket is single, and moving the window could open registration into the draw.
+            if (tournament.BracketGeneratedAt is not null)
+            {
+                if (updateTournamentDTO.HasLowerBracket != tournament.HasLowerBracket)
+                    return new TournamentResponseDTO { Message = "The bracket is already drawn, so the format can no longer change!" };
+
+                var now = DateTime.UtcNow;
+                var wouldReopen = tournament.Status == TournamentStatus.Registration
+                    && now >= updateTournamentDTO.RegistrationOpenAt
+                    && now <= updateTournamentDTO.RegistrationCloseAt;
+
+                if (wouldReopen)
+                    return new TournamentResponseDTO { Message = "The bracket is already drawn, so registration cannot open again!" };
+            }
+
             tournament.Name = updateTournamentDTO.Name.Trim();
             tournament.HasLowerBracket = updateTournamentDTO.HasLowerBracket;
             tournament.RegistrationOpenAt = updateTournamentDTO.RegistrationOpenAt;
