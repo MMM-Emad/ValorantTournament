@@ -7,6 +7,31 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 {
     internal static class BracketResolver
     {
+        // Every match reachable from this one by following winner/loser links, through byes.
+        // A team can walk several rounds without playing, so anything that asks "what depends
+        // on this result" has to walk the whole graph, not just the next match.
+        public static HashSet<int> DownstreamIds(IEnumerable<Match> matches, Match match)
+        {
+            var byId = matches.ToDictionary(m => m.Id);
+            var seen = new HashSet<int>();
+            var queue = new Queue<int>();
+
+            if (match.NextMatchId is not null) queue.Enqueue(match.NextMatchId.Value);
+            if (match.LoserNextMatchId is not null) queue.Enqueue(match.LoserNextMatchId.Value);
+
+            while (queue.Count > 0)
+            {
+                var id = queue.Dequeue();
+                if (!seen.Add(id)) continue;
+                if (!byId.TryGetValue(id, out var next)) continue;
+
+                if (next.NextMatchId is not null) queue.Enqueue(next.NextMatchId.Value);
+                if (next.LoserNextMatchId is not null) queue.Enqueue(next.LoserNextMatchId.Value);
+            }
+
+            return seen;
+        }
+
         // Returns false when the team could not be placed: the target match is already over, or both
         // of its slots are taken. A team that cannot be placed used to disappear from the bracket
         // with nothing written anywhere, so the callers that decide a match now log it.
@@ -34,11 +59,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (target is null) return;
 
             // A played match cannot be unwound from here; its own result has to be reverted first.
-            if (target.Status is MatchStatus.Done or MatchStatus.Forfeit) return;
+            // A forfeit with no winner (both teams withdrew) was never played, so it unwinds
+            // like a bye instead.
+            if (target.Status == MatchStatus.Done
+                || (target.Status == MatchStatus.Forfeit && target.WinnerTeamId is not null)) return;
 
             // A bye means this team walked through on its own. Undo the bye and take the team
             // back out of the match it was pushed into, so the bracket can be recomputed.
-            if (target.Status == MatchStatus.Bye)
+            if (target.Status == MatchStatus.Bye || target.Status == MatchStatus.Forfeit)
             {
                 if (target.TeamAId != teamId && target.TeamBId != teamId) return;
 
@@ -110,11 +138,27 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
                 if (abandoned is not null)
                 {
-                    var survivorId = withdrawn.Contains(abandoned.TeamAId!.Value)
-                        ? abandoned.TeamBId!.Value
-                        : abandoned.TeamAId!.Value;
+                    bool teamAWithdrawn = withdrawn.Contains(abandoned.TeamAId!.Value);
+                    bool teamBWithdrawn = withdrawn.Contains(abandoned.TeamBId!.Value);
 
-                    await ForfeitAsync(context, abandoned, survivorId, actorUserId);
+                    if (teamAWithdrawn && teamBWithdrawn)
+                    {
+                        // Nobody is left to advance. The match finishes with no winner, and
+                        // the next match treats this side as empty, like a bye that never was.
+                        abandoned.Status = MatchStatus.Forfeit;
+                        abandoned.WinnerTeamId = null;
+                        abandoned.ConfirmedAt = DateTime.UtcNow;
+                        await context.SaveChangesAsync();
+                    }
+                    else
+                    {
+                        var survivorId = teamAWithdrawn
+                            ? abandoned.TeamBId!.Value
+                            : abandoned.TeamAId!.Value;
+
+                        await ForfeitAsync(context, abandoned, survivorId, actorUserId);
+                    }
+
                     changed = true;
                     continue;
                 }
@@ -150,12 +194,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
                     var team = match.TeamAId ?? match.TeamBId;
 
+                    // A withdrawn team alone in a match is not a bye winner: it already left,
+                    // so the match finishes with nobody advancing. Without this a withdrawn
+                    // team could chain byes through a lower bracket and finish as champion.
+                    bool teamWithdrew = team is not null && withdrawn.Contains(team.Value);
+
                     match.Status = MatchStatus.Bye;
-                    match.WinnerTeamId = team;
+                    match.WinnerTeamId = teamWithdrew ? null : team;
                     match.ConfirmedAt = DateTime.UtcNow;
                     changed = true;
 
-                    if (team is not null && match.NextMatchId is not null)
+                    if (!teamWithdrew && team is not null && match.NextMatchId is not null)
                         await PlaceTeamAsync(context, match.NextMatchId.Value, team.Value);
 
                     await context.SaveChangesAsync();

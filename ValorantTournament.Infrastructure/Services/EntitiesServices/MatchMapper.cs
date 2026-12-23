@@ -66,17 +66,25 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             teamId is not null && names.TryGetValue(teamId.Value, out var name) ? name : null;
 
         // A result is locked once a match that depends on it has been played: the admin
-        // has to revert those first, there is no silent cascade.
+        // has to revert those first, there is no silent cascade. The dependency is
+        // transitive — a winner can walk through a bye into a match two rounds away, and
+        // reverting the original result would leave that played match holding a team that
+        // no longer belongs there. A map result entered downstream locks it too, even
+        // before the series is decided. A forfeit with no winner (both teams withdrew)
+        // was never played, so it does not lock anything.
         public static HashSet<int> LockedMatches(IEnumerable<Match> matches)
         {
-            var played = matches
-                .Where(m => m.Status is MatchStatus.Done or MatchStatus.Forfeit)
+            var all = matches.ToList();
+
+            var played = all
+                .Where(m => m.Status == MatchStatus.Done
+                            || (m.Status == MatchStatus.Forfeit && m.WinnerTeamId is not null)
+                            || m.Maps.Any(map => map.ResultEnteredAt != null))
                 .Select(m => m.Id)
                 .ToHashSet();
 
-            return matches
-                .Where(m => (m.NextMatchId is not null && played.Contains(m.NextMatchId.Value))
-                            || (m.LoserNextMatchId is not null && played.Contains(m.LoserNextMatchId.Value)))
+            return all
+                .Where(m => BracketResolver.DownstreamIds(all, m).Overlaps(played))
                 .Select(m => m.Id)
                 .ToHashSet();
         }

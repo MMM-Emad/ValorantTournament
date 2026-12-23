@@ -84,6 +84,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var siblings = await _context.Matches
                 .AsNoTracking()
+                .Include(m => m.Maps)
                 .Where(m => m.TournamentId == match.TournamentId)
                 .ToListAsync();
 
@@ -349,15 +350,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             // The team is about to be taken back out of the next match, so anything that match
             // already holds from it has to go too: its veto was played by a team that will not be
-            // there, and its map rows name a side picker who is gone. If a map result is already
-            // entered down there, the revert is refused rather than wiping it silently.
-            var downstreamIds = new List<int>();
+            // there, and its map rows name a side picker who is gone. That reaches past the next
+            // match when the team walked through a bye, so every downstream match is cleaned.
+            // If a map result is already entered down there, the revert is refused rather than
+            // wiping it silently.
+            var siblings = await _context.Matches
+                .AsNoTracking()
+                .Where(m => m.TournamentId == match.TournamentId)
+                .ToListAsync();
 
-            if (match.NextMatchId is not null)
-                downstreamIds.Add(match.NextMatchId.Value);
-
-            if (match.LoserNextMatchId is not null)
-                downstreamIds.Add(match.LoserNextMatchId.Value);
+            var downstreamIds = BracketResolver.DownstreamIds(siblings, match).ToList();
 
             if (downstreamIds.Count > 0)
             {
@@ -388,7 +390,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             }
 
             var winnerId = match.WinnerTeamId;
-            var loserId = winnerId == match.TeamAId ? match.TeamBId : match.TeamAId;
+            // A forfeit with no winner (both teams withdrew) placed nobody anywhere, so
+            // there is no loser to pull back either.
+            var loserId = winnerId is null
+                ? null
+                : winnerId == match.TeamAId ? match.TeamBId : match.TeamAId;
 
             if (match.NextMatchId is not null && winnerId is not null)
                 await BracketResolver.RemoveTeamAsync(_context, match.NextMatchId.Value, winnerId.Value);
@@ -486,18 +492,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 _context.MatchMaps.RemoveRange(maps);
         }
 
-        // Locked once a match fed by this one has been played: no silent cascade.
+        // Locked once a match fed by this one has been played: no silent cascade. The
+        // check walks every downstream match, through byes, and shares its definition
+        // with the DTO's ResultLocked flag so the UI and the API never disagree.
         private async Task<bool> IsLockedAsync(Match match)
         {
-            var nextId = match.NextMatchId;
-            var loserNextId = match.LoserNextMatchId;
+            if (match.NextMatchId is null && match.LoserNextMatchId is null) return false;
 
-            if (nextId is null && loserNextId is null) return false;
+            var siblings = await _context.Matches
+                .AsNoTracking()
+                .Include(m => m.Maps)
+                .Where(m => m.TournamentId == match.TournamentId)
+                .ToListAsync();
 
-            return await _context.Matches.AnyAsync(m =>
-                m.TournamentId == match.TournamentId &&
-                (m.Id == nextId || m.Id == loserNextId) &&
-                (m.Status == MatchStatus.Done || m.Status == MatchStatus.Forfeit));
+            return MatchMapper.LockedMatches(siblings).Contains(match.Id);
         }
 
         private async Task SyncTournamentStatusAsync(int tournamentId)
