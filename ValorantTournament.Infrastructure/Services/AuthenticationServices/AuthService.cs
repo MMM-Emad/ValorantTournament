@@ -363,7 +363,8 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             var result = await _userManager.CreateAsync(user, addAdminDTO.Password);
             if (!result.Succeeded)
             {
-                response.Message = "Something went wrong while creating the user.";
+                response.Message = "User creation failed! Errors: "
+                    + string.Join(", ", result.Errors.Select(e => e.Description));
                 return response;
             }
 
