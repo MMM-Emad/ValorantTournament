@@ -120,7 +120,10 @@ namespace ValorantTournament.API.Controllers
 
             if (!result.IsSuccess)
             {
-                if (result.Tournament is null)
+                // UpdateAsync returns the same empty DTO for a missing tournament and for
+                // a validation failure, so the message is what tells them apart. Without
+                // this a bad date range answered 404 and the client said "not found".
+                if (result.Tournament is null && result.Message == "Tournament not found!")
                 {
                     var notFound = ApiResponse.NotFound(result.Message);
                     return NotFound(notFound);

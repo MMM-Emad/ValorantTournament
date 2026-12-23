@@ -35,6 +35,14 @@ namespace ValorantTournament.API.Controllers
 
             if (!result.IsSuccess)
             {
+                // A missing match, or a veto nobody started yet, is not a permission
+                // problem: 403 told the client the visitor was not allowed to look.
+                if (result.Message is "Match not found." or "The veto has not started yet.")
+                {
+                    var notFound = ApiResponse.NotFound(result.Message);
+                    return NotFound(notFound);
+                }
+
                 var forbidden = ApiResponse.Forbidden(new List<string> { result.Message });
                 return StatusCode(StatusCodes.Status403Forbidden, forbidden);
             }

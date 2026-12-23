@@ -35,9 +35,9 @@ namespace ValorantTournament.API.RateLimiting
         // what stops a loop from walking the code space.
         private const int TeamWritePermitsPerMinute = 20;
 
-        // 10 a minute per player in a match room. A map needs a screenshot or two, so
-        // this is roomy for play and far below the global budget for a loop.
-        private const int ChatUploadPermitsPerMinute = 10;
+        // 50 a minute per player in a match room: fast enough for a heated
+        // post-match argument, still far below the global budget for a loop.
+        private const int ChatUploadPermitsPerMinute = 50;
 
         private static readonly TimeSpan WindowLength = TimeSpan.FromMinutes(1);
 

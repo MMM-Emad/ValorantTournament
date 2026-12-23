@@ -139,7 +139,10 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
                         var response = ApiResponse.Unauthorized(
                             new List<string> { "You are not authorized. Please log in." });
 
-                        await context.Response.WriteAsync(JsonSerializer.Serialize(response));
+                        // The API serializes camelCase, and the client reads errors and
+                        // message. JsonSerializer.Serialize here used the bare defaults,
+                        // so these two bodies came back PascalCase and read as nothing.
+                        await context.Response.WriteAsJsonAsync(response);
                     },
 
                     // fires when the token is valid, but the user lacks the required role/policy
@@ -151,7 +154,7 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
                         var response = ApiResponse.Forbidden(
                             new List<string> { "You do not have permission to perform this action." });
 
-                        await context.Response.WriteAsync(JsonSerializer.Serialize(response));
+                        await context.Response.WriteAsJsonAsync(response);
                     }
                 };
             });

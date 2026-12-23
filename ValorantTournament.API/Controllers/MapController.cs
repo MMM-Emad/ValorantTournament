@@ -61,8 +61,16 @@ namespace ValorantTournament.API.Controllers
 
             if (!result.IsSuccess)
             {
-                var notFound = ApiResponse.NotFound(result.Message);
-                return NotFound(notFound);
+                // A missing map is a 404. Hitting the seven-active limit is the caller's
+                // mistake, and answering 404 made the client say the map was gone.
+                if (result.Message == "Map not found!")
+                {
+                    var notFound = ApiResponse.NotFound(result.Message);
+                    return NotFound(notFound);
+                }
+
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
             }
 
             var response = ApiResponse.Updated("Map status updated successfully");

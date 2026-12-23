@@ -46,6 +46,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .AsNoTracking()
                 .Include(m => m.Maps)
                 .Include(m => m.Tournament)
+                // Without this the round is null on every match, so the DTO reports an
+                // empty round name, round 0, and loses the round time it falls back to.
+                .Include(m => m.Round)
                 .Where(m => m.TournamentId == tournamentId)
                 .OrderBy(m => m.PositionInRound)
                 .ToListAsync();
@@ -441,6 +444,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .AsNoTracking()
                 .Include(m => m.Maps)
                 .Include(m => m.Tournament)
+                .Include(m => m.Round)
                 .Where(m => m.TournamentId == tournamentId)
                 .OrderBy(m => m.PositionInRound)
                 .ToListAsync();

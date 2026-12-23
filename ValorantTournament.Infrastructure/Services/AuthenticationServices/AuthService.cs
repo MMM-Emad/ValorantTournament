@@ -369,6 +369,8 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         // to five bits the whole curve restarted every 32 attempts.
         private static TimeSpan FailedLoginDelay(int failedCount)
         {
+            if (failedCount <= 2)
+                return TimeSpan.Zero;
             var steps = Math.Clamp(failedCount - 3, 0, 3);
             return TimeSpan.FromSeconds(1 << steps);
         }
