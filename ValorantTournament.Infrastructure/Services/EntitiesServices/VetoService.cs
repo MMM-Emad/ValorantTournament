@@ -65,6 +65,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (match is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
 
+            // Same rule as entering results: no play before the draw is announced.
+            // A veto started on the draft would also block redrawing it.
+            if (match.Tournament?.BracketPublishedAt is null)
+                return new VetoResponseDTO { IsSuccess = false, Message = "Publish the bracket before entering results." };
+
             if (!isAdmin)
             {
                 var blocked = MatchSchedule.BlockedReason(match, DateTime.UtcNow);
