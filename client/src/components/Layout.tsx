@@ -5,7 +5,7 @@ import { listMyInvites } from '../api/teams'
 import { useSession } from '../lib/session'
 import { useAdminScope } from '../lib/adminScope'
 import { Button } from './ui'
-import { CONTACT_EMAIL } from '../pages/ContactPage'
+import { CONTACT_EMAIL, CONTACT_WHATSAPP } from '../pages/ContactPage'
 
 // Fired by the invites page after accepting, declining or cancelling, so the
 // nav badge refreshes without polling.
@@ -349,6 +349,14 @@ export default function Layout() {
                   >
                     {copied ? 'Copied' : 'Copy'}
                   </button>
+                  <a
+                    href={'https://wa.me/2' + CONTACT_WHATSAPP}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="cut-btn mt-2 flex h-[36px] items-center justify-center bg-val-red px-3 text-[13px] text-white transition-colors hover:bg-val-red-dark"
+                  >
+                    WhatsApp {CONTACT_WHATSAPP}
+                  </a>
                 </div>
               )}
             </div>
