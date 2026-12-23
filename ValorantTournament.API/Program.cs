@@ -83,14 +83,20 @@ namespace ValorantTournament.API
 
             app.UseMiddleware<ExceptionHandlingMiddleware>();
 
-            app.UseSwagger();
-            app.UseSwaggerUI(c =>
+            // Swagger is a map of the whole API, admin endpoints included, and at the root it also
+            // answers GET / in production. Development only. If you ever need it on a deployed
+            // environment, add an explicit config switch here rather than dropping the guard.
+            if (app.Environment.IsDevelopment())
             {
-                c.SwaggerEndpoint("/swagger/v1/swagger.json", "Valorant Tournament API v1");
-                c.RoutePrefix = string.Empty;
-            });
+                app.UseSwagger();
+                app.UseSwaggerUI(c =>
+                {
+                    c.SwaggerEndpoint("/swagger/v1/swagger.json", "Valorant Tournament API v1");
+                    c.RoutePrefix = string.Empty;
+                });
+            }
 
-            if(!app.Environment.IsDevelopment())
+            if (!app.Environment.IsDevelopment())
             {
                 app.UseHttpsRedirection();
             }

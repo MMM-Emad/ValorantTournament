@@ -26,12 +26,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             _context = context;
         }
 
-        public async Task<TeamListResponseDTO> GetByTournamentAsync(int tournamentId)
+        public async Task<TeamListResponseDTO> GetByTournamentAsync(int tournamentId, string? viewerUserId = null)
         {
             var tournamentExists = await _context.Tournaments.AnyAsync(t => t.Id == tournamentId);
 
             if (!tournamentExists)
                 return new TeamListResponseDTO { Message = "Tournament not found!" };
+
+            // The admins of this tournament are the one non-member audience that needs the contact
+            // ids, so the answer is worked out once for the whole list.
+            var viewerRunsTournament = viewerUserId is not null
+                && await _context.TournamentAdmins.AnyAsync(a => a.TournamentId == tournamentId && a.UserId == viewerUserId);
 
             var teams = await _context.Teams
                 .AsNoTracking()
@@ -47,7 +52,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return new TeamListResponseDTO
             {
                 IsSuccess = true,
-                Teams = teams.Select(t => ToDTO(t, users)).ToList()
+                Teams = teams.Select(t => ToDTO(t, users, viewerUserId, viewerRunsTournament)).ToList()
             };
         }
 
@@ -75,7 +80,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<TeamResponseDTO> GetByIdAsync(int id)
+        public async Task<TeamResponseDTO> GetByIdAsync(int id, string? viewerUserId = null)
         {
             var team = await _context.Teams
                 .AsNoTracking()
@@ -89,7 +94,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var users = await LoadUsersAsync(new List<Team> { team });
 
-            return new TeamResponseDTO { IsSuccess = true, Team = ToDTO(team, users) };
+            var viewerRunsTournament = viewerUserId is not null
+                && await _context.TournamentAdmins.AnyAsync(a => a.TournamentId == team.TournamentId && a.UserId == viewerUserId);
+
+            return new TeamResponseDTO { IsSuccess = true, Team = ToDTO(team, users, viewerUserId, viewerRunsTournament) };
         }
 
         public async Task<TeamResponseDTO> CreateAsync(CreateTeamDTO createTeamDTO, string userId)
@@ -898,7 +906,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         // The join code only ever reaches the captain: every other caller passes no
         // viewer, so the public team list and the match pages stay code free.
-        private static TeamDTO ToDTO(Team team, Dictionary<string, AppUser> users, string? viewerUserId = null) => new TeamDTO
+        private static TeamDTO ToDTO(Team team, Dictionary<string, AppUser> users, string? viewerUserId = null, bool viewerRunsTournament = false) => new TeamDTO
         {
             Id = team.Id,
             TournamentId = team.TournamentId,
@@ -921,6 +929,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Select(m =>
                 {
                     users.TryGetValue(m.UserId, out var user);
+
+                    // Riot and Discord ids are contact details, not public profile data. The team
+                    // itself and the tournament's admins see them; everyone else gets usernames.
+                    var showIdentifiers = viewerRunsTournament
+                        || (viewerUserId is not null && team.Members.Any(member => member.UserId == viewerUserId));
+
                     return new TeamMemberDTO
                     {
                         UserId = m.UserId,

@@ -27,7 +27,7 @@ namespace ValorantTournament.API.Controllers
         [HttpGet("tournament/{tournamentId:int}")]
         public async Task<IActionResult> GetByTournament(int tournamentId)
         {
-            var result = await _teamService.GetByTournamentAsync(tournamentId);
+            var result = await _teamService.GetByTournamentAsync(tournamentId, CurrentUserId);
 
             if (!result.IsSuccess)
             {
@@ -42,7 +42,7 @@ namespace ValorantTournament.API.Controllers
         [HttpGet("{id:int}")]
         public async Task<IActionResult> GetById(int id)
         {
-            var result = await _teamService.GetByIdAsync(id);
+            var result = await _teamService.GetByIdAsync(id, CurrentUserId);
 
             if (!result.IsSuccess)
             {
@@ -318,6 +318,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        [Authorize]
         [HttpPost("{id:int}/withdraw")]
         public async Task<IActionResult> Withdraw(int id)
         {

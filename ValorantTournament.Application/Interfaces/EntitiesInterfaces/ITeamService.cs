@@ -4,9 +4,9 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
 {
     public interface ITeamService
     {
-        Task<TeamListResponseDTO> GetByTournamentAsync(int tournamentId);
+        Task<TeamListResponseDTO> GetByTournamentAsync(int tournamentId, string? viewerUserId = null);
         Task<TeamListResponseDTO> GetMineAsync(string userId);
-        Task<TeamResponseDTO> GetByIdAsync(int id);
+        Task<TeamResponseDTO> GetByIdAsync(int id, string? viewerUserId = null);
 
         Task<TeamResponseDTO> CreateAsync(CreateTeamDTO createTeamDTO, string userId);
         Task<TeamResponseDTO> UpdateAsync(int id, UpdateTeamDTO updateTeamDTO, string userId);

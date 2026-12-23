@@ -178,7 +178,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             // Going back to Registration from Running is the undo for closing it too early, and
             // it stays available until the draw. Finished -> Running is the correction path.
-            // Reopening is allowed: a Finished tournament can be brought back after a correction.
             tournament.Status = status;
             await _context.SaveChangesAsync();
 

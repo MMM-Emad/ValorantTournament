@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using System.IdentityModel.Tokens.Jwt;
@@ -27,8 +28,9 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         private readonly JWT _jwt;
         private readonly IOTPService _OTPService;
         private readonly IEmailService _emailService;
+        private readonly ILogger<AuthService> _logger;
 
-        public AuthService(UserManager<AppUser> userManager, RoleManager<IdentityRole> roleManager, AppDbContext context, IOptions<JWT> jwt, IOTPService oTPService, IEmailService emailService)
+        public AuthService(UserManager<AppUser> userManager, RoleManager<IdentityRole> roleManager, AppDbContext context, IOptions<JWT> jwt, IOTPService oTPService, IEmailService emailService, ILogger<AuthService> logger)
         {
             _roleManager = roleManager;
             _userManager = userManager;
@@ -36,6 +38,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             _jwt = jwt.Value;
             _OTPService = oTPService;
             _emailService = emailService;
+            _logger = logger;
         }
 
         public async Task<RegisterResponseDTO> RegisterAsync(RegisterDTO registerDTO)
@@ -190,7 +193,13 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             }
             catch (Exception ex)
             {
-                response.Message = $"An error occurred while sending the password reset code: {ex.Message}";
+                // The caller gets the same vague answer as everywhere else. Provider internals are
+                // not theirs to see, and a broken sender must not tell a stranger that this address
+                // exists: an existing account would answer 400 while an unknown one answers 200.
+                _logger.LogError(ex, "Sending the password reset code to {Email} failed.", user.Email);
+
+                response.Message = "If an account with that email exists, a password reset code has been sent.";
+                response.IsSuccess = true;
                 return response;
             }
 
@@ -226,6 +235,12 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 response.Message = $"Failed to reset password: {errors}";
                 return response;
             }
+
+            // A reset has to take the old sessions away with it. Otherwise a stolen refresh cookie
+            // keeps minting access tokens for up to seven more days, which is exactly the window
+            // the person resetting the password is trying to close.
+            foreach (var activeToken in user.RefreshTokens.Where(t => t.IsActive))
+                activeToken.RevokedOn = DateTime.UtcNow;
 
             response.IsAuthenticated = true;
             response.Message = "Password has been reset successfully. You can now log in.";
