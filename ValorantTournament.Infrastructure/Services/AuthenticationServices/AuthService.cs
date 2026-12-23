@@ -294,8 +294,10 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // A reset has to take the old sessions away with it. Otherwise a stolen refresh cookie
             // keeps minting access tokens for up to seven more days, which is exactly the window
             // the person resetting the password is trying to close.
-            foreach (var activeToken in user.RefreshTokens.Where(t => t.IsActive))
-                activeToken.RevokedOn = DateTime.UtcNow;
+            // Removed, not revoked: a revoked row presented again reads as a stolen
+            // cookie, so an old device refreshing after the owner signs back in would
+            // take the new session down with it. A deleted row is simply unknown.
+            user.RefreshTokens.RemoveAll(t => t.IsActive);
 
             // A reset changes the account like anything else, and the trail is what
             // settles a dispute later: without this row, the change most likely to be
@@ -395,7 +397,10 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             if (!refreshToken.IsActive)
                 return false;
 
-            refreshToken.RevokedOn = DateTime.UtcNow;
+            // Removed, not revoked, for the same reason as the reset path: the
+            // cookie coming back later must not read as theft and kill the
+            // account's other sessions.
+            user.RefreshTokens.Remove(refreshToken);
             await _userManager.UpdateAsync(user);
             await _context.SaveChangesAsync();
 
