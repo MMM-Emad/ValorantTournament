@@ -1,4 +1,4 @@
-export type MapDTO = {
+﻿export type MapDTO = {
   id: number
   name: string
   imageUrl: string
@@ -46,6 +46,30 @@ export type RegisterRequest = {
 }
 
 export type AddAdminRequest = RegisterRequest
+
+export type ProfileChange = {
+  id: number
+  field: string
+  oldValue: string | null
+  newValue: string | null
+  createdAt: string
+}
+
+export type Profile = {
+  id: string
+  userName: string
+  email: string
+  discordId: string
+  riotId: string
+  createdAt: string
+  recentChanges: ProfileChange[]
+}
+
+export type ProfileResult = {
+  isSuccess: boolean
+  message: string
+  profile: Profile | null
+}
 
 export type OtpResult = {
   message: string

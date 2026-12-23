@@ -57,13 +57,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             if (await _userManager.Users.AnyAsync(u => u.DiscordId == registerDTO.DiscordId))
                 return new RegisterResponseDTO { Message = "This Discord ID is already registered!" };
 
-            // "#1234" passed the old check: it contains a hash and the tag is long enough,
-            // but the name in front is empty, so the account had no Riot name at all.
-            var riotParts = registerDTO.RiotId.Split('#');
-            bool validRiotId = riotParts.Length == 2
-                && riotParts[0].Trim().Length > 0
-                && riotParts[1].Length > 2;
-            if(!validRiotId)
+            if(!IsValidRiotId(registerDTO.RiotId))
                 return new RegisterResponseDTO { Message = "Invalid Riot ID format! It should be in the format 'Username#1234'." };
 
             if (await _userManager.Users.AnyAsync(u => u.RiotId == registerDTO.RiotId))
@@ -336,8 +330,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 return response;
             }
 
-            var adminRiotParts = addAdminDTO.RiotId.Split('#');
-            if (adminRiotParts.Length != 2 || adminRiotParts[0].Trim().Length == 0 || adminRiotParts[1].Length <= 2)
+            if (!IsValidRiotId(addAdminDTO.RiotId))
             {
                 response.Message = "Invalid Riot ID format! It should be in the format 'Username#1234'.";
                 return response;
@@ -441,9 +434,24 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             return jwtSecurityToken;
         }
 
+        // Name#tag with both halves present: "#1234" contains a hash and the tag is
+        // long enough, but the name in front is empty, so the account would have no
+        // Riot name at all. Shared by registration, add-admin and the profile page,
+        // so the rule cannot drift between them.
+        internal static bool IsValidRiotId(string? riotId)
+        {
+            if (string.IsNullOrWhiteSpace(riotId)) return false;
+            var parts = riotId.Split('#');
+            return parts.Length == 2
+                && parts[0].Trim().Length > 0
+                && parts[1].Length > 2;
+        }
+
         // Only the hash is stored: a database leak then hands out nothing that can be
         // presented as a cookie. The plain token exists in the response and nowhere else.
-        private static string HashToken(string token) =>
+        // Internal so the profile service can recognise the current session's token
+        // when a password change revokes every other one.
+        internal static string HashToken(string token) =>
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
         private static (string PlainToken, RefreshTokenModel Stored) GenerateRefreshToken()

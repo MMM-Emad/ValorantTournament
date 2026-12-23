@@ -27,7 +27,10 @@ const publicNavLinks = [
   myTeamLink,
 ]
 
-const playerLinks = [{ to: '/invites', label: 'Invites', end: false }]
+const playerLinks = [
+  { to: '/invites', label: 'Invites', end: false },
+  { to: '/profile', label: 'Profile', end: false },
+]
 
 const adminLinks = [
   { to: '/admin/tournaments', label: 'Manage', end: false },

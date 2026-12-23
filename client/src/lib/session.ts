@@ -70,6 +70,16 @@ export const session = {
     localStorage.setItem(USER_KEY, JSON.stringify({ ...user, token: '' }))
     emit()
   },
+  // A profile edit can rename the account or move it to a new email. The stored
+  // copy follows here so the nav shows the new name without a sign-out; the
+  // access token still carries the old claims until the next silent refresh,
+  // which nothing on screen reads.
+  updateIdentity(identity: { userName?: string; email?: string }) {
+    if (!current) return
+    current = { ...current, ...identity }
+    localStorage.setItem(USER_KEY, JSON.stringify({ ...current, token: '' }))
+    emit()
+  },
   updateToken(token: string) {
     tokenStore.set(token)
     if (current && current.token !== token) {

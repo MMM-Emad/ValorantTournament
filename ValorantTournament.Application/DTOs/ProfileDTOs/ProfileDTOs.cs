@@ -1,0 +1,80 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace ValorantTournament.Application.DTOs.ProfileDTOs
+{
+    public class ProfileDTO
+    {
+        public string Id { get; set; } = null!;
+        public string UserName { get; set; } = null!;
+        public string Email { get; set; } = null!;
+        public string DiscordId { get; set; } = null!;
+        public string RiotId { get; set; } = null!;
+        public DateTime CreatedAt { get; set; }
+        public List<ProfileChangeDTO> RecentChanges { get; set; } = new();
+    }
+
+    public class ProfileChangeDTO
+    {
+        public int Id { get; set; }
+        public string Field { get; set; } = null!;
+        public string? OldValue { get; set; }
+        public string? NewValue { get; set; }
+        public DateTime CreatedAt { get; set; }
+    }
+
+    // The same limits registration enforces, so the profile form cannot put the
+    // account into a state the register endpoint would have refused.
+    public class UpdateProfileDTO
+    {
+        [Required]
+        [MaxLength(50)]
+        public string UserName { get; set; } = null!;
+
+        [Required]
+        [MaxLength(50)]
+        public string DiscordId { get; set; } = null!;
+
+        [Required]
+        [MaxLength(50)]
+        public string RiotId { get; set; } = null!;
+    }
+
+    public class ChangeProfilePasswordDTO
+    {
+        [Required]
+        public string CurrentPassword { get; set; } = null!;
+
+        [Required]
+        public string NewPassword { get; set; } = null!;
+    }
+
+    public class RequestEmailChangeDTO
+    {
+        [Required]
+        [EmailAddress]
+        [MaxLength(256)]
+        public string NewEmail { get; set; } = null!;
+    }
+
+    public class ConfirmEmailChangeDTO
+    {
+        [Required]
+        [EmailAddress]
+        [MaxLength(256)]
+        public string NewEmail { get; set; } = null!;
+
+        [Required]
+        public string OtpCode { get; set; } = null!;
+    }
+
+    public class ProfileResponseDTO
+    {
+        public bool IsSuccess { get; set; }
+        public string Message { get; set; } = string.Empty;
+
+        // The profile after the change, so the page (and the nav) can show the
+        // new values without a second round trip. Null for password changes and
+        // for the email-code request, where nothing has changed yet.
+        public ProfileDTO? Profile { get; set; }
+    }
+}

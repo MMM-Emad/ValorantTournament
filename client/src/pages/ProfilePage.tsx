@@ -1,0 +1,370 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Alert, PasswordRules } from '../components/AuthShell'
+import { Button, EmptyState, Field, Panel, SectionTitle } from '../components/ui'
+import {
+  changeProfilePassword,
+  confirmEmailChange,
+  getProfile,
+  requestEmailChange,
+  updateProfile,
+} from '../api/profile'
+import { session } from '../lib/session'
+import type { Profile, ProfileChange } from '../types'
+
+const fieldLabels: Record<string, string> = {
+  UserName: 'Username',
+  DiscordId: 'Discord ID',
+  RiotId: 'Riot ID',
+  Email: 'Email',
+  Password: 'Password',
+}
+
+function ChangeRow({ change }: { change: ProfileChange }) {
+  const when = new Date(change.createdAt).toLocaleString()
+  return (
+    <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-line-soft py-3 last:border-b-0">
+      <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-white">
+        {fieldLabels[change.field] ?? change.field}
+      </span>
+      {change.field === 'Password' ? (
+        <span className="text-[13px] text-val-muted">changed</span>
+      ) : (
+        <span className="break-all text-[13px] text-val-muted">
+          {change.oldValue ?? '-'} <span className="text-val-red">-&gt;</span> {change.newValue ?? '-'}
+        </span>
+      )}
+      <span className="ml-auto text-[12px] text-val-muted/70">{when}</span>
+    </li>
+  )
+}
+
+export default function ProfilePage() {
+  const [profile, setProfile] = useState<Profile | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+
+  const [userName, setUserName] = useState('')
+  const [discordId, setDiscordId] = useState('')
+  const [riotId, setRiotId] = useState('')
+  const [detailsError, setDetailsError] = useState('')
+  const [detailsNotice, setDetailsNotice] = useState('')
+  const [detailsBusy, setDetailsBusy] = useState(false)
+
+  const [newEmail, setNewEmail] = useState('')
+  const [emailCode, setEmailCode] = useState('')
+  const [codeSent, setCodeSent] = useState(false)
+  const [emailError, setEmailError] = useState('')
+  const [emailNotice, setEmailNotice] = useState('')
+  const [emailBusy, setEmailBusy] = useState(false)
+
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [passwordError, setPasswordError] = useState('')
+  const [passwordNotice, setPasswordNotice] = useState('')
+  const [passwordBusy, setPasswordBusy] = useState(false)
+
+  const applyProfile = useCallback((fresh: Profile) => {
+    setProfile(fresh)
+    setUserName(fresh.userName)
+    setDiscordId(fresh.discordId)
+    setRiotId(fresh.riotId)
+    // The nav reads the session store, so a rename shows there straight away.
+    session.updateIdentity({ userName: fresh.userName, email: fresh.email })
+  }, [])
+
+  const refresh = useCallback(async () => {
+    try {
+      applyProfile(await getProfile())
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Could not load your profile.')
+    } finally {
+      setLoading(false)
+    }
+  }, [applyProfile])
+
+  useEffect(() => {
+    let alive = true
+    getProfile()
+      .then((fresh) => {
+        if (alive) applyProfile(fresh)
+      })
+      .catch((err: unknown) => {
+        if (alive)
+          setLoadError(err instanceof Error ? err.message : 'Could not load your profile.')
+      })
+      .finally(() => {
+        if (alive) setLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [applyProfile])
+
+  async function onSaveDetails(event: React.FormEvent) {
+    event.preventDefault()
+    setDetailsError('')
+    setDetailsNotice('')
+    setDetailsBusy(true)
+    try {
+      const result = await updateProfile(userName.trim(), discordId.trim(), riotId.trim())
+      if (result.profile) applyProfile(result.profile)
+      setDetailsNotice(result.message)
+    } catch (err) {
+      setDetailsError(err instanceof Error ? err.message : 'Could not save your profile.')
+    } finally {
+      setDetailsBusy(false)
+    }
+  }
+
+  async function onRequestEmailCode(event: React.FormEvent) {
+    event.preventDefault()
+    setEmailError('')
+    setEmailNotice('')
+    setEmailBusy(true)
+    try {
+      const result = await requestEmailChange(newEmail.trim())
+      setCodeSent(true)
+      setEmailNotice(result.message)
+    } catch (err) {
+      setEmailError(err instanceof Error ? err.message : 'Could not send the code.')
+    } finally {
+      setEmailBusy(false)
+    }
+  }
+
+  async function onConfirmEmail(event: React.FormEvent) {
+    event.preventDefault()
+    setEmailError('')
+    setEmailNotice('')
+    setEmailBusy(true)
+    try {
+      const result = await confirmEmailChange(newEmail.trim(), emailCode.trim())
+      if (result.profile) applyProfile(result.profile)
+      setNewEmail('')
+      setEmailCode('')
+      setCodeSent(false)
+      setEmailNotice(result.message)
+    } catch (err) {
+      setEmailError(err instanceof Error ? err.message : 'Could not confirm the new email.')
+    } finally {
+      setEmailBusy(false)
+    }
+  }
+
+  async function onChangePassword(event: React.FormEvent) {
+    event.preventDefault()
+    setPasswordError('')
+    setPasswordNotice('')
+    if (newPassword !== confirmPassword) {
+      setPasswordError('The two passwords do not match.')
+      return
+    }
+    setPasswordBusy(true)
+    try {
+      const result = await changeProfilePassword(currentPassword, newPassword)
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setPasswordNotice(result.message)
+      // The change itself lands in the log below.
+      await refresh()
+    } catch (err) {
+      setPasswordError(err instanceof Error ? err.message : 'Could not change the password.')
+    } finally {
+      setPasswordBusy(false)
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-3xl px-5 py-14">
+        <SectionTitle label="Account" title="Profile" />
+        <p className="mt-8 text-[14px] text-val-muted">Loading your profile...</p>
+      </div>
+    )
+  }
+
+  if (!profile) {
+    return (
+      <div className="mx-auto max-w-3xl px-5 py-14">
+        <SectionTitle label="Account" title="Profile" />
+        <div className="mt-8">
+          <EmptyState title="Could not load your profile" hint={loadError || undefined} />
+        </div>
+      </div>
+    )
+  }
+
+  const detailsDirty =
+    userName.trim() !== profile.userName ||
+    discordId.trim() !== profile.discordId ||
+    riotId.trim() !== profile.riotId
+
+  return (
+    <div className="mx-auto max-w-3xl px-5 py-14">
+      <SectionTitle label="Account" title="Profile" />
+
+      <p className="mt-6 max-w-xl text-[14px] leading-relaxed text-val-muted">
+        Your account data, as the tournament sees it. Every change you make here is
+        recorded in the log at the bottom of this page.
+      </p>
+
+      <section className="mt-10">
+        <Panel className="p-6 sm:p-8">
+          <h3 className="font-display text-[18px] font-bold uppercase tracking-[0.08em] text-val-white">
+            Account details
+          </h3>
+          <form onSubmit={onSaveDetails} className="mt-6 space-y-5">
+            <Field
+              label="Username"
+              required
+              maxLength={50}
+              autoComplete="username"
+              value={userName}
+              onChange={(e) => setUserName(e.target.value)}
+            />
+            <Field
+              label="Discord ID"
+              required
+              maxLength={50}
+              value={discordId}
+              onChange={(e) => setDiscordId(e.target.value)}
+            />
+            <Field
+              label="Riot ID"
+              required
+              maxLength={50}
+              placeholder="Username#1234"
+              value={riotId}
+              onChange={(e) => setRiotId(e.target.value)}
+            />
+            {detailsError && <Alert>{detailsError}</Alert>}
+            {detailsNotice && <Alert tone="success">{detailsNotice}</Alert>}
+            <Button type="submit" disabled={detailsBusy || !detailsDirty}>
+              {detailsBusy ? 'Saving...' : 'Save changes'}
+            </Button>
+          </form>
+        </Panel>
+      </section>
+
+      <section className="mt-8">
+        <Panel className="p-6 sm:p-8">
+          <h3 className="font-display text-[18px] font-bold uppercase tracking-[0.08em] text-val-white">
+            Email
+          </h3>
+          <p className="mt-3 text-[14px] leading-relaxed text-val-muted">
+            Current address: <span className="break-all text-val-white">{profile.email}</span>
+          </p>
+          <form onSubmit={codeSent ? onConfirmEmail : onRequestEmailCode} className="mt-6 space-y-5">
+            <Field
+              label="New email"
+              type="email"
+              required
+              autoComplete="email"
+              value={newEmail}
+              onChange={(e) => {
+                setNewEmail(e.target.value)
+                // A code belongs to the address it was sent to; editing the
+                // address starts the flow again.
+                setCodeSent(false)
+                setEmailCode('')
+              }}
+            />
+            {codeSent && (
+              <label className="block">
+                <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
+                  6 digit code
+                </span>
+                <input
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  required
+                  placeholder="000000"
+                  value={emailCode}
+                  onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, ''))}
+                  className="mt-2 w-full border border-line bg-ink px-4 py-3 text-center font-display text-2xl tracking-[0.5em] outline-none transition-all duration-200 placeholder:text-val-muted/40 focus:border-val-red focus:shadow-[inset_3px_0_0_0_var(--color-val-red)]"
+                />
+              </label>
+            )}
+            {emailError && <Alert>{emailError}</Alert>}
+            {emailNotice && <Alert tone="success">{emailNotice}</Alert>}
+            <Button
+              type="submit"
+              disabled={emailBusy || !newEmail.trim() || (codeSent && emailCode.length !== 6)}
+            >
+              {emailBusy ? 'Working...' : codeSent ? 'Confirm new email' : 'Send confirmation code'}
+            </Button>
+          </form>
+        </Panel>
+      </section>
+
+      <section className="mt-8">
+        <Panel className="p-6 sm:p-8">
+          <h3 className="font-display text-[18px] font-bold uppercase tracking-[0.08em] text-val-white">
+            Password
+          </h3>
+          <p className="mt-3 text-[14px] leading-relaxed text-val-muted">
+            Changing it signs out every other session; this one stays signed in.
+          </p>
+          <form onSubmit={onChangePassword} className="mt-6 space-y-5">
+            <Field
+              label="Current password"
+              type="password"
+              required
+              autoComplete="current-password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+            />
+            <div>
+              <Field
+                label="New password"
+                type="password"
+                required
+                autoComplete="new-password"
+                placeholder="At least 8 characters"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+              <PasswordRules value={newPassword} />
+            </div>
+            <Field
+              label="Confirm new password"
+              type="password"
+              required
+              autoComplete="new-password"
+              placeholder="Type it again"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+            />
+            {passwordError && <Alert>{passwordError}</Alert>}
+            {passwordNotice && <Alert tone="success">{passwordNotice}</Alert>}
+            <Button type="submit" disabled={passwordBusy || !currentPassword || !newPassword}>
+              {passwordBusy ? 'Saving...' : 'Change password'}
+            </Button>
+          </form>
+        </Panel>
+      </section>
+
+      <section className="mt-8">
+        <Panel className="p-6 sm:p-8">
+          <h3 className="font-display text-[18px] font-bold uppercase tracking-[0.08em] text-val-white">
+            Recent changes
+          </h3>
+          {profile.recentChanges.length === 0 ? (
+            <p className="mt-4 text-[14px] text-val-muted">
+              Nothing yet. Changes you make on this page will be listed here.
+            </p>
+          ) : (
+            <ul className="mt-3">
+              {profile.recentChanges.map((change) => (
+                <ChangeRow key={change.id} change={change} />
+              ))}
+            </ul>
+          )}
+        </Panel>
+      </section>
+    </div>
+  )
+}

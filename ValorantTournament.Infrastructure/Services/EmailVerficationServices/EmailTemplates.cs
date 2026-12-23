@@ -2,18 +2,31 @@
 {
     public static class EmailTemplates
     {
-        // The only code email left is the password reset one.
-        public static (string Subject, string Html) PasswordResetOtp(string otp, int expiresInMinutes = 10)
+        public static (string Subject, string Html) PasswordResetOtp(string otp, int expiresInMinutes = 10) =>
+            CodeEmail(
+                subject: "Reset your password",
+                heading: "Reset your password",
+                intro: "We received a request to reset your password. Enter this code to choose a new one.",
+                outro: "If you didn't ask for a password reset, you can ignore this email. Your password stays the same.",
+                otp,
+                expiresInMinutes);
+
+        // Sent to the NEW address: reading the code back is the proof the player
+        // owns the inbox they are moving the account to.
+        public static (string Subject, string Html) EmailChangeOtp(string otp, int expiresInMinutes = 10) =>
+            CodeEmail(
+                subject: "Confirm your new email",
+                heading: "Confirm your new email",
+                intro: "Enter this code on your profile page to move your account to this email address.",
+                outro: "If you didn't ask to change your email, you can ignore this message. Your account keeps its current address.",
+                otp,
+                expiresInMinutes);
+
+        private static (string Subject, string Html) CodeEmail(
+            string subject, string heading, string intro, string outro, string otp, int expiresInMinutes)
         {
-            var subject = "Reset your password";
 
-            var heading = "Reset your password";
-
-            var intro = "We received a request to reset your password. Enter this code to choose a new one.";
-
-            var outro = "If you didn't ask for a password reset, you can ignore this email. Your password stays the same.";
-
-            var preheader = $"Your reset code is {otp}. It expires in {expiresInMinutes} minutes.";
+            var preheader = $"Your code is {otp}. It expires in {expiresInMinutes} minutes.";
 
             var html = $$"""
             <!doctype html>

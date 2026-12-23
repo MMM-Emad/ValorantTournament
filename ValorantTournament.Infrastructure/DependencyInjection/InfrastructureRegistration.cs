@@ -160,6 +160,7 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
             });
 
             services.AddScoped<IAuthService, AuthService>();
+            services.AddScoped<IProfileService, ProfileService>();
             //services.AddScoped<IEmailService, EmailService>();
             services.AddScoped<IEmailService, BrevoEmailService>();
             services.AddScoped<IOTPService, OTPService>();

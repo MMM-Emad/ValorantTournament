@@ -10,6 +10,7 @@ import ResetPasswordPage from './pages/ResetPasswordPage'
 import TournamentsPage from './pages/TournamentsPage'
 import TeamPage from './pages/TeamPage'
 import InvitesPage from './pages/InvitesPage'
+import ProfilePage from './pages/ProfilePage'
 import ContactPage from './pages/ContactPage'
 import TournamentDetailPage from './pages/TournamentDetailPage'
 import MatchPage from './pages/MatchPage'
@@ -42,6 +43,15 @@ export default function App() {
         />
 
         <Route path="team" element={<TeamPage />} />
+
+        <Route
+          path="profile"
+          element={
+            <ProtectedRoute>
+              <ProfilePage />
+            </ProtectedRoute>
+          }
+        />
 
         <Route
           path="invites"

@@ -334,4 +334,22 @@ namespace ValorantTournament.Infrastructure.Persistence
         }
     }
 
+    public class UserProfileChangeLogConfiguration : IEntityTypeConfiguration<UserProfileChangeLog>
+    {
+        public void Configure(EntityTypeBuilder<UserProfileChangeLog> b)
+        {
+            b.Property(x => x.Field).HasMaxLength(50).IsRequired();
+            b.Property(x => x.OldValue).HasMaxLength(256);
+            b.Property(x => x.NewValue).HasMaxLength(256);
+
+            // Both readers (the player's own page, an admin checking a dispute)
+            // ask for one user's trail newest first.
+            b.HasIndex(x => new { x.UserId, x.CreatedAt });
+
+            b.HasOne<AppUser>()
+             .WithMany()
+             .HasForeignKey(x => x.UserId)
+             .OnDelete(DeleteBehavior.Restrict);
+        }
+    }
 }
