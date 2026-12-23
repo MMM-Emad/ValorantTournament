@@ -199,6 +199,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             map.ResultEnteredByAdminId = adminUserId;
             map.ResultEnteredAt = DateTime.UtcNow;
 
+            // The match row is written with every map, not only the deciding one. Two admins entering
+            // two maps of the same series at the same moment then both touch this row, and the second
+            // one fails with a conflict instead of leaving the series 2-0 with nobody having won it.
+            _context.Entry(match).Property(m => m.Status).IsModified = true;
+
             await _context.SaveChangesAsync();
 
             // The series decides itself: the match is over the moment one side reaches the

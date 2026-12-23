@@ -178,6 +178,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.Status == TeamStatus.Withdrawn)
                 return new TeamResponseDTO { Message = "This team has withdrawn from the tournament!" };
 
+            // Every other team write goes through IsRegistrationOpen, which refuses once the draw
+            // exists. This one did not, so a name could change on the bracket mid-tournament.
+            if (team.Tournament is not null && team.Tournament.BracketGeneratedAt is not null)
+                return new TeamResponseDTO { Message = "The team name is locked once the bracket is drawn!" };
+
             var name = updateTeamDTO.Name.Trim();
 
             if (await _context.Teams.AnyAsync(t => t.TournamentId == team.TournamentId && t.Id != team.Id && t.Name == name))
@@ -187,6 +192,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             try
             {
                 await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // The team row moved under us, which here means a roster change landed at the same
+                // moment. Telling the captain the name is taken would send them chasing the wrong
+                // thing, and every other name would "fail" the same way.
+                return new TeamResponseDTO { Message = "Someone else changed this team at the same time. Reload the page and try again." };
             }
             catch (DbUpdateException)
             {
@@ -985,8 +997,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     {
                         UserId = m.UserId,
                         UserName = user?.UserName ?? string.Empty,
-                        RiotId = user?.RiotId ?? string.Empty,
-                        DiscordId = user?.DiscordId ?? string.Empty,
+                        RiotId = showIdentifiers ? (user?.RiotId ?? string.Empty) : string.Empty,
+                        DiscordId = showIdentifiers ? (user?.DiscordId ?? string.Empty) : string.Empty,
                         Role = m.Role.ToString(),
                         JoinedAt = m.JoinedAt
                     };
