@@ -12,7 +12,9 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
         // The read-count-write in ValidateOtp has to be one step: without the lock,
         // concurrent guesses each read the same attempt count and all get through,
         // so the cap below was a suggestion under parallel guessing.
-        private readonly object _gate = new();
+        // static: the service is registered scoped, so an instance field would give
+        // every request its own lock and exclude nothing.
+        private static readonly object _gate = new();
         private readonly TimeSpan _expirationTime = TimeSpan.FromMinutes(10);
 
         // A six-digit code has a million possibilities; without a per-code attempt cap

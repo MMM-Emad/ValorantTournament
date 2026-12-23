@@ -1,10 +1,12 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.SignalR;
 using System.Security.Claims;
 using ValorantTournament.API.Authorization;
 using ValorantTournament.API.Hubs;
+using ValorantTournament.API.RateLimiting;
 using ValorantTournament.Application.DTOs.ChatDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Application.Wrappers;
@@ -45,6 +47,9 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        // Every post can carry a screenshot, so the room has its own budget instead of
+        // riding the global per-IP limit.
+        [EnableRateLimiting(RateLimitPolicies.ChatUpload)]
         [HttpPost]
         public async Task<IActionResult> Send(int matchId, [FromForm] SendMatchMessageForm form)
         {

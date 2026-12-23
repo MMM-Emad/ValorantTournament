@@ -364,10 +364,14 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         // Two free typos, then 1s, 2s, 4s, capped at 8s: a serialised guesser gets
         // under eight tries a minute against one account, and the owner typing the
         // right password never waits on the schedule at all.
-        private static TimeSpan FailedLoginDelay(int failedCount) =>
-            failedCount <= 2
-                ? TimeSpan.Zero
-                : TimeSpan.FromSeconds(Math.Min(8, 1 << (failedCount - 3)));
+        // The exponent is clamped, not the result: 1 << 31 is int.MinValue, so the
+        // delay vanished at the 34th failure, and because C# masks the shift count
+        // to five bits the whole curve restarted every 32 attempts.
+        private static TimeSpan FailedLoginDelay(int failedCount)
+        {
+            var steps = Math.Clamp(failedCount - 3, 0, 3);
+            return TimeSpan.FromSeconds(1 << steps);
+        }
 
         private async Task<JwtSecurityToken> CreateJwtToken(AppUser user)
         {

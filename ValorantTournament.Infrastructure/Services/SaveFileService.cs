@@ -33,9 +33,13 @@ namespace ValorantTournament.Infrastructure.Services
             ValidateFile(file, MaxSize);
             ValidateImage(file);
 
+            // The stream belongs to the request body; Cloudinary reads it during the
+            // upload, so it is released straight after instead of waiting for the GC.
+            using var stream = file.OpenReadStream();
+
             var uploadParams = new ImageUploadParams
             {
-                File = new FileDescription(file.FileName, file.OpenReadStream()),
+                File = new FileDescription(file.FileName, stream),
                 PublicId = Guid.NewGuid().ToString()
             };
 
@@ -50,9 +54,11 @@ namespace ValorantTournament.Infrastructure.Services
         {
             ValidateFile(file, MaxSize);
 
+            using var stream = file.OpenReadStream();
+
             var uploadParams = new RawUploadParams
             {
-                File = new FileDescription(file.FileName, file.OpenReadStream()),
+                File = new FileDescription(file.FileName, stream),
                 PublicId = Guid.NewGuid().ToString()
             };
 
