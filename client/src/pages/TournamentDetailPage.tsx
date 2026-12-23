@@ -38,6 +38,9 @@ export default function TournamentDetailPage() {
   const [bracketPublished, setBracketPublished] = useState(true)
   const [teamError, setTeamError] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
+  // Hooks must run before the loading/not-found early returns below, in the
+  // same order on every render (Rules of Hooks).
+  const { canManage } = useAdminScope()
 
   useEffect(() => {
     let alive = true
@@ -109,7 +112,6 @@ export default function TournamentDetailPage() {
   const signedIn = Boolean(session.get())
   // The bracket and withdrawal controls follow the API: a main admin, or an admin
   // of this tournament.
-  const { canManage } = useAdminScope()
   const isAdmin = canManage(tournament.id)
   const me = session.get()
 
