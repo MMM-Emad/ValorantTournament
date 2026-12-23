@@ -148,6 +148,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         abandoned.Status = MatchStatus.Forfeit;
                         abandoned.WinnerTeamId = null;
                         abandoned.ConfirmedAt = DateTime.UtcNow;
+                        await ClearEnteredMapsAsync(context, abandoned.Id);
                         await context.SaveChangesAsync();
                     }
                     else
@@ -223,6 +224,24 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return statuses.Count > 0 && statuses.All(s => s is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit);
         }
 
+        // A forfeit is recorded as a clean sweep, the same as when an admin gives
+        // one by hand. Maps entered before a team withdrew would still show on the
+        // match and inflate map difference, so they are cleared. Queried per match
+        // here rather than included for every match in every resolve pass.
+        private static async Task ClearEnteredMapsAsync(AppDbContext context, int matchId)
+        {
+            foreach (var playedMap in await context.MatchMaps
+                .Where(m => m.MatchId == matchId && m.TeamAScore != null)
+                .ToListAsync())
+            {
+                playedMap.TeamAScore = null;
+                playedMap.TeamBScore = null;
+                playedMap.WinnerTeamId = null;
+                playedMap.ResultEnteredByAdminId = null;
+                playedMap.ResultEnteredAt = null;
+            }
+        }
+
         private static async Task ForfeitAsync(AppDbContext context, Match match, int winnerTeamId, string? actorUserId)
         {
             // A forfeit is a clean sweep: 1-0 in a BO1, 2-0 in a BO3, 3-0 in a BO5.
@@ -233,6 +252,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             match.WinnerTeamId = winnerTeamId;
             match.ConfirmedAt = DateTime.UtcNow;
             match.ScoreEnteredByAdminId = actorUserId;
+
+            await ClearEnteredMapsAsync(context, match.Id);
 
             if (actorUserId is not null)
             {
