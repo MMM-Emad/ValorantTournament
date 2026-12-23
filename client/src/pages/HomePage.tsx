@@ -2,7 +2,7 @@
 import { Link } from 'react-router-dom'
 import TournamentCard, { formatDate, formatOf } from '../components/TournamentCard'
 import { Button, Chip, SectionTitle, Stat } from '../components/ui'
-import { session } from '../lib/session'
+import { useSession } from '../lib/session'
 import { listTournaments } from '../api/tournaments'
 import type { Tournament } from '../types'
 
@@ -25,7 +25,7 @@ const steps = [
 ]
 
 export default function HomePage() {
-  const signedIn = Boolean(session.get())
+  const signedIn = Boolean(useSession())
   const [tournaments, setTournaments] = useState<Tournament[]>([])
 
   useEffect(() => {

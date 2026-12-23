@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Alert } from '../components/AuthShell'
 import { INVITES_CHANGED } from '../components/Layout'
@@ -13,7 +13,7 @@ import {
   listMyTeams,
   listTeamInvites,
 } from '../api/teams'
-import { session } from '../lib/session'
+import { useSession } from '../lib/session'
 import type { Invite, Team } from '../types'
 
 type Incoming = {
@@ -27,7 +27,7 @@ type Sent = {
 }
 
 export default function InvitesPage() {
-  const user = session.get()
+  const user = useSession()
 
   const [incoming, setIncoming] = useState<Incoming[]>([])
   const [sent, setSent] = useState<Sent[]>([])

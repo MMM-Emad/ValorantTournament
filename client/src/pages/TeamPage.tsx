@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Alert } from '../components/AuthShell'
 import { Button, EmptyState, Field, Panel, SectionTitle } from '../components/ui'
@@ -14,12 +14,12 @@ import {
   listMyTeams,
   removeMember,
 } from '../api/teams'
-import { session } from '../lib/session'
+import { session, useSession } from '../lib/session'
 import type { Team, Tournament } from '../types'
 
 export default function TeamPage() {
   const [params] = useSearchParams()
-  const user = session.get()
+  const user = useSession()
   const signedIn = Boolean(user)
 
   const [teams, setTeams] = useState<Team[]>([])

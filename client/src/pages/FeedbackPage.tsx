@@ -1,12 +1,13 @@
-import AdminFeedbackList from './admin/FeedbackPage'
+﻿import AdminFeedbackList from './admin/FeedbackPage'
 import FeedbackForm from '../components/FeedbackForm'
 import { Panel, SectionTitle } from '../components/ui'
-import { session } from '../lib/session'
+import { useSession } from '../lib/session'
 import { CONTACT_EMAIL } from './ContactPage'
 
 // One page for both audiences: players get the form, admins get the list.
 export default function FeedbackPage() {
-  if (session.isAdmin()) {
+  const user = useSession()
+  if (user?.role === 'Admin') {
     return <AdminFeedbackList />
   }
 

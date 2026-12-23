@@ -45,11 +45,10 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
                     options.Password.RequireLowercase = true;
                     options.Password.RequireNonAlphanumeric = true;
 
-                    // Per-account lockout, counted in AuthService.LoginAsync. The IP rate
-                    // limiter alone does not stop a distributed guess at one account.
-                    options.Lockout.MaxFailedAccessAttempts = 5;
-                    options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
-                    options.Lockout.AllowedForNewUsers = true;
+                    // Deliberately no lockout: it lets anyone who knows an email lock
+                    // the owner out, timed for a match. AuthService.LoginAsync slows
+                    // guessing down with a progressive delay instead.
+                    options.Lockout.AllowedForNewUsers = false;
                 })
                 .AddEntityFrameworkStores<AppDbContext>()
                 .AddDefaultTokenProviders();

@@ -1,4 +1,5 @@
 ﻿import axios from 'axios'
+import { session, tokenStore } from './session'
 
 export const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:5002'
 
@@ -6,20 +7,6 @@ export const api = axios.create({
   baseURL: API_URL,
   withCredentials: true,
 })
-
-const TOKEN_KEY = 'vt.token'
-const USER_KEY = 'vt.user'
-
-export const tokenStore = {
-  get: () => localStorage.getItem(TOKEN_KEY),
-  set: (token: string) => localStorage.setItem(TOKEN_KEY, token),
-  clear: () => localStorage.removeItem(TOKEN_KEY),
-}
-
-export function clearSessionStorage() {
-  localStorage.removeItem(TOKEN_KEY)
-  localStorage.removeItem(USER_KEY)
-}
 
 api.interceptors.request.use((config) => {
   const token = tokenStore.get()
@@ -31,6 +18,33 @@ api.interceptors.request.use((config) => {
 
 type RetryableConfig = { _retry?: boolean } & Record<string, unknown>
 
+// One refresh at a time, shared by every request that 401s while it runs. Without
+// this, a page firing several calls with an expired token sent several refreshes
+// with the same cookie; each rotation revoked the previous token, so all but one
+// came back inactive and the session was torn down under a signed-in user.
+let refreshInFlight: Promise<string | null> | null = null
+
+function refreshAccessToken(): Promise<string | null> {
+  refreshInFlight ??= (async () => {
+    try {
+      const { data } = await axios.post(
+        `${API_URL}/api/auth/refresh-token`,
+        {},
+        { withCredentials: true },
+      )
+      const token = data?.data?.token as string | undefined
+      if (!token) return null
+      session.updateToken(token)
+      return token
+    } catch {
+      return null
+    } finally {
+      refreshInFlight = null
+    }
+  })()
+  return refreshInFlight
+}
+
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -41,28 +55,22 @@ api.interceptors.response.use(
     // One silent refresh with the HttpOnly cookie before giving up on the session.
     if (error.response?.status === 401 && original && !original._retry && !isAuthCall) {
       original._retry = true
-      try {
-        const { data } = await axios.post(
-          `${API_URL}/api/auth/refresh-token`,
-          {},
-          { withCredentials: true },
-        )
-        const token = data?.data?.token as string | undefined
-        if (token) {
-          tokenStore.set(token)
-          const headers = (original.headers ?? {}) as Record<string, string>
-          original.headers = { ...headers, Authorization: `Bearer ${token}` }
-          return api(original as never)
-        }
-      } catch {
-        // fall through to the redirect below
+      const token = await refreshAccessToken()
+      if (token) {
+        const headers = (original.headers ?? {}) as Record<string, string>
+        original.headers = { ...headers, Authorization: `Bearer ${token}` }
+        return api(original as never)
       }
     }
 
-    if (error.response?.status === 401) {
-      clearSessionStorage()
+    // The session is over only when a signed-in call still 401s after the refresh.
+    // A guest hitting a protected endpoint, or a failed sign-in attempt, is not a
+    // session ending and must not bounce the page to /login.
+    if (error.response?.status === 401 && !isAuthCall && session.get()) {
+      session.clear()
       if (!window.location.pathname.startsWith('/login')) {
-        window.location.href = '/login'
+        const from = window.location.pathname + window.location.search
+        window.location.href = `/login?from=${encodeURIComponent(from)}`
       }
     }
 

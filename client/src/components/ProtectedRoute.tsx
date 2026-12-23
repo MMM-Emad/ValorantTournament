@@ -1,6 +1,6 @@
 ﻿import type { ReactNode } from 'react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
-import { session } from '../lib/session'
+import { useSession } from '../lib/session'
 import { useAdminScope } from '../lib/adminScope'
 
 export default function ProtectedRoute({
@@ -13,7 +13,7 @@ export default function ProtectedRoute({
   staffOnly?: boolean
 }) {
   const location = useLocation()
-  const user = session.get()
+  const user = useSession()
   const scope = useAdminScope()
 
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />

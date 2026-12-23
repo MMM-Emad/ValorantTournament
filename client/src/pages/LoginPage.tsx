@@ -7,7 +7,13 @@ import { Button, Field } from '../components/ui'
 export default function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
-  const prefill = (location.state as { email?: string; notice?: string } | null) ?? null
+  const prefill =
+    (location.state as { email?: string; notice?: string; from?: string } | null) ?? null
+  // Where the user was headed before the session ended or a guard sent them here.
+  // Only an internal path is honoured, never an absolute or protocol-relative URL.
+  const fromParam = new URLSearchParams(location.search).get('from') ?? prefill?.from
+  const destination =
+    fromParam && fromParam.startsWith('/') && !fromParam.startsWith('//') ? fromParam : null
 
   const [email, setEmail] = useState(prefill?.email ?? '')
   const [password, setPassword] = useState('')
@@ -21,7 +27,7 @@ export default function LoginPage() {
     setBusy(true)
     try {
       const user = await login(email.trim(), password)
-      navigate(user.role === 'Admin' ? '/admin/maps' : '/', { replace: true })
+      navigate(destination ?? (user.role === 'Admin' ? '/admin/maps' : '/'), { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed.')
     } finally {

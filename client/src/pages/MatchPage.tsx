@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+﻿import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Field, Panel, SectionTitle, matchStatusLabel } from '../components/ui'
 import MatchLock from '../components/MatchLock'
@@ -7,7 +7,7 @@ import { API_URL } from '../lib/api'
 import { connectMatchRoom } from '../lib/matchChat'
 import { getChat, sendChat } from '../api/chat'
 import { getVeto, startVeto } from '../api/veto'
-import { session } from '../lib/session'
+import { useSession } from '../lib/session'
 import { useAdminScope } from '../lib/adminScope'
 import type { ChatMessage, Match, Veto } from '../types'
 
@@ -50,7 +50,7 @@ export default function MatchPage() {
     }))
 
   const { canManage } = useAdminScope()
-  const signedIn = Boolean(session.get())
+  const signedIn = Boolean(useSession())
 
   const load = useCallback(async () => {
     setLoading(true)

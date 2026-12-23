@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+﻿import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { logout } from '../api/auth'
 import { listMyInvites } from '../api/teams'
-import { session } from '../lib/session'
+import { useSession } from '../lib/session'
 import { useAdminScope } from '../lib/adminScope'
 import { Button } from './ui'
 import { CONTACT_EMAIL } from '../pages/ContactPage'
@@ -106,7 +106,7 @@ export default function Layout() {
   const sherlockButtonRef = useRef<HTMLButtonElement | null>(null)
   const copyTimer = useRef<number | null>(null)
   const isLogin = pathname === '/login'
-  const user = session.get()
+  const user = useSession()
   const signedIn = Boolean(user)
   const { isMainAdmin, tournamentIds } = useAdminScope()
   // A tournament admin gets the Manage tab and nothing else: maps, feedback and

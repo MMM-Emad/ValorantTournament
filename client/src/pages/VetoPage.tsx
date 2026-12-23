@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Panel, SectionTitle } from '../components/ui'
 import { getMatch } from '../api/matches'
@@ -7,16 +7,15 @@ import { actVeto, getVeto, resetVeto, startVeto } from '../api/veto'
 import MatchLock from '../components/MatchLock'
 import { connectMatchRoom } from '../lib/matchChat'
 import type { MatchRoomStatus } from '../lib/matchChat'
-import { session } from '../lib/session'
+import { useSession } from '../lib/session'
 import { useAdminScope } from '../lib/adminScope'
 import type { Match, Team, Veto } from '../types'
 
 export default function VetoPage() {
   const { id } = useParams()
   const matchId = Number(id)
-  // Read the session once: session.get() returns a fresh object each call, which would
-  // make the loader a new function on every render and loop forever.
-  const [user] = useState(() => session.get())
+  const user = useSession()
+  const userId = user?.id
   const { canManage } = useAdminScope()
 
   const [match, setMatch] = useState<Match | null>(null)
@@ -50,7 +49,7 @@ export default function VetoPage() {
     } finally {
       if (!silent) setLoading(false)
     }
-  }, [matchId, user?.id])
+  }, [matchId, user])
 
   useEffect(() => {
     void load()
@@ -58,7 +57,7 @@ export default function VetoPage() {
 
   // Live veto: the other captain's pick lands here without a refresh.
   useEffect(() => {
-    if (!user) return
+    if (!userId) return
 
     let connection: { stop: () => Promise<void> } | null = null
     let cancelled = false
@@ -82,7 +81,7 @@ export default function VetoPage() {
       cancelled = true
       void connection?.stop()
     }
-  }, [matchId, user?.id, load])
+  }, [matchId, userId, load])
 
   async function start() {
     setBusy(true)

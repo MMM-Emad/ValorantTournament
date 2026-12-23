@@ -8,6 +8,11 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
     public class OTPService : IOTPService
     {
         private readonly IMemoryCache _cache;
+
+        // The read-count-write in ValidateOtp has to be one step: without the lock,
+        // concurrent guesses each read the same attempt count and all get through,
+        // so the cap below was a suggestion under parallel guessing.
+        private readonly object _gate = new();
         private readonly TimeSpan _expirationTime = TimeSpan.FromMinutes(10);
 
         // A six-digit code has a million possibilities; without a per-code attempt cap
@@ -26,11 +31,22 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
         {
             var otpCode = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
             var entry = new OtpEntry(otpCode, 0, DateTimeOffset.UtcNow.Add(_expirationTime));
-            _cache.Set(CacheKey(email), entry, _expirationTime);
+            lock (_gate)
+            {
+                _cache.Set(CacheKey(email), entry, _expirationTime);
+            }
             return otpCode;
         }
 
         public bool ValidateOtp(string email, string providedOtp)
+        {
+            lock (_gate)
+            {
+                return ValidateOtpLocked(email, providedOtp);
+            }
+        }
+
+        private bool ValidateOtpLocked(string email, string providedOtp)
         {
             var cacheKey = CacheKey(email);
             if (!_cache.TryGetValue(cacheKey, out OtpEntry? entry) || entry is null)

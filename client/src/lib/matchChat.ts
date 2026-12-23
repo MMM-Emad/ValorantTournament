@@ -1,7 +1,7 @@
 ﻿import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr'
 import type { HubConnection } from '@microsoft/signalr'
 import { CHAT_HUB_URL } from '../api/chat'
-import { tokenStore } from './api'
+import { tokenStore } from './session'
 import type { ChatMessage } from '../types'
 
 export type MatchRoomStatus = 'connecting' | 'live' | 'reconnecting' | 'offline'

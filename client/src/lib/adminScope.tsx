@@ -1,7 +1,7 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+﻿import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { listManagedTournaments } from '../api/tournaments'
-import { session } from './session'
+import { useSession } from './session'
 
 // What the signed-in user may run: everything if they are a main admin, otherwise
 // only the tournaments they were given. The API is the authority; this only
@@ -25,7 +25,8 @@ const emptyScope: AdminScope = {
 const AdminScopeContext = createContext<AdminScope>(emptyScope)
 
 export function AdminScopeProvider({ children }: { children: ReactNode }) {
-  const user = session.get()
+  const user = useSession()
+  const userId = user?.id
   const isMainAdmin = user?.role === 'Admin'
   const [tournamentIds, setTournamentIds] = useState<number[]>([])
   const [loaded, setLoaded] = useState(false)
@@ -34,7 +35,7 @@ export function AdminScopeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let alive = true
 
-    if (!user || isMainAdmin) {
+    if (!userId || isMainAdmin) {
       setTournamentIds([])
       setLoaded(true)
       return
@@ -58,7 +59,7 @@ export function AdminScopeProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false
     }
-  }, [user?.id, user?.token, isMainAdmin, version])
+  }, [userId, isMainAdmin, version])
 
   const value = useMemo<AdminScope>(
     () => ({
@@ -70,7 +71,7 @@ export function AdminScopeProvider({ children }: { children: ReactNode }) {
         (typeof tournamentId === 'number' && tournamentIds.includes(tournamentId)),
       reload: () => setVersion((v) => v + 1),
     }),
-    [isMainAdmin, tournamentIds, loaded, version],
+    [isMainAdmin, tournamentIds, loaded],
   )
 
   return <AdminScopeContext.Provider value={value}>{children}</AdminScopeContext.Provider>

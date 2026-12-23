@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+﻿import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Panel, SectionTitle, matchStatusLabel } from '../components/ui'
 import { approveWithdrawal, rejectWithdrawal } from '../api/teams'
@@ -8,7 +8,7 @@ import { getTournamentBySlug } from '../api/tournaments'
 import { listTeams } from '../api/teams'
 import { generateBracket, getBracket, publishBracket } from '../api/bracket'
 import { listMatches } from '../api/matches'
-import { session } from '../lib/session'
+import { useSession } from '../lib/session'
 import { useAdminScope } from '../lib/adminScope'
 import type { Bracket, Match, Team, Tournament } from '../types'
 
@@ -41,6 +41,7 @@ export default function TournamentDetailPage() {
   // Hooks must run before the loading/not-found early returns below, in the
   // same order on every render (Rules of Hooks).
   const { canManage } = useAdminScope()
+  const me = useSession()
 
   useEffect(() => {
     let alive = true
@@ -109,11 +110,10 @@ export default function TournamentDetailPage() {
     }
   }
 
-  const signedIn = Boolean(session.get())
+  const signedIn = Boolean(me)
   // The bracket and withdrawal controls follow the API: a main admin, or an admin
   // of this tournament.
   const isAdmin = canManage(tournament.id)
-  const me = session.get()
 
   const myTeamIds = me
     ? teams.filter((t) => t.members.some((m) => m.userId === me.id)).map((t) => t.id)

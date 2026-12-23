@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using System.IdentityModel.Tokens.Jwt;
@@ -29,6 +30,10 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         private readonly IOTPService _OTPService;
         private readonly IEmailService _emailService;
         private readonly ILogger<AuthService> _logger;
+
+        // One gate per account, so password guesses against it are checked one at a
+        // time and the progressive delay below cannot be bypassed in parallel.
+        private static readonly ConcurrentDictionary<string, SemaphoreSlim> LoginGates = new();
 
         public AuthService(UserManager<AppUser> userManager, RoleManager<IdentityRole> roleManager, AppDbContext context, IOptions<JWT> jwt, IOTPService oTPService, IEmailService emailService, ILogger<AuthService> logger)
         {
@@ -106,20 +111,37 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             var loginResponse = new LoginResponseDTO();
             var user = await _userManager.FindByEmailAsync(loginDto.Email);
 
-            // Lockout is counted per account, not per address: the rate limiter slows one
-            // source down, but a distributed guess at one account walked straight past it.
-            if (user is not null && await _userManager.IsLockedOutAsync(user))
-                throw new UnauthorizedException("Too many failed attempts. Try again in a few minutes.");
-
-            if (user is null || !await _userManager.CheckPasswordAsync(user, loginDto.Password))
-            {
-                if (user is not null)
-                    await _userManager.AccessFailedAsync(user);
-
+            if (user is null)
                 throw new UnauthorizedException("Email or Password is incorrect!");
-            }
 
-            await _userManager.ResetAccessFailedCountAsync(user);
+            // No account lockout: anyone who knows an email could lock its owner out
+            // for fifteen minutes with five guesses, timed for a veto or a match.
+            // Instead, guesses against one account are serialised and each wrong one
+            // answers slower than the last, while the correct password always goes
+            // straight through and resets the count.
+            var gate = LoginGates.GetOrAdd(user.Id, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync();
+            try
+            {
+                if (!await _userManager.CheckPasswordAsync(user, loginDto.Password))
+                {
+                    user.AccessFailedCount++;
+                    await _userManager.UpdateAsync(user);
+
+                    var delay = FailedLoginDelay(user.AccessFailedCount);
+                    if (delay > TimeSpan.Zero)
+                        await Task.Delay(delay);
+
+                    throw new UnauthorizedException("Email or Password is incorrect!");
+                }
+
+                if (user.AccessFailedCount > 0)
+                    await _userManager.ResetAccessFailedCountAsync(user);
+            }
+            finally
+            {
+                gate.Release();
+            }
 
             var role = await _userManager.GetRolesAsync(user);
             var session = await CreateSessionAsync(user);
@@ -331,6 +353,14 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
             return true;
         }
+
+        // Two free typos, then 1s, 2s, 4s, capped at 8s: a serialised guesser gets
+        // under eight tries a minute against one account, and the owner typing the
+        // right password never waits on the schedule at all.
+        private static TimeSpan FailedLoginDelay(int failedCount) =>
+            failedCount <= 2
+                ? TimeSpan.Zero
+                : TimeSpan.FromSeconds(Math.Min(8, 1 << (failedCount - 3)));
 
         private async Task<JwtSecurityToken> CreateJwtToken(AppUser user)
         {
