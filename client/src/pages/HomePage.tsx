@@ -130,10 +130,11 @@ export default function HomePage() {
           </div>
 
           <div className="mt-16 grid grid-cols-2 gap-6 border-t border-line-soft pt-8 sm:grid-cols-4">
-            <Stat value={String(tournaments.length)} label="Tournaments" />
-            <Stat value={String(teamTotal)} label="Teams" />
-            <Stat value={String(openCount)} label="Open now" />
-            <Stat value={String(liveCount)} label="Live now" />
+            {/* A failed load is unknown, not zero. */}
+            <Stat value={loadError ? '—' : String(tournaments.length)} label="Tournaments" />
+            <Stat value={loadError ? '—' : String(teamTotal)} label="Teams" />
+            <Stat value={loadError ? '—' : String(openCount)} label="Open now" />
+            <Stat value={loadError ? '—' : String(liveCount)} label="Live now" />
           </div>
         </div>
       </section>
@@ -154,11 +155,17 @@ export default function HomePage() {
           }
         />
 
-        <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {shortlist.map((t) => (
-            <TournamentCard key={t.id} tournament={t} />
-          ))}
-        </div>
+        {loadError ? (
+          <p className="mt-8 text-sm text-val-muted">
+            Could not load tournaments. {loadError}
+          </p>
+        ) : (
+          <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {shortlist.map((t) => (
+              <TournamentCard key={t.id} tournament={t} />
+            ))}
+          </div>
+        )}
       </section>
 
       {/* how it works */}
