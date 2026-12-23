@@ -123,6 +123,7 @@ export type Team = {
   tournamentId: number
   tournamentName: string
   tournamentStatus: string
+  registrationOpen: boolean
   name: string
   captainUserId: string
   joinCode: string | null
