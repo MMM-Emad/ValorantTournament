@@ -163,6 +163,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Message = $"Map {mapNumber} already has a result."
                 };
 
+            // Maps are played in order. Entering map 3 first would let a series end
+            // 2-0 on maps 1 and 3, with a decider that was never needed on record.
+            var missingEarlier = match.Maps
+                .Where(m => m.MapNumber < mapNumber && m.TeamAScore is null)
+                .OrderBy(m => m.MapNumber)
+                .FirstOrDefault();
+            if (missingEarlier is not null)
+                return new MatchResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = $"Map {missingEarlier.MapNumber} has no result yet. Enter the maps in order."
+                };
+
             int a = enterMapResultDTO.TeamAScore;
             int b = enterMapResultDTO.TeamBScore;
 
@@ -172,7 +185,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             int high = Math.Max(a, b);
             int low = Math.Min(a, b);
 
-            if (a == b || high < 13 || high - low < 2)
+            // A map ends 13 with the loser on 11 or less, or in overtime where the
+            // winner leads by exactly two past 12-12. 14-11 never happened: the map
+            // would already have ended at 13-11.
+            bool realScore = (high == 13 && low <= 11)
+                || (high > 13 && low >= 12 && high - low == 2);
+            if (!realScore)
                 return new MatchResponseDTO
                 {
                     IsSuccess = false,
@@ -288,6 +306,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             int needed = match.BestOf / 2 + 1;
 
             await using var transaction = await _context.Database.BeginTransactionAsync();
+
+            // A forfeit is recorded as a clean sweep. Maps entered before it would
+            // still show in the match detail and inflate map difference, so the
+            // partial series is cleared and the log is the only score left.
+            foreach (var playedMap in match.Maps)
+            {
+                playedMap.TeamAScore = null;
+                playedMap.TeamBScore = null;
+                playedMap.WinnerTeamId = null;
+                playedMap.ResultEnteredByAdminId = null;
+                playedMap.ResultEnteredAt = null;
+            }
+
             match.Status = MatchStatus.Forfeit;
             match.WinnerTeamId = winnerId;
             match.ConfirmedAt = DateTime.UtcNow;
