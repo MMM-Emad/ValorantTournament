@@ -4,7 +4,7 @@ import { Button, Chip, EmptyState, Panel, SectionTitle, matchStatusLabel } from 
 import { approveWithdrawal, rejectWithdrawal } from '../api/teams'
 import BracketView from '../components/BracketView'
 import { formatDate, formatOf } from '../components/TournamentCard'
-import { getTournamentBySlug } from '../api/tournaments'
+import { getTournamentBySlug, updateTournamentRules } from '../api/tournaments'
 import { listTeams } from '../api/teams'
 import { generateBracket, getBracket, publishBracket } from '../api/bracket'
 import { listMatches } from '../api/matches'
@@ -40,6 +40,10 @@ export default function TournamentDetailPage() {
   const [bracketNote, setBracketNote] = useState('')
   const [bracketPublished, setBracketPublished] = useState(true)
   const [teamError, setTeamError] = useState('')
+  const [rulesEditing, setRulesEditing] = useState(false)
+  const [rulesDraft, setRulesDraft] = useState('')
+  const [rulesError, setRulesError] = useState('')
+  const [rulesBusy, setRulesBusy] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   // Hooks must run before the loading/not-found early returns below, in the
   // same order on every render (Rules of Hooks).
@@ -253,21 +257,88 @@ export default function TournamentDetailPage() {
               </div>
 
               <div>
-                <SectionTitle label="Rules" title="The short version" />
+                <SectionTitle label="Rules" title="This tournament" />
                 <Panel className="mt-4 p-6">
-                  <ul className="space-y-3 text-sm text-val-muted">
-                    {[
-                      'Five players per team, one team per player per tournament.',
-                      'Veto starts only with exactly seven active maps.',
-                      'The admin enters the score from the uploaded screenshot.',
-                      'Rosters lock when registration closes.',
-                    ].map((rule) => (
-                      <li key={rule} className="flex gap-3">
-                        <span className="mt-2 h-1 w-1 shrink-0 bg-val-red" />
-                        {rule}
-                      </li>
-                    ))}
-                  </ul>
+                  {rulesEditing ? (
+                    <div className="space-y-3">
+                      <textarea
+                        value={rulesDraft}
+                        onChange={(e) => setRulesDraft(e.target.value)}
+                        rows={10}
+                        maxLength={10000}
+                        placeholder={'One rule per line. Plain text only.'}
+                        className="w-full border border-line bg-ink px-4 py-3 text-sm outline-none placeholder:text-val-muted/50 focus:border-val-red"
+                      />
+                      {rulesError && <p className="text-sm text-val-red">{rulesError}</p>}
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          disabled={rulesBusy}
+                          onClick={async () => {
+                            setRulesBusy(true)
+                            setRulesError('')
+                            try {
+                              const saved = await updateTournamentRules(tournament.id, rulesDraft)
+                              if (saved) setTournament(saved)
+                              setRulesEditing(false)
+                            } catch (e) {
+                              setRulesError(e instanceof Error ? errorMessage(e) : 'Could not save the rules.')
+                            } finally {
+                              setRulesBusy(false)
+                            }
+                          }}
+                        >
+                          Save rules
+                        </Button>
+                        <Button size="sm" variant="ghost" disabled={rulesBusy} onClick={() => setRulesEditing(false)}>
+                          Cancel
+                        </Button>
+                      </div>
+                      <p className="text-xs text-val-muted">
+                        Rules lock once the tournament starts, so write them before the first match.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {tournament.rules ? (
+                        // Plain text with its line breaks kept; never HTML, so an
+                        // admin's text cannot inject markup into the page.
+                        <p className="whitespace-pre-line text-sm leading-6 text-val-muted">{tournament.rules}</p>
+                      ) : (
+                        <ul className="space-y-3 text-sm text-val-muted">
+                          {[
+                            'Five players per team, one team per player per tournament.',
+                            'Veto starts only with exactly seven active maps.',
+                            'The admin enters the score from the uploaded screenshot.',
+                            'Rosters lock when registration closes.',
+                          ].map((rule) => (
+                            <li key={rule} className="flex gap-3">
+                              <span className="mt-2 h-1 w-1 shrink-0 bg-val-red" />
+                              {rule}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {isAdmin &&
+                        (tournament.status === 'Running' || tournament.status === 'Finished' ? (
+                          <p className="text-xs text-val-muted">
+                            Rules are locked: editing closes once the tournament starts.
+                          </p>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setRulesDraft(tournament.rules ?? '')
+                              setRulesError('')
+                              setRulesEditing(true)
+                            }}
+                          >
+                            {tournament.rules ? 'Edit rules' : 'Add rules'}
+                          </Button>
+                        ))}
+                    </div>
+                  )}
                 </Panel>
               </div>
             </div>

@@ -31,6 +31,7 @@ export type TournamentInput = {
   hasLowerBracket: boolean
   registrationOpenAt: string
   registrationCloseAt: string
+  rules?: string | null
 }
 
 export async function createTournament(payload: TournamentInput): Promise<Tournament | null> {
@@ -40,6 +41,13 @@ export async function createTournament(payload: TournamentInput): Promise<Tourna
 
 export async function updateTournament(id: number, payload: Omit<TournamentInput, 'slug'>) {
   return put<unknown>(`/api/tournament/${id}`, payload)
+}
+
+// The tournament's own rules. The server locks them once the tournament starts,
+// and only a main admin or this tournament's admin may save them.
+export async function updateTournamentRules(id: number, rules: string) {
+  const result = await put<TournamentResult>(`/api/tournament/${id}/rules`, { rules })
+  return result?.tournament ?? null
 }
 
 export async function setTournamentStatus(id: number, status: string) {

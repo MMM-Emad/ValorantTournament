@@ -108,6 +108,7 @@ export default function TournamentsAdminPage() {
   const [lowerBracket, setLowerBracket] = useState(false)
   const [openAt, setOpenAt] = useState('')
   const [closeAt, setCloseAt] = useState('')
+  const [rules, setRules] = useState('')
   const [bannerFile, setBannerFile] = useState<File | null>(null)
   const [bannerPreview, setBannerPreview] = useState<string | null>(null)
 
@@ -224,12 +225,14 @@ export default function TournamentsAdminPage() {
         hasLowerBracket: lowerBracket,
         registrationOpenAt: toIso(openAt),
         registrationCloseAt: toIso(closeAt),
+        rules: rules.trim() || null,
       })
       // The banner needs the tournament id, so it goes up right after the create.
       if (created && picked) await uploadTournamentBanner(created.id, picked)
     }, picked ? 'Tournament created with its banner.' : 'Tournament created.')
 
     setName('')
+    setRules('')
     setOpenAt('')
     setCloseAt('')
     setBannerFile(null)
@@ -302,6 +305,20 @@ export default function TournamentsAdminPage() {
               className="h-4 w-4 accent-[var(--color-val-red)]"
             />
             Double elimination
+          </label>
+
+          <label className="block sm:col-span-2">
+            <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
+              Rules
+            </span>
+            <textarea
+              value={rules}
+              onChange={(e) => setRules(e.target.value)}
+              rows={6}
+              maxLength={10000}
+              placeholder="One rule per line. Plain text only; editable until the tournament starts."
+              className="mt-2 w-full border border-line bg-ink px-4 py-3 text-sm outline-none placeholder:text-val-muted/50 focus:border-val-red"
+            />
           </label>
 
           <div className="sm:col-span-2">

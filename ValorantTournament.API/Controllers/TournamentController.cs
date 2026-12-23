@@ -182,6 +182,38 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        // A main admin or this tournament's own admin. The service re-checks scope
+        // and the start lock, so the rule does not rest on the filter alone.
+        [RequireTournamentAdmin(TournamentScope.Tournament)]
+        [HttpPut("{id:int}/rules")]
+        public async Task<IActionResult> UpdateRules(int id, [FromBody] UpdateTournamentRulesDTO dto)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+            {
+                var unauthorized = ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." });
+                return Unauthorized(unauthorized);
+            }
+
+            var result = await _tournamentService.UpdateRulesAsync(id, dto, userId, User.IsInRole("Admin"));
+
+            if (!result.IsSuccess)
+            {
+                if (result.Tournament is null && result.Message == "Tournament not found!")
+                {
+                    var notFound = ApiResponse.NotFound(result.Message);
+                    return NotFound(notFound);
+                }
+
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Tournament rules saved");
+            return Ok(response);
+        }
+
         [Authorize(Roles = "Admin")]
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> Delete(int id)

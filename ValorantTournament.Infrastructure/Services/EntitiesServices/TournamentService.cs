@@ -15,6 +15,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
     {
         // A banner is a card image, so it is held to the same shape as a chat screenshot.
         private const long MaxBannerSize = 5 * 1024 * 1024;
+        private const int MaxRulesLength = 10000;
         private static readonly string[] AllowedBannerExtensions = { ".png", ".jpg", ".jpeg", ".webp" };
 
         private readonly AppDbContext _context;
@@ -94,6 +95,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (slug.Length == 0)
                 slug = "tournament-" + Guid.NewGuid().ToString("n")[..8];
 
+            if ((createTournamentDTO.Rules?.Trim().Length ?? 0) > MaxRulesLength)
+                return new TournamentResponseDTO { Message = "The rules are too long!" };
+
             if (createTournamentDTO.RegistrationCloseAt <= createTournamentDTO.RegistrationOpenAt)
                 return new TournamentResponseDTO { Message = "Registration has to close after it opens!" };
 
@@ -108,6 +112,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 RegistrationOpenAt = createTournamentDTO.RegistrationOpenAt,
                 RegistrationCloseAt = createTournamentDTO.RegistrationCloseAt,
                 Status = TournamentStatus.Draft,
+                Rules = CleanRules(createTournamentDTO.Rules),
                 CreatedByUserId = userId,
                 CreatedAt = DateTime.UtcNow
             };
@@ -169,7 +174,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     return new TournamentResponseDTO { Message = "The bracket is already drawn, so registration cannot open again!" };
             }
 
+            if ((updateTournamentDTO.Rules?.Trim().Length ?? 0) > MaxRulesLength)
+                return new TournamentResponseDTO { Message = "The rules are too long!" };
+
+            // The rules lock at the start on every path, this one included: a rules
+            // change smuggled into a dates edit is still a rules change.
+            if (updateTournamentDTO.Rules is not null
+                && CleanRules(updateTournamentDTO.Rules) != tournament.Rules
+                && !RulesEditable(tournament))
+                return new TournamentResponseDTO { Message = RulesLockedMessage };
+
             tournament.Name = updateTournamentDTO.Name.Trim();
+            if (updateTournamentDTO.Rules is not null)
+                tournament.Rules = CleanRules(updateTournamentDTO.Rules);
             tournament.HasLowerBracket = updateTournamentDTO.HasLowerBracket;
             tournament.RegistrationOpenAt = updateTournamentDTO.RegistrationOpenAt;
             tournament.RegistrationCloseAt = updateTournamentDTO.RegistrationCloseAt;
@@ -266,6 +283,39 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
+        public async Task<TournamentResponseDTO> UpdateRulesAsync(
+            int id, UpdateTournamentRulesDTO dto, string userId, bool isMainAdmin)
+        {
+            var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == id);
+
+            if (tournament is null)
+                return new TournamentResponseDTO { Message = "Tournament not found!" };
+
+            // The endpoint's filter already gates this; the service checks again so the
+            // rule holds for any caller, the same way other services re-check scope.
+            if (!isMainAdmin
+                && !await _context.TournamentAdmins.AnyAsync(a => a.TournamentId == id && a.UserId == userId))
+                return new TournamentResponseDTO { Message = "You do not run this tournament." };
+
+            if (!RulesEditable(tournament))
+                return new TournamentResponseDTO { Message = RulesLockedMessage };
+
+            if ((dto.Rules?.Trim().Length ?? 0) > MaxRulesLength)
+                return new TournamentResponseDTO { Message = "The rules are too long!" };
+
+            tournament.Rules = CleanRules(dto.Rules);
+            await _context.SaveChangesAsync();
+
+            var teamCount = await _context.Teams.CountAsync(t => t.TournamentId == tournament.Id);
+
+            return new TournamentResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Tournament rules saved",
+                Tournament = ToDTO(tournament, teamCount)
+            };
+        }
+
         public async Task<TournamentResponseDTO> DeleteAsync(int id)
         {
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == id);
@@ -329,6 +379,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
+        private const string RulesLockedMessage =
+            "The rules are locked once the tournament starts, so players keep the rules they signed up under.";
+
+        // Draft and Registration are editable; Running and Finished are the lock.
+        private static bool RulesEditable(Tournament tournament) =>
+            tournament.Status is TournamentStatus.Draft or TournamentStatus.Registration;
+
+        // Trimmed, and empty means no rules at all rather than a blank panel.
+        private static string? CleanRules(string? rules)
+        {
+            var clean = rules?.Trim();
+            if (string.IsNullOrEmpty(clean)) return null;
+            return clean;
+        }
+
         private static bool IsRegistrationOpen(Tournament tournament)
         {
             var now = DateTime.UtcNow;
@@ -355,6 +420,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             Status = tournament.Status.ToString(),
             BracketGeneratedAt = tournament.BracketGeneratedAt,
             BannerUrl = tournament.BannerUrl,
+            Rules = tournament.Rules,
             TeamCount = teamCount,
             RegistrationOpen = IsRegistrationOpen(tournament),
             CreatedAt = tournament.CreatedAt

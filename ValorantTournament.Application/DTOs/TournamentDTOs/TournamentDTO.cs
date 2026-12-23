@@ -11,6 +11,7 @@
         public string Status { get; set; } = null!;
         public DateTime? BracketGeneratedAt { get; set; }
         public string? BannerUrl { get; set; }
+        public string? Rules { get; set; }
         public int TeamCount { get; set; }
         public bool RegistrationOpen { get; set; }
         public DateTime CreatedAt { get; set; }

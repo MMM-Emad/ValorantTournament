@@ -93,6 +93,7 @@ export type Tournament = {
   status: TournamentStatus
   bracketGeneratedAt: string | null
   bannerUrl: string | null
+  rules: string | null
   teamCount: number
   registrationOpen: boolean
   createdAt: string

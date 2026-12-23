@@ -16,5 +16,9 @@ namespace ValorantTournament.Application.DTOs.TournamentDTOs
         public DateTime RegistrationOpenAt { get; set; }
 
         public DateTime RegistrationCloseAt { get; set; }
+
+        // Optional at creation; the tournament's admins can fill it in until it starts.
+        [MaxLength(10000)]
+        public string? Rules { get; set; }
     }
 }

@@ -22,6 +22,8 @@ namespace ValorantTournament.Infrastructure.Persistence
         {
             b.HasIndex(x => x.Slug).IsUnique();
 
+            b.Property(x => x.Rules).HasMaxLength(10000);
+
             b.HasOne<AppUser>()
              .WithMany()
              .HasForeignKey(x => x.CreatedByUserId)

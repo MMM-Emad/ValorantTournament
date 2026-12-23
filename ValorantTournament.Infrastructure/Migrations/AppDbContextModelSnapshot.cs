@@ -692,6 +692,10 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.Property<DateTime>("RegistrationOpenAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("Rules")
+                        .HasMaxLength(10000)
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("Slug")
                         .IsRequired()
                         .HasMaxLength(80)
