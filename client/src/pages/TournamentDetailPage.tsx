@@ -8,6 +8,8 @@ import { getTournamentBySlug } from '../api/tournaments'
 import { listTeams } from '../api/teams'
 import { generateBracket, getBracket, publishBracket } from '../api/bracket'
 import { listMatches } from '../api/matches'
+import { isNotFound } from '../api/http'
+import { errorMessage } from '../lib/api'
 import { useSession } from '../lib/session'
 import { useAdminScope } from '../lib/adminScope'
 import type { Bracket, Match, Team, Tournament } from '../types'
@@ -32,6 +34,7 @@ export default function TournamentDetailPage() {
   const [matches, setMatches] = useState<Match[]>([])
   const [onlyMine, setOnlyMine] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
   const [bracketError, setBracketError] = useState('')
   const [bracketNote, setBracketNote] = useState('')
@@ -65,7 +68,11 @@ export default function TournamentDetailPage() {
           if (alive) setMatches(played)
         }
       })
-      .catch(() => undefined)
+      .catch((err) => {
+        // Only a 404 is "not found". A network or server failure says so,
+        // instead of telling the visitor the tournament was removed.
+        if (alive && !isNotFound(err)) setLoadError(errorMessage(err))
+      })
       .finally(() => {
         if (alive) setLoading(false)
       })
@@ -85,9 +92,9 @@ export default function TournamentDetailPage() {
   if (!tournament) {
     return (
       <div className="mx-auto max-w-6xl px-5 py-20">
-        <h1 className="text-4xl">Tournament not found</h1>
+        <h1 className="text-4xl">{loadError ? 'Could not load the tournament' : 'Tournament not found'}</h1>
         <p className="mt-3 text-val-muted">
-          It may have been removed.{' '}
+          {loadError || 'It may have been removed.'}{' '}
           <Link to="/tournaments" className="text-val-red underline-offset-4 hover:underline">
             Back to tournaments
           </Link>

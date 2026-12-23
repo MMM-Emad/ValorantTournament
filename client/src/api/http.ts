@@ -12,6 +12,12 @@ export class ApiError extends Error {
   }
 }
 
+// A 404 means the thing really is not there. Anything else is a failure to
+// load, and pages must not dress it up as an empty or not-found state.
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404
+}
+
 export function toApiError(error: unknown): ApiError {
   if (axios.isAxiosError(error)) {
     const status = error.response?.status ?? 0

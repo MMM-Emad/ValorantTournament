@@ -2,6 +2,8 @@
 import { Link, useParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Panel, SectionTitle } from '../components/ui'
 import { getMatch } from '../api/matches'
+import { isNotFound } from '../api/http'
+import { errorMessage } from '../lib/api'
 import { listTeams } from '../api/teams'
 import { actVeto, getVeto, resetVeto, startVeto } from '../api/veto'
 import MatchLock from '../components/MatchLock'
@@ -24,6 +26,7 @@ export default function VetoPage() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [loadError, setLoadError] = useState('')
   const [live, setLive] = useState<MatchRoomStatus>('connecting')
 
   const load = useCallback(async (silent = false) => {
@@ -44,8 +47,9 @@ export default function VetoPage() {
       } catch {
         setVeto(null)
       }
-    } catch {
+    } catch (err) {
       setMatch(null)
+      if (!isNotFound(err)) setLoadError(errorMessage(err))
     } finally {
       if (!silent) setLoading(false)
     }
@@ -135,7 +139,8 @@ export default function VetoPage() {
   if (!match) {
     return (
       <div className="mx-auto max-w-5xl px-5 py-20">
-        <h1 className="text-4xl">Match not found</h1>
+        <h1 className="text-4xl">{loadError ? 'Could not load the match' : 'Match not found'}</h1>
+        {loadError && <p className="mt-3 text-val-muted">{loadError}</p>}
       </div>
     )
   }

@@ -4,6 +4,7 @@ import TournamentCard, { formatDate, formatOf } from '../components/TournamentCa
 import { Button, Chip, SectionTitle, Stat } from '../components/ui'
 import { useSession } from '../lib/session'
 import { listTournaments } from '../api/tournaments'
+import { errorMessage } from '../lib/api'
 import type { Tournament } from '../types'
 
 const steps = [
@@ -27,11 +28,12 @@ const steps = [
 export default function HomePage() {
   const signedIn = Boolean(useSession())
   const [tournaments, setTournaments] = useState<Tournament[]>([])
+  const [loadError, setLoadError] = useState('')
 
   useEffect(() => {
     listTournaments()
       .then(setTournaments)
-      .catch(() => setTournaments([]))
+      .catch((err) => setLoadError(errorMessage(err)))
   }, [])
 
   const featured = tournaments.find((t) => t.status === 'Running') ?? tournaments[0] ?? null
@@ -102,9 +104,9 @@ export default function HomePage() {
                   </Chip>
                 </div>
 
-                <h2 className="mt-4 text-3xl">{featured?.name ?? 'No tournament yet'}</h2>
+                <h2 className="mt-4 text-3xl">{featured?.name ?? (loadError ? 'Could not load tournaments' : 'No tournament yet')}</h2>
                 <p className="mt-1 text-xs uppercase tracking-[0.18em] text-val-muted">
-                  {featured ? formatOf(featured) : ''}
+                  {featured ? formatOf(featured) : loadError}
                 </p>
 
                 <div className="mt-6 flex items-center justify-between border-t border-line-soft pt-5">

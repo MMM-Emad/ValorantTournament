@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Field, Panel, SectionTitle, matchStatusLabel } from '../components/ui'
 import MatchLock from '../components/MatchLock'
 import { getMatch, enterMapResult, forfeitMatch, revertResult, setMatchTime } from '../api/matches'
+import { isNotFound } from '../api/http'
+import { errorMessage } from '../lib/api'
 import { API_URL } from '../lib/api'
 import { connectMatchRoom } from '../lib/matchChat'
 import { getChat, sendChat } from '../api/chat'
@@ -41,6 +43,7 @@ export default function MatchPage() {
   const [time, setTime] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [loadError, setLoadError] = useState('')
   const [note, setNote] = useState('')
 
   const setMapScore = (mapNumber: number, side: 'a' | 'b', value: string) =>
@@ -66,8 +69,9 @@ export default function MatchPage() {
           setVeto(null)
         }
       }
-    } catch {
+    } catch (err) {
       setMatch(null)
+      if (!isNotFound(err)) setLoadError(errorMessage(err))
     } finally {
       setLoading(false)
     }
@@ -184,7 +188,8 @@ export default function MatchPage() {
   if (!match) {
     return (
       <div className="mx-auto max-w-4xl px-5 py-20">
-        <h1 className="text-4xl">Match not found</h1>
+        <h1 className="text-4xl">{loadError ? 'Could not load the match' : 'Match not found'}</h1>
+        {loadError && <p className="mt-3 text-val-muted">{loadError}</p>}
         <Link to="/tournaments" className="mt-3 inline-block text-val-red hover:underline">
           Back to tournaments
         </Link>

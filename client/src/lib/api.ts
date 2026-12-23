@@ -107,5 +107,7 @@ export function errorMessage(error: unknown): string {
     if (error.code === 'ERR_NETWORK') return 'Cannot reach the API. Is it running?'
     return error.message
   }
+  // ApiError from the api modules already carries the server's message.
+  if (error instanceof Error && error.message) return error.message
   return 'Something went wrong.'
 }
