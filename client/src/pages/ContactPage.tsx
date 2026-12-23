@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom'
 import { Panel, SectionTitle } from '../components/ui'
 
 export const CONTACT_EMAIL = 'mahmoudkhalifa.dev@gmail.com'
+export const CONTACT_WHATSAPP = '01096430056'
 
 const HOST_SUBJECT = 'Hosting a tournament - Valorant 5v5'
 
@@ -41,6 +42,18 @@ export default function ContactPage() {
               className="cut-btn mt-3 inline-flex h-[46px] items-center bg-val-red px-6 text-[15px] font-bold normal-case tracking-[0.01em] text-white transition-colors duration-200 hover:bg-val-red-dark"
             >
               {CONTACT_EMAIL}
+            </a>
+          </div>
+
+          <div className="mt-8 border-t border-line-soft pt-6">
+            <p className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">WhatsApp</p>
+            <a
+              href={'https://wa.me/2' + CONTACT_WHATSAPP}
+              target="_blank"
+              rel="noreferrer"
+              className="cut-btn mt-3 inline-flex h-[46px] items-center bg-val-red px-6 text-[15px] font-bold normal-case tracking-[0.01em] text-white transition-colors duration-200 hover:bg-val-red-dark"
+            >
+              {CONTACT_WHATSAPP}
             </a>
           </div>
         </Panel>
