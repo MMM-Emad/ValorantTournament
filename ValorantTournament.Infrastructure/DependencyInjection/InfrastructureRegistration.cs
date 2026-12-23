@@ -55,6 +55,16 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
 
             services.AddMemoryCache();
 
+            // Issuer and audience are validated now, so a missing JWT section would
+            // 401 every protected request with nothing in the logs pointing at the
+            // cause. Fail at startup and name the missing keys instead.
+            var missingJwt = new[] { "Key", "Issuer", "Audience" }
+                .Where(key => string.IsNullOrWhiteSpace(configuration[$"JWT:{key}"]))
+                .ToList();
+            if (missingJwt.Count > 0)
+                throw new InvalidOperationException(
+                    $"Missing JWT configuration: {string.Join(", ", missingJwt.Select(k => $"JWT:{k}"))}. Set them in user secrets or environment variables.");
+
             services.Configure<JWT>(configuration.GetSection("JWT"));
             services.Configure<ResendSettings>(configuration.GetSection("ResendSettings"));
             services.Configure<CloudinarySettings>(configuration.GetSection("CloudinarySettings"));

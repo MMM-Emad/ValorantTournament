@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+﻿import type { ReactNode } from 'react'
 
 type AuthShellProps = {
   eyebrow: string
@@ -66,7 +66,7 @@ export function FieldHint({ children }: { children: ReactNode }) {
 
 export function PasswordRules({ value }: { value: string }) {
   const rules = [
-    { label: 'At least 6 characters', ok: value.length >= 6 },
+    { label: 'At least 8 characters', ok: value.length >= 8 },
     { label: 'Upper and lower case', ok: /[a-z]/.test(value) && /[A-Z]/.test(value) },
     { label: 'A number', ok: /\d/.test(value) },
     { label: 'A symbol', ok: /[^A-Za-z0-9]/.test(value) },

@@ -32,9 +32,9 @@ export default function VetoPage() {
       const result = await getMatch(matchId)
       setMatch(result.match)
 
-      if (result.match && user) {
+      if (result.match && userId) {
         const teams = await listTeams(result.match.tournamentId)
-        const mine = teams.find((t: Team) => t.captainUserId === user.id)
+        const mine = teams.find((t: Team) => t.captainUserId === userId)
         setMyTeamId(mine?.id ?? null)
       }
 
@@ -49,7 +49,7 @@ export default function VetoPage() {
     } finally {
       if (!silent) setLoading(false)
     }
-  }, [matchId, user])
+  }, [matchId, userId])
 
   useEffect(() => {
     void load()

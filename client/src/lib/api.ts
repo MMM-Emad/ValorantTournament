@@ -24,20 +24,33 @@ type RetryableConfig = { _retry?: boolean } & Record<string, unknown>
 // came back inactive and the session was torn down under a signed-in user.
 let refreshInFlight: Promise<string | null> | null = null
 
+async function requestRefresh(): Promise<string | null> {
+  try {
+    const { data } = await axios.post(
+      `${API_URL}/api/auth/refresh-token`,
+      {},
+      { withCredentials: true },
+    )
+    const token = data?.data?.token as string | undefined
+    if (!token) return null
+    session.updateToken(token)
+    return token
+  } catch {
+    return null
+  }
+}
+
 function refreshAccessToken(): Promise<string | null> {
   refreshInFlight ??= (async () => {
     try {
-      const { data } = await axios.post(
-        `${API_URL}/api/auth/refresh-token`,
-        {},
-        { withCredentials: true },
-      )
-      const token = data?.data?.token as string | undefined
-      if (!token) return null
-      session.updateToken(token)
-      return token
-    } catch {
-      return null
+      const token = await requestRefresh()
+      if (token) return token
+
+      // Another tab may have rotated the shared cookie a moment ago: this tab
+      // presented the old token and was refused, but the new cookie has landed
+      // by now, so one retry signs this tab back in instead of out.
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      return await requestRefresh()
     } finally {
       refreshInFlight = null
     }

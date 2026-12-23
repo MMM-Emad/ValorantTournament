@@ -120,7 +120,14 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // answers slower than the last, while the correct password always goes
             // straight through and resets the count.
             var gate = LoginGates.GetOrAdd(user.Id, _ => new SemaphoreSlim(1, 1));
-            await gate.WaitAsync();
+
+            // The wait is bounded: the delay below is served inside the gate, so an
+            // unbounded queue would let parallel wrong guesses park the owner behind
+            // all of them — a longer lockout than the one this replaced. Giving up
+            // after three seconds caps the owner's wait, and the guesser still only
+            // gets one checked attempt per delay.
+            if (!await gate.WaitAsync(TimeSpan.FromSeconds(3)))
+                throw new UnauthorizedException("Email or Password is incorrect!");
             try
             {
                 if (!await _userManager.CheckPasswordAsync(user, loginDto.Password))
