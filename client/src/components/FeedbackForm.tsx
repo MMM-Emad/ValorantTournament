@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { sendFeedback } from '../api/feedback'
-import { Alert } from './AuthShell'
 import { Button, Field } from './ui'
 import { errorMessage } from '../lib/api'
+import { toast } from '../lib/toast'
 
 export default function FeedbackForm() {
   const [name, setName] = useState('')
@@ -11,7 +11,6 @@ export default function FeedbackForm() {
   const [website, setWebsite] = useState('')
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
-  const [sent, setSent] = useState(false)
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -30,25 +29,12 @@ export default function FeedbackForm() {
       setEmail('')
       setMessage('')
       setWebsite('')
-      setSent(true)
+      toast.success('Thanks, your feedback is in. We read every message.')
     } catch (err) {
       setError(errorMessage(err))
     } finally {
       setSending(false)
     }
-  }
-
-  if (sent) {
-    return (
-      <div>
-        <Alert tone="success">Thanks, your feedback is in. We read every message.</Alert>
-        <div className="mt-5">
-          <Button variant="ghost" size="sm" onClick={() => setSent(false)}>
-            Send another
-          </Button>
-        </div>
-      </div>
-    )
   }
 
   return (

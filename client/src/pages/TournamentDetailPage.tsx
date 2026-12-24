@@ -1,6 +1,6 @@
 ﻿import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { Button, Chip, EmptyState, Panel, SectionTitle, matchStatusLabel } from '../components/ui'
+import { Button, Chip, EmptyState, Panel, PanelSkeleton, SectionTitle, Skeleton, SkeletonRegion, matchStatusLabel } from '../components/ui'
 import { approveWithdrawal, rejectWithdrawal } from '../api/teams'
 import BracketView from '../components/BracketView'
 import { formatDate, formatOf } from '../components/TournamentCard'
@@ -11,6 +11,7 @@ import { listMatches } from '../api/matches'
 import { isNotFound } from '../api/http'
 import { errorMessage } from '../lib/api'
 import { useSession } from '../lib/session'
+import { toast } from '../lib/toast'
 import { useAdminScope } from '../lib/adminScope'
 import type { Bracket, Match, Team, Tournament } from '../types'
 
@@ -36,7 +37,6 @@ export default function TournamentDetailPage() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [bracketError, setBracketError] = useState('')
   const [bracketNote, setBracketNote] = useState('')
   const [bracketPublished, setBracketPublished] = useState(true)
   const [teamError, setTeamError] = useState('')
@@ -87,8 +87,29 @@ export default function TournamentDetailPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-6xl px-5 py-20">
-        <EmptyState title="Loading" hint="Fetching the tournament." />
+      <div className="mx-auto max-w-6xl px-5 py-14">
+        <SkeletonRegion label="Loading tournament">
+          <Skeleton className="h-3 w-36" />
+          <div className="mt-6 flex items-center gap-3">
+            <Skeleton className="cut-tr h-6 w-20" />
+            <Skeleton className="h-3 w-40" />
+          </div>
+          <Skeleton className="mt-4 h-14 w-2/3 md:h-16" />
+          <div className="mt-8 flex flex-wrap gap-10 border-t border-line-soft pt-6">
+            {Array.from({ length: 3 }, (_, i) => (
+              <div key={i}>
+                <Skeleton className="h-3 w-16" />
+                <Skeleton className="mt-2 h-7 w-24" />
+              </div>
+            ))}
+          </div>
+          <div className="mt-10 flex gap-6 border-b border-line-soft pb-4">
+            {Array.from({ length: 4 }, (_, i) => (
+              <Skeleton key={i} className="h-4 w-20" />
+            ))}
+          </div>
+          <PanelSkeleton lines={4} className="mt-8" />
+        </SkeletonRegion>
       </div>
     )
   }
@@ -113,6 +134,7 @@ export default function TournamentDetailPage() {
     try {
       if (approve) await approveWithdrawal(teamId)
       else await rejectWithdrawal(teamId)
+      toast.success(approve ? 'Withdrawal approved.' : 'Withdrawal rejected.')
       setReloadKey((key) => key + 1)
     } catch (e) {
       setTeamError(e instanceof Error ? errorMessage(e) : 'That did not work.')
@@ -281,6 +303,7 @@ export default function TournamentDetailPage() {
                               const saved = await updateTournamentRules(tournament.id, rulesDraft)
                               if (saved) setTournament(saved)
                               setRulesEditing(false)
+                              toast.success('Rules saved.')
                             } catch (e) {
                               setRulesError(e instanceof Error ? errorMessage(e) : 'Could not save the rules.')
                             } finally {
@@ -346,8 +369,6 @@ export default function TournamentDetailPage() {
 
           {tab === 'Bracket' && (
             <div className="space-y-10">
-              {bracketError && <p className="text-sm text-val-red">{bracketError}</p>}
-
               {!bracket || bracket.upperBracket.length === 0 ? (
                 <div className="space-y-4">
                   <EmptyState
@@ -359,13 +380,13 @@ export default function TournamentDetailPage() {
                       disabled={busy}
                       onClick={async () => {
                         setBusy(true)
-                        setBracketError('')
                         try {
                           await generateBracket(tournament.id, false)
                           const fresh = await getBracket(tournament.id)
                           setBracket(fresh.bracket)
+                          toast.success('Bracket drawn.')
                         } catch (e) {
-                          setBracketError(e instanceof Error ? errorMessage(e) : 'Could not draw the bracket.')
+                          toast.error(e instanceof Error ? errorMessage(e) : 'Could not draw the bracket.')
                         } finally {
                           setBusy(false)
                         }
@@ -386,13 +407,13 @@ export default function TournamentDetailPage() {
                         onClick={async () => {
                           if (!window.confirm('Redraw the whole bracket? This only works while no match has been played.')) return
                           setBusy(true)
-                          setBracketError('')
                           try {
                             await generateBracket(tournament.id, true)
                             const fresh = await getBracket(tournament.id)
                             setBracket(fresh.bracket)
+                            toast.success('Bracket redrawn.')
                           } catch (e) {
-                            setBracketError(e instanceof Error ? errorMessage(e) : 'Could not redraw the bracket.')
+                            toast.error(e instanceof Error ? errorMessage(e) : 'Could not redraw the bracket.')
                           } finally {
                             setBusy(false)
                           }
@@ -414,7 +435,6 @@ export default function TournamentDetailPage() {
                         onClick={async () => {
                           if (!window.confirm('Publish the bracket? Players will see it, and it can no longer be redrawn.')) return
                           setBusy(true)
-                          setBracketError('')
                           try {
                             await publishBracket(tournament.id)
                             const fresh = await getBracket(tournament.id)
@@ -423,8 +443,9 @@ export default function TournamentDetailPage() {
                             setBracketNote('')
                             const played = await listMatches(tournament.id).catch(() => [] as Match[])
                             setMatches(played)
+                            toast.success('Bracket published.')
                           } catch (e) {
-                            setBracketError(e instanceof Error ? errorMessage(e) : 'Could not publish the bracket.')
+                            toast.error(e instanceof Error ? errorMessage(e) : 'Could not publish the bracket.')
                           } finally {
                             setBusy(false)
                           }

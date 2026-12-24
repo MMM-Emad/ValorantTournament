@@ -1,6 +1,6 @@
 ﻿import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Button, Chip, EmptyState, Panel, SectionTitle } from '../components/ui'
+import { Button, Chip, Panel, SectionTitle, Skeleton, SkeletonRegion } from '../components/ui'
 import { getMatch } from '../api/matches'
 import { isNotFound } from '../api/http'
 import { errorMessage } from '../lib/api'
@@ -10,6 +10,7 @@ import MatchLock from '../components/MatchLock'
 import { connectMatchRoom } from '../lib/matchChat'
 import type { MatchRoomStatus } from '../lib/matchChat'
 import { useSession } from '../lib/session'
+import { toast } from '../lib/toast'
 import { useAdminScope } from '../lib/adminScope'
 import type { Match, Team, Veto } from '../types'
 
@@ -25,7 +26,6 @@ export default function VetoPage() {
   const [myTeamId, setMyTeamId] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [live, setLive] = useState<MatchRoomStatus>('connecting')
 
@@ -89,12 +89,12 @@ export default function VetoPage() {
 
   async function start() {
     setBusy(true)
-    setError('')
     try {
       await startVeto(matchId)
+      toast.success('Veto started.')
       await load()
     } catch (e) {
-      setError(e instanceof Error ? errorMessage(e) : 'Could not start the veto.')
+      toast.error(e instanceof Error ? errorMessage(e) : 'Could not start the veto.')
     } finally {
       setBusy(false)
     }
@@ -103,12 +103,12 @@ export default function VetoPage() {
   async function reset() {
     if (!window.confirm('Reset the veto? Every pick and side is cleared and the maps go back to the pool.')) return
     setBusy(true)
-    setError('')
     try {
       await resetVeto(matchId)
+      toast.success('Veto reset.')
       await load()
     } catch (e) {
-      setError(e instanceof Error ? errorMessage(e) : 'Could not reset the veto.')
+      toast.error(e instanceof Error ? errorMessage(e) : 'Could not reset the veto.')
     } finally {
       setBusy(false)
     }
@@ -117,12 +117,11 @@ export default function VetoPage() {
   async function act(mapId: number, side?: 'Attack' | 'Defense') {
     if (!veto) return
     setBusy(true)
-    setError('')
     try {
       await actVeto(matchId, veto.currentStepNumber, mapId, side)
       await load()
     } catch (e) {
-      setError(e instanceof Error ? errorMessage(e) : 'That action was refused.')
+      toast.error(e instanceof Error ? errorMessage(e) : 'That action was refused.')
     } finally {
       setBusy(false)
     }
@@ -130,8 +129,21 @@ export default function VetoPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-5xl px-5 py-20">
-        <EmptyState title="Loading" hint="Fetching the veto." />
+      <div className="mx-auto max-w-5xl px-5 py-12">
+        <SkeletonRegion label="Loading veto">
+          <Skeleton className="h-3 w-32" />
+          <div className="mt-6 flex items-center gap-3">
+            <Skeleton className="cut-tr h-6 w-16" />
+            <Skeleton className="h-3 w-32" />
+          </div>
+          <Skeleton className="mt-4 h-11 w-2/3 md:h-12" />
+          <Skeleton className="mt-10 h-8 w-56" />
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 7 }, (_, i) => (
+              <Skeleton key={i} className="cut-tl-br h-28 border border-line" />
+            ))}
+          </div>
+        </SkeletonRegion>
       </div>
     )
   }
@@ -222,7 +234,6 @@ export default function VetoPage() {
           >
             Reset veto
           </button>
-          {error && <span className="text-xs text-val-red">{error}</span>}
         </div>
       )}
 
@@ -236,7 +247,6 @@ export default function VetoPage() {
               Start veto
             </Button>
           </div>
-          {error && <p className="mt-3 text-sm text-val-red">{error}</p>}
         </Panel>
       )}
 
@@ -252,7 +262,6 @@ export default function VetoPage() {
               Start veto
             </Button>
           </div>
-          {error && <p className="mt-3 text-sm text-val-red">{error}</p>}
         </Panel>
       )}
 
@@ -370,8 +379,6 @@ export default function VetoPage() {
               ))}
             </div>
           )}
-
-          {error && <p className="mt-4 text-sm text-val-red">{error}</p>}
         </div>
       )}
 

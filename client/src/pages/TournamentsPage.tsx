@@ -1,6 +1,6 @@
 ﻿import { useEffect, useState } from 'react'
 import TournamentCard from '../components/TournamentCard'
-import { EmptyState } from '../components/ui'
+import { EmptyState, SkeletonRegion, TournamentCardSkeleton } from '../components/ui'
 import { listTournaments } from '../api/tournaments'
 import type { Tournament, TournamentStatus } from '../types'
 
@@ -56,7 +56,11 @@ export default function TournamentsPage() {
 
       <div className="mt-8">
         {loading ? (
-          <EmptyState title="Loading" hint="Fetching the tournaments." />
+          <SkeletonRegion label="Loading tournaments" className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 6 }, (_, i) => (
+              <TournamentCardSkeleton key={i} />
+            ))}
+          </SkeletonRegion>
         ) : error ? (
           <EmptyState title="Could not load" hint={error} />
         ) : list.length === 0 ? (

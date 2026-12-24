@@ -1,7 +1,7 @@
 ﻿import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import TournamentCard, { formatDate, formatOf } from '../components/TournamentCard'
-import { Button, Chip, SectionTitle, Stat } from '../components/ui'
+import { Button, Chip, SectionTitle, Skeleton, SkeletonRegion, Stat, TournamentCardSkeleton } from '../components/ui'
 import { useSession } from '../lib/session'
 import { listTournaments } from '../api/tournaments'
 import { errorMessage } from '../lib/api'
@@ -28,12 +28,14 @@ const steps = [
 export default function HomePage() {
   const signedIn = Boolean(useSession())
   const [tournaments, setTournaments] = useState<Tournament[]>([])
+  const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
 
   useEffect(() => {
     listTournaments()
       .then(setTournaments)
       .catch((err) => setLoadError(errorMessage(err)))
+      .finally(() => setLoading(false))
   }, [])
 
   const featured = tournaments.find((t) => t.status === 'Running') ?? tournaments[0] ?? null
@@ -99,28 +101,45 @@ export default function HomePage() {
               <div className="panel cut-tl-br border border-line p-6">
                 <div className="flex items-center justify-between">
                   <p className="label">Featured</p>
-                  <Chip tone={featured?.status === 'Running' ? 'live' : 'soon'}>
-                    {featured ? (featured.status === 'Running' ? 'In progress' : featured.status) : 'None yet'}
-                  </Chip>
+                  {loading ? (
+                    <Skeleton className="cut-tr h-6 w-24" />
+                  ) : (
+                    <Chip tone={featured?.status === 'Running' ? 'live' : 'soon'}>
+                      {featured ? (featured.status === 'Running' ? 'In progress' : featured.status) : 'None yet'}
+                    </Chip>
+                  )}
                 </div>
 
-                <h2 className="mt-4 text-3xl">{featured?.name ?? (loadError ? 'Could not load tournaments' : 'No tournament yet')}</h2>
-                <p className="mt-1 text-xs uppercase tracking-[0.18em] text-val-muted">
-                  {featured ? formatOf(featured) : loadError}
-                </p>
-
-                <div className="mt-6 flex items-center justify-between border-t border-line-soft pt-5">
-                  <div>
-                    <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Teams</p>
-                    <p className="font-display text-2xl tabular">{featured?.teamCount ?? 0}</p>
-                  </div>
-                  <div>
-                    <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Closes</p>
-                    <p className="font-display text-2xl tabular">
-                      {formatDate(featured?.registrationCloseAt)}
+                {loading ? (
+                  <SkeletonRegion label="Loading featured tournament">
+                    <Skeleton className="mt-4 h-8 w-3/4" />
+                    <Skeleton className="mt-2.5 h-3 w-1/2" />
+                    <div className="mt-6 flex items-center justify-between border-t border-line-soft pt-5">
+                      <Skeleton className="h-9 w-16" />
+                      <Skeleton className="h-9 w-24" />
+                    </div>
+                  </SkeletonRegion>
+                ) : (
+                  <>
+                    <h2 className="mt-4 text-3xl">{featured?.name ?? (loadError ? 'Could not load tournaments' : 'No tournament yet')}</h2>
+                    <p className="mt-1 text-xs uppercase tracking-[0.18em] text-val-muted">
+                      {featured ? formatOf(featured) : loadError}
                     </p>
-                  </div>
-                </div>
+
+                    <div className="mt-6 flex items-center justify-between border-t border-line-soft pt-5">
+                      <div>
+                        <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Teams</p>
+                        <p className="font-display text-2xl tabular">{featured?.teamCount ?? 0}</p>
+                      </div>
+                      <div>
+                        <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Closes</p>
+                        <p className="font-display text-2xl tabular">
+                          {formatDate(featured?.registrationCloseAt)}
+                        </p>
+                      </div>
+                    </div>
+                  </>
+                )}
 
                 <Button to={featured ? `/tournaments/${featured.slug}` : '/tournaments'} className="mt-6 w-full" size="sm">
                   Open tournament
@@ -129,13 +148,27 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="mt-16 grid grid-cols-2 gap-6 border-t border-line-soft pt-8 sm:grid-cols-4">
-            {/* A failed load is unknown, not zero. */}
-            <Stat value={loadError ? '—' : String(tournaments.length)} label="Tournaments" />
-            <Stat value={loadError ? '—' : String(teamTotal)} label="Teams" />
-            <Stat value={loadError ? '—' : String(openCount)} label="Open now" />
-            <Stat value={loadError ? '—' : String(liveCount)} label="Live now" />
-          </div>
+          {loading ? (
+            <SkeletonRegion
+              label="Loading tournament stats"
+              className="mt-16 grid grid-cols-2 gap-6 border-t border-line-soft pt-8 sm:grid-cols-4"
+            >
+              {Array.from({ length: 4 }, (_, i) => (
+                <div key={i} className="border-l border-line pl-4">
+                  <Skeleton className="h-9 w-14" />
+                  <Skeleton className="mt-2.5 h-3 w-20" />
+                </div>
+              ))}
+            </SkeletonRegion>
+          ) : (
+            <div className="mt-16 grid grid-cols-2 gap-6 border-t border-line-soft pt-8 sm:grid-cols-4">
+              {/* A failed load is unknown, not zero. */}
+              <Stat value={loadError ? '—' : String(tournaments.length)} label="Tournaments" />
+              <Stat value={loadError ? '—' : String(teamTotal)} label="Teams" />
+              <Stat value={loadError ? '—' : String(openCount)} label="Open now" />
+              <Stat value={loadError ? '—' : String(liveCount)} label="Live now" />
+            </div>
+          )}
         </div>
       </section>
 
@@ -155,7 +188,13 @@ export default function HomePage() {
           }
         />
 
-        {loadError ? (
+        {loading ? (
+          <SkeletonRegion label="Loading tournaments" className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 3 }, (_, i) => (
+              <TournamentCardSkeleton key={i} />
+            ))}
+          </SkeletonRegion>
+        ) : loadError ? (
           <p className="mt-8 text-sm text-val-muted">
             Could not load tournaments. {loadError}
           </p>

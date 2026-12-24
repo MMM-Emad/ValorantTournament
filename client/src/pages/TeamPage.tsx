@@ -1,7 +1,7 @@
 ﻿import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Alert } from '../components/AuthShell'
-import { Button, EmptyState, Field, Panel, SectionTitle } from '../components/ui'
+import { Button, Field, Panel, PanelSkeleton, SectionTitle, Skeleton, SkeletonRegion } from '../components/ui'
 import { listTournaments } from '../api/tournaments'
 import {
   createTeam,
@@ -15,6 +15,7 @@ import {
   removeMember,
 } from '../api/teams'
 import { session, useSession } from '../lib/session'
+import { toast } from '../lib/toast'
 import type { Team, Tournament } from '../types'
 
 export default function TeamPage() {
@@ -26,14 +27,12 @@ export default function TeamPage() {
   const [openTournaments, setOpenTournaments] = useState<Tournament[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
 
   const [tournamentId, setTournamentId] = useState(params.get('tournament') ?? '')
   const [name, setName] = useState('')
   const [inviteTarget, setInviteTarget] = useState('')
   const [joinCode, setJoinCode] = useState('')
-  const [copiedCode, setCopiedCode] = useState<number | null>(null)
 
   // One team per tournament, not one team ever: creating and joining by code
   // stay available for any open tournament the player is not in yet.
@@ -78,8 +77,7 @@ export default function TeamPage() {
       document.execCommand('copy')
       document.body.removeChild(area)
     }
-    setCopiedCode(team.id)
-    window.setTimeout(() => setCopiedCode(null), 1600)
+    toast.success('Join code copied.')
   }
 
   function onJoin(event: React.FormEvent) {
@@ -97,14 +95,13 @@ export default function TeamPage() {
 
   async function run(action: () => Promise<unknown>, done: string) {
     setError('')
-    setNotice('')
     setBusy(true)
     try {
       await action()
-      setNotice(done)
+      toast.success(done)
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'That did not work.')
+      toast.error(err instanceof Error ? err.message : 'That did not work.')
     } finally {
       setBusy(false)
     }
@@ -122,8 +119,15 @@ export default function TeamPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-5xl px-5 py-16">
-        <EmptyState title="Loading" hint="Fetching your team." />
+      <div className="mx-auto max-w-5xl px-5 py-14">
+        <SkeletonRegion label="Loading your team">
+          <Skeleton className="h-3 w-24" />
+          <Skeleton className="mt-5 h-11 w-64" />
+          <div className="mt-10">
+            <Skeleton className="h-8 w-56" />
+            <PanelSkeleton lines={5} className="mt-4" />
+          </div>
+        </SkeletonRegion>
       </div>
     )
   }
@@ -176,12 +180,6 @@ export default function TeamPage() {
           <Alert>{error}</Alert>
         </div>
       )}
-      {notice && (
-        <div className="mt-6">
-          <Alert tone="success">{notice}</Alert>
-        </div>
-      )}
-
       {teams.map((team) => {
         const isCaptain = team.captainUserId === user?.id
         // The API decides: registration has to be open right now, not just the status saying so.
@@ -256,7 +254,7 @@ export default function TeamPage() {
                       disabled={!team.joinCode}
                       onClick={() => void copyCode(team)}
                     >
-                      {copiedCode === team.id ? 'Copied' : 'Copy'}
+                      Copy
                     </Button>
                     <Button
                       size="sm"

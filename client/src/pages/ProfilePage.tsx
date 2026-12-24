@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Alert, PasswordRules } from '../components/AuthShell'
-import { Button, EmptyState, Field, Panel, SectionTitle } from '../components/ui'
+import { Button, EmptyState, Field, Panel, PanelSkeleton, SectionTitle, Skeleton, SkeletonRegion } from '../components/ui'
 import {
   changeProfilePassword,
   confirmEmailChange,
@@ -9,6 +9,7 @@ import {
   updateProfile,
 } from '../api/profile'
 import { session } from '../lib/session'
+import { toast } from '../lib/toast'
 import type { Profile, ProfileChange } from '../types'
 
 const fieldLabels: Record<string, string> = {
@@ -47,7 +48,6 @@ export default function ProfilePage() {
   const [discordId, setDiscordId] = useState('')
   const [riotId, setRiotId] = useState('')
   const [detailsError, setDetailsError] = useState('')
-  const [detailsNotice, setDetailsNotice] = useState('')
   const [detailsBusy, setDetailsBusy] = useState(false)
 
   const [newEmail, setNewEmail] = useState('')
@@ -61,7 +61,6 @@ export default function ProfilePage() {
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [passwordError, setPasswordError] = useState('')
-  const [passwordNotice, setPasswordNotice] = useState('')
   const [passwordBusy, setPasswordBusy] = useState(false)
 
   const applyProfile = useCallback((fresh: Profile) => {
@@ -104,12 +103,11 @@ export default function ProfilePage() {
   async function onSaveDetails(event: React.FormEvent) {
     event.preventDefault()
     setDetailsError('')
-    setDetailsNotice('')
     setDetailsBusy(true)
     try {
       const result = await updateProfile(userName.trim(), discordId.trim(), riotId.trim())
       if (result.profile) applyProfile(result.profile)
-      setDetailsNotice(result.message)
+      toast.success(result.message)
     } catch (err) {
       setDetailsError(err instanceof Error ? err.message : 'Could not save your profile.')
     } finally {
@@ -144,7 +142,8 @@ export default function ProfilePage() {
       setNewEmail('')
       setEmailCode('')
       setCodeSent(false)
-      setEmailNotice(result.message)
+      setEmailNotice('')
+      toast.success(result.message)
     } catch (err) {
       setEmailError(err instanceof Error ? err.message : 'Could not confirm the new email.')
     } finally {
@@ -155,7 +154,6 @@ export default function ProfilePage() {
   async function onChangePassword(event: React.FormEvent) {
     event.preventDefault()
     setPasswordError('')
-    setPasswordNotice('')
     if (newPassword !== confirmPassword) {
       setPasswordError('The two passwords do not match.')
       return
@@ -166,7 +164,7 @@ export default function ProfilePage() {
       setCurrentPassword('')
       setNewPassword('')
       setConfirmPassword('')
-      setPasswordNotice(result.message)
+      toast.success(result.message)
       // The change itself lands in the log below.
       await refresh()
     } catch (err) {
@@ -180,7 +178,11 @@ export default function ProfilePage() {
     return (
       <div className="mx-auto max-w-3xl px-5 py-14">
         <SectionTitle label="Account" title="Profile" />
-        <p className="mt-8 text-[14px] text-val-muted">Loading your profile...</p>
+        <SkeletonRegion label="Loading your profile" className="mt-10 space-y-10">
+          <Skeleton className="h-4 w-2/3" />
+          <PanelSkeleton lines={6} className="p-6 sm:p-8" />
+          <PanelSkeleton lines={3} className="p-6 sm:p-8" />
+        </SkeletonRegion>
       </div>
     )
   }
@@ -240,7 +242,6 @@ export default function ProfilePage() {
               onChange={(e) => setRiotId(e.target.value)}
             />
             {detailsError && <Alert>{detailsError}</Alert>}
-            {detailsNotice && <Alert tone="success">{detailsNotice}</Alert>}
             <Button type="submit" disabled={detailsBusy || !detailsDirty}>
               {detailsBusy ? 'Saving...' : 'Save changes'}
             </Button>
@@ -339,7 +340,6 @@ export default function ProfilePage() {
               onChange={(e) => setConfirmPassword(e.target.value)}
             />
             {passwordError && <Alert>{passwordError}</Alert>}
-            {passwordNotice && <Alert tone="success">{passwordNotice}</Alert>}
             <Button type="submit" disabled={passwordBusy || !currentPassword || !newPassword}>
               {passwordBusy ? 'Saving...' : 'Change password'}
             </Button>

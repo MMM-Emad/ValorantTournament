@@ -5,6 +5,7 @@ import { listMyInvites } from '../api/teams'
 import { useSession } from '../lib/session'
 import { useAdminScope } from '../lib/adminScope'
 import { Button } from './ui'
+import Toasts from './Toasts'
 import { CONTACT_EMAIL, CONTACT_WHATSAPP } from '../pages/ContactPage'
 
 // Fired by the invites page after accepting, declining or cancelling, so the
@@ -560,6 +561,7 @@ export default function Layout() {
           </div>
         </div>
       </footer>
+      <Toasts />
     </div>
   )
 }

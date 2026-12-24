@@ -183,3 +183,68 @@ export function EmptyState({
     </div>
   )
 }
+
+/* --- skeletons ------------------------------------------------------------ */
+
+// One pulsing placeholder block. Compose these into the shape of the thing
+// that is loading so the page does not jump when the data lands.
+export function Skeleton({ className = '' }: { className?: string }) {
+  return <div aria-hidden className={`skeleton ${className}`} />
+}
+
+// Wraps a page's loading shape: screen readers hear one "Loading" instead of
+// walking a tree of empty blocks.
+export function SkeletonRegion({
+  label,
+  className = '',
+  children,
+}: {
+  label: string
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <div role="status" aria-label={label} className={className}>
+      {children}
+    </div>
+  )
+}
+
+// Same silhouette as TournamentCard: banner, title, meta line, footer rows.
+export function TournamentCardSkeleton() {
+  return (
+    <div aria-hidden className="panel cut-tl-br flex flex-col border border-line">
+      <Skeleton className="h-32 w-full" />
+      <div className="flex flex-1 flex-col px-5 pb-5 pt-4">
+        <Skeleton className="h-6 w-3/4" />
+        <Skeleton className="mt-2.5 h-3 w-1/2" />
+        <div className="mt-5 flex items-center justify-between border-t border-line-soft pt-4">
+          <Skeleton className="h-3 w-16" />
+          <Skeleton className="h-3 w-24" />
+        </div>
+        <div className="mt-auto pt-5">
+          <div className="flex items-end justify-between">
+            <Skeleton className="h-3 w-14" />
+            <Skeleton className="h-4 w-8" />
+          </div>
+          <Skeleton className="mt-3 h-3 w-2/3" />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// A panel with a heading line and a few text lines: rosters, invite rows,
+// feedback entries, profile sections.
+export function PanelSkeleton({ lines = 3, className = '' }: { lines?: number; className?: string }) {
+  return (
+    <div aria-hidden className={`panel cut-tl-br border border-line p-6 ${className}`}>
+      <Skeleton className="h-5 w-1/3" />
+      <div className="mt-5 space-y-3">
+        {Array.from({ length: lines }, (_, i) => (
+          <Skeleton key={i} className={`h-3.5 ${i === lines - 1 ? 'w-1/2' : 'w-full'}`} />
+        ))}
+      </div>
+    </div>
+  )
+}

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { feedbackQuery } from '../../api/feedback'
 import { formatDate } from '../../components/TournamentCard'
-import { Button, EmptyState, Panel } from '../../components/ui'
+import { Button, EmptyState, Panel, PanelSkeleton, SkeletonRegion } from '../../components/ui'
 import { errorMessage } from '../../lib/api'
 
 const PAGE_SIZE = 20
@@ -32,7 +32,13 @@ export default function FeedbackPage() {
         )}
       </div>
 
-      {isLoading && <p className="mt-8 text-val-muted">Loading feedback...</p>}
+      {isLoading && (
+        <SkeletonRegion label="Loading feedback" className="mt-8 space-y-4">
+          <PanelSkeleton lines={3} className="p-5" />
+          <PanelSkeleton lines={3} className="p-5" />
+          <PanelSkeleton lines={3} className="p-5" />
+        </SkeletonRegion>
+      )}
 
       {isError && (
         <p className="mt-8 border-l-2 border-val-red bg-val-red/10 px-3 py-2 text-sm text-val-red">

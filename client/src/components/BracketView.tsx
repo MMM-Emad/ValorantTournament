@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Chip } from './ui'
 import { setRoundTime } from '../api/bracket'
 import { errorMessage } from '../lib/api'
+import { toast } from '../lib/toast'
 import { useAdminScope } from '../lib/adminScope'
 import type { Bracket, BracketRound, Match } from '../types'
 
@@ -191,6 +192,7 @@ function RoundColumn({
     try {
       await setRoundTime(roundId!, next)
       setEditing(false)
+      toast.success(next ? 'Round time saved.' : 'Round time cleared.')
       onSaved()
     } catch (e) {
       setError(e instanceof Error ? errorMessage(e) : 'Could not save the time.')

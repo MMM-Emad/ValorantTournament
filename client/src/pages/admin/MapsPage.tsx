@@ -2,14 +2,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createMap, mapsQuery, setMapStatus } from '../../api/maps'
 import { errorMessage } from '../../lib/api'
-import { Button, Field, Panel } from '../../components/ui'
+import { toast } from '../../lib/toast'
+import { Button, Field, Panel, Skeleton, SkeletonRegion } from '../../components/ui'
 import type { MapDTO } from '../../types'
 
 function MapCard({ map }: { map: MapDTO }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
     mutationFn: (isActive: boolean) => setMapStatus(map.id, isActive),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['maps'] }),
+    onSuccess: (_result, isActive) => {
+      toast.success(isActive ? `${map.name} is in the veto pool.` : `${map.name} is out of the veto pool.`)
+      queryClient.invalidateQueries({ queryKey: ['maps'] })
+    },
   })
 
   return (
@@ -78,6 +82,7 @@ export default function MapsPage() {
         setFormError(result.data.message ?? 'Could not add the map.')
         return
       }
+      toast.success('Map added.')
       setName('')
       setImageUrl('')
       setFormError('')
@@ -155,7 +160,19 @@ export default function MapsPage() {
       </Panel>
 
       <div className="mt-8">
-        {isLoading && <p className="text-val-muted">Loading maps...</p>}
+        {isLoading && (
+          <SkeletonRegion label="Loading maps" className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 6 }, (_, i) => (
+              <div key={i} aria-hidden className="cut-tl-br overflow-hidden border border-line bg-surface/50">
+                <Skeleton className="aspect-[16/9] w-full" />
+                <div className="flex items-center justify-between px-4 py-3">
+                  <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-3 w-16" />
+                </div>
+              </div>
+            ))}
+          </SkeletonRegion>
+        )}
         {isError && (
           <p className="border-l-2 border-val-red bg-val-red/10 px-3 py-2 text-sm text-val-red">
             {errorMessage(error)}

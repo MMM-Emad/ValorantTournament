@@ -1,6 +1,6 @@
 ﻿import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Button, Chip, EmptyState, Field, Panel, SectionTitle, matchStatusLabel } from '../components/ui'
+import { Button, Chip, Field, Panel, PanelSkeleton, SectionTitle, Skeleton, SkeletonRegion, matchStatusLabel } from '../components/ui'
 import MatchLock from '../components/MatchLock'
 import { getMatch, enterMapResult, forfeitMatch, revertResult, setMatchTime } from '../api/matches'
 import { isNotFound } from '../api/http'
@@ -10,6 +10,7 @@ import { connectMatchRoom } from '../lib/matchChat'
 import { getChat, sendChat } from '../api/chat'
 import { getVeto, startVeto } from '../api/veto'
 import { useSession } from '../lib/session'
+import { toast } from '../lib/toast'
 import { useAdminScope } from '../lib/adminScope'
 import type { ChatMessage, Match, Veto } from '../types'
 
@@ -42,9 +43,7 @@ export default function MatchPage() {
   const chatEnd = useRef<HTMLDivElement | null>(null)
   const [time, setTime] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const [loadError, setLoadError] = useState('')
-  const [note, setNote] = useState('')
 
   const setMapScore = (mapNumber: number, side: 'a' | 'b', value: string) =>
     setMapScores((prev) => ({
@@ -154,14 +153,13 @@ export default function MatchPage() {
     if (!chatBody.trim() && !chatFile) return
 
     setChatBusy(true)
-    setError('')
     try {
       const sent = await sendChat(match.id, chatBody, chatFile)
       addMessage(sent)
       setChatBody('')
       setChatFile(null)
     } catch (e) {
-      setError(e instanceof Error ? errorMessage(e) : 'Could not send that.')
+      toast.error(e instanceof Error ? errorMessage(e) : 'Could not send that.')
     } finally {
       setChatBusy(false)
     }
@@ -169,14 +167,12 @@ export default function MatchPage() {
 
   async function run(action: () => Promise<unknown>, done: string) {
     setBusy(true)
-    setError('')
-    setNote('')
     try {
       await action()
-      setNote(done)
+      toast.success(done)
       await load()
     } catch (e) {
-      setError(e instanceof Error ? errorMessage(e) : 'Something went wrong.')
+      toast.error(e instanceof Error ? errorMessage(e) : 'Something went wrong.')
     } finally {
       setBusy(false)
     }
@@ -184,8 +180,20 @@ export default function MatchPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-4xl px-5 py-20">
-        <EmptyState title="Loading" hint="Fetching the match." />
+      <div className="mx-auto max-w-4xl px-5 py-12">
+        <SkeletonRegion label="Loading match">
+          <Skeleton className="h-3 w-28" />
+          <div className="mt-6 flex items-center gap-3">
+            <Skeleton className="cut-tr h-6 w-20" />
+            <Skeleton className="h-3 w-32" />
+          </div>
+          <Skeleton className="mt-4 h-11 w-3/4 md:h-12" />
+          <PanelSkeleton lines={2} className="mt-6" />
+          <div className="mt-8 space-y-2">
+            <PanelSkeleton lines={1} className="p-4" />
+            <PanelSkeleton lines={1} className="p-4" />
+          </div>
+        </SkeletonRegion>
       </div>
     )
   }
@@ -341,8 +349,6 @@ export default function MatchPage() {
         </div>
       )}
 
-      {note && <p className="mt-4 text-sm text-val-red">{note}</p>}
-      {error && <p className="mt-4 text-sm text-val-red">{error}</p>}
 
       {chat !== null && (
         <div className="mt-10 border-t border-line-soft pt-8">

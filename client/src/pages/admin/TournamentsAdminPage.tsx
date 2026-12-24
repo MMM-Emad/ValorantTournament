@@ -1,6 +1,6 @@
 ﻿import { useCallback, useEffect, useState } from 'react'
 import { Alert } from '../../components/AuthShell'
-import { Button, EmptyState, Field, Panel, SectionTitle } from '../../components/ui'
+import { Button, EmptyState, Field, Panel, PanelSkeleton, SectionTitle, Skeleton, SkeletonRegion } from '../../components/ui'
 import { formatDate } from '../../components/TournamentCard'
 import {
   createTournament,
@@ -16,6 +16,7 @@ import {
   removeTournamentAdmin,
 } from '../../api/tournamentAdmins'
 import { useAdminScope } from '../../lib/adminScope'
+import { toast } from '../../lib/toast'
 import type { Tournament, TournamentAdmin, TournamentStatus } from '../../types'
 
 const toIso = (value: string) => (value ? new Date(value).toISOString() : '')
@@ -101,7 +102,6 @@ export default function TournamentsAdminPage() {
   const [tournaments, setTournaments] = useState<Tournament[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
 
   const [name, setName] = useState('')
@@ -117,11 +117,9 @@ export default function TournamentsAdminPage() {
   const [admins, setAdmins] = useState<TournamentAdmin[] | null>(null)
   const [adminEmail, setAdminEmail] = useState('')
   const [adminsError, setAdminsError] = useState('')
-  const [adminsNote, setAdminsNote] = useState('')
 
   const loadAdmins = useCallback(async (tournamentId: number) => {
     setAdminsError('')
-    setAdminsNote('')
     try {
       const result = await listTournamentAdmins(tournamentId)
       setAdmins(result?.admins ?? [])
@@ -144,15 +142,14 @@ export default function TournamentsAdminPage() {
   async function addAdminByEmail(event: React.FormEvent, tournamentId: number) {
     event.preventDefault()
     setAdminsError('')
-    setAdminsNote('')
     setBusy(true)
     try {
       const result = await addTournamentAdmin(tournamentId, adminEmail)
-      setAdminsNote(result?.message ?? 'Tournament admin added.')
+      toast.success(result?.message ?? 'Tournament admin added.')
       setAdminEmail('')
       await loadAdmins(tournamentId)
     } catch (err) {
-      setAdminsError(err instanceof Error ? err.message : 'Could not add the admin.')
+      toast.error(err instanceof Error ? err.message : 'Could not add the admin.')
     } finally {
       setBusy(false)
     }
@@ -160,14 +157,13 @@ export default function TournamentsAdminPage() {
 
   async function dropAdmin(tournamentId: number, userId: string) {
     setAdminsError('')
-    setAdminsNote('')
     setBusy(true)
     try {
       const result = await removeTournamentAdmin(tournamentId, userId)
-      setAdminsNote(result?.message ?? 'Tournament admin removed.')
+      toast.success(result?.message ?? 'Tournament admin removed.')
       await loadAdmins(tournamentId)
     } catch (err) {
-      setAdminsError(err instanceof Error ? err.message : 'Could not remove the admin.')
+      toast.error(err instanceof Error ? err.message : 'Could not remove the admin.')
     } finally {
       setBusy(false)
     }
@@ -202,14 +198,13 @@ export default function TournamentsAdminPage() {
 
   async function run(action: () => Promise<unknown>, done: string) {
     setError('')
-    setNotice('')
     setBusy(true)
     try {
       await action()
-      setNotice(done)
+      toast.success(done)
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'That did not work.')
+      toast.error(err instanceof Error ? err.message : 'That did not work.')
     } finally {
       setBusy(false)
     }
@@ -251,12 +246,6 @@ export default function TournamentsAdminPage() {
           <Alert>{error}</Alert>
         </div>
       )}
-      {notice && (
-        <div className="mt-6">
-          <Alert tone="success">{notice}</Alert>
-        </div>
-      )}
-
       {isMainAdmin && (
       <Panel className="mt-8 p-5">
         <form onSubmit={onCreate} className="grid gap-5 sm:grid-cols-2">
@@ -350,7 +339,11 @@ export default function TournamentsAdminPage() {
         <SectionTitle label="All" title="Every tournament" />
 
         {loading ? (
-          <EmptyState title="Loading" hint="Fetching the tournaments." />
+          <SkeletonRegion label="Loading tournaments" className="mt-4 space-y-3">
+            <PanelSkeleton lines={2} className="p-5" />
+            <PanelSkeleton lines={2} className="p-5" />
+            <PanelSkeleton lines={2} className="p-5" />
+          </SkeletonRegion>
         ) : tournaments.length === 0 ? (
           <EmptyState title="None yet" hint="Create the first one above." />
         ) : (
@@ -415,10 +408,12 @@ export default function TournamentsAdminPage() {
                     </p>
 
                     {adminsError && <p className="mt-2 text-sm text-val-red">{adminsError}</p>}
-                    {adminsNote && <p className="mt-2 text-sm text-val-muted">{adminsNote}</p>}
 
                     {admins === null ? (
-                      <p className="mt-2 text-sm text-val-muted">Loading.</p>
+                      <SkeletonRegion label="Loading tournament admins" className="mt-3 space-y-2">
+                        <Skeleton className="h-3.5 w-1/2" />
+                        <Skeleton className="h-3.5 w-1/3" />
+                      </SkeletonRegion>
                     ) : admins.length === 0 ? (
                       <p className="mt-2 text-sm text-val-muted">Nobody yet.</p>
                     ) : (

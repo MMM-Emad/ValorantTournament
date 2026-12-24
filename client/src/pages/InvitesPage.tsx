@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { Alert } from '../components/AuthShell'
 import { INVITES_CHANGED } from '../components/Layout'
 import { formatDate } from '../components/TournamentCard'
-import { Button, Chip, EmptyState, Panel, SectionTitle } from '../components/ui'
+import { Button, Chip, EmptyState, Panel, PanelSkeleton, SectionTitle, SkeletonRegion } from '../components/ui'
 import {
   acceptInvite,
   cancelInvite,
@@ -14,6 +14,7 @@ import {
   listTeamInvites,
 } from '../api/teams'
 import { useSession } from '../lib/session'
+import { toast } from '../lib/toast'
 import type { Invite, Team } from '../types'
 
 type Incoming = {
@@ -33,7 +34,6 @@ export default function InvitesPage() {
   const [sent, setSent] = useState<Sent[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
 
   const refresh = useCallback(async () => {
@@ -78,15 +78,14 @@ export default function InvitesPage() {
 
   async function run(action: () => Promise<unknown>, done: string) {
     setError('')
-    setNotice('')
     setBusy(true)
     try {
       await action()
-      setNotice(done)
+      toast.success(done)
       await refresh()
       window.dispatchEvent(new Event(INVITES_CHANGED))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'That did not work.')
+      toast.error(err instanceof Error ? err.message : 'That did not work.')
     } finally {
       setBusy(false)
     }
@@ -94,8 +93,12 @@ export default function InvitesPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-5xl px-5 py-16">
-        <EmptyState title="Loading" hint="Fetching your invites." />
+      <div className="mx-auto max-w-5xl px-5 py-14">
+        <SectionTitle label="Your team" title="Invites" />
+        <SkeletonRegion label="Loading your invites" className="mt-10 space-y-3">
+          <PanelSkeleton lines={2} className="p-5" />
+          <PanelSkeleton lines={2} className="p-5" />
+        </SkeletonRegion>
       </div>
     )
   }
@@ -111,12 +114,6 @@ export default function InvitesPage() {
           <Alert>{error}</Alert>
         </div>
       )}
-      {notice && (
-        <div className="mt-6">
-          <Alert tone="success">{notice}</Alert>
-        </div>
-      )}
-
       {nothing && (
         <div className="mt-10">
           <EmptyState
