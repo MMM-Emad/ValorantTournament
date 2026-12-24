@@ -50,6 +50,30 @@ const adminLinks = [
 const wordmark =
   'font-display font-bold uppercase leading-none tracking-[0.06em] [text-shadow:3px_3px_0_var(--color-val-red)]'
 
+// Browser-tab title per route; detail pages get a generic section title.
+function pageTitle(pathname: string): string {
+  if (pathname === '/') return 'Clutched — Valorant 5v5 Tournaments'
+  if (/^\/matches\/[^/]+\/veto/.test(pathname)) return 'Map veto — Clutched'
+  if (pathname.startsWith('/matches/')) return 'Match — Clutched'
+  if (/^\/tournaments\/[^/]+/.test(pathname)) return 'Tournament — Clutched'
+  const titles: Record<string, string> = {
+    '/tournaments': 'Tournaments — Clutched',
+    '/team': 'My team — Clutched',
+    '/invites': 'Invites — Clutched',
+    '/profile': 'Profile — Clutched',
+    '/contact': 'Contact — Clutched',
+    '/feedback': 'Feedback — Clutched',
+    '/login': 'Sign in — Clutched',
+    '/register': 'Register — Clutched',
+    '/forgot-password': 'Forgot password — Clutched',
+    '/reset-password': 'Reset password — Clutched',
+    '/admin/tournaments': 'Manage tournaments — Clutched',
+    '/admin/maps': 'Maps — Clutched',
+    '/admin/admins': 'Admins — Clutched',
+  }
+  return titles[pathname] ?? 'Clutched — Valorant 5v5 Tournaments'
+}
+
 function NavItem({
   to,
   label,
@@ -240,6 +264,10 @@ export default function Layout() {
   const sherlockWrapRef = useRef<HTMLDivElement | null>(null)
   const sherlockButtonRef = useRef<HTMLButtonElement | null>(null)
   const isLogin = pathname === '/login'
+
+  useEffect(() => {
+    document.title = pageTitle(pathname)
+  }, [pathname])
   const user = useSession()
   const signedIn = Boolean(user)
   const { isMainAdmin, tournamentIds } = useAdminScope()
