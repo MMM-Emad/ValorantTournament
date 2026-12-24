@@ -1,5 +1,6 @@
 ﻿import { Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
+import ErrorBoundary from './components/ErrorBoundary'
 import GuestOnly from './components/GuestOnly'
 import ProtectedRoute from './components/ProtectedRoute'
 import HomePage from './pages/HomePage'
@@ -23,6 +24,9 @@ import { AdminScopeProvider } from './lib/adminScope'
 
 export default function App() {
   return (
+    // Outermost, around the whole route tree: a crash in the layout itself
+    // is caught too, and the fallback stands alone without it.
+    <ErrorBoundary>
     <AdminScopeProvider>
     <Routes>
       <Route element={<Layout />}>
@@ -119,5 +123,6 @@ export default function App() {
       </Route>
     </Routes>
     </AdminScopeProvider>
+    </ErrorBoundary>
   )
 }

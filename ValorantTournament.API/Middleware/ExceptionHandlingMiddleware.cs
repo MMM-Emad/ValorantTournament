@@ -7,6 +7,16 @@ namespace ValorantTournament.API.Middleware
 {
     public class ExceptionHandlingMiddleware
     {
+        // Every response carries this header, and a 500 quotes the same id in
+        // its message, so a player can report "reference <id>" and that exact
+        // request can be found in the logs. A caller may supply its own id
+        // (the client, a monitor, a proxy) and it is echoed back.
+        public const string CorrelationIdHeader = "X-Correlation-Id";
+
+        // Long enough for a GUID or a proxy's trace id, short enough that the
+        // header cannot be used to stuff junk into the logs.
+        private const int MaxCorrelationIdLength = 64;
+
         private readonly RequestDelegate _next;
         private readonly ILogger<ExceptionHandlingMiddleware> _logger;
 
@@ -41,8 +51,38 @@ namespace ValorantTournament.API.Middleware
             exception.InnerException is Microsoft.Data.SqlClient.SqlException sql
             && sql.Number is 2601 or 2627;
 
+        // Only a plain token is accepted from the caller: letters, digits and
+        // a few separators. Anything else (spaces, control characters, a very
+        // long value) is replaced with a fresh id rather than echoed into a
+        // response header and the log line, where it could forge entries.
+        private static string CorrelationIdFor(HttpContext context)
+        {
+            var supplied = context.Request.Headers[CorrelationIdHeader].ToString().Trim();
+
+            var usable = supplied.Length is > 0 and <= MaxCorrelationIdLength
+                && supplied.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
+
+            return usable ? supplied : Guid.NewGuid().ToString("D");
+        }
+
         public async Task InvokeAsync(HttpContext context)
         {
+            var correlationId = CorrelationIdFor(context);
+            context.Items[CorrelationIdHeader] = correlationId;
+
+            // Framework and SignalR logs key off TraceIdentifier; aligning it
+            // means one id follows the request through every log line.
+            context.TraceIdentifier = correlationId;
+
+            // OnStarting, not a direct header write: it runs just before the
+            // headers go out, so the id is present on success, on the error
+            // body written below, and on responses later middleware replaces.
+            context.Response.OnStarting(() =>
+            {
+                context.Response.Headers[CorrelationIdHeader] = correlationId;
+                return Task.CompletedTask;
+            });
+
             try
             {
                 await _next(context);
@@ -69,11 +109,46 @@ namespace ValorantTournament.API.Middleware
                     BadRequestException => (HttpStatusCode.BadRequest, ex.Message),
                     ForbiddenException => (HttpStatusCode.Forbidden, ex.Message),
                     UnauthorizedException => (HttpStatusCode.Unauthorized, ex.Message),
-                    _ => (HttpStatusCode.InternalServerError, $"An unexpected error occurred.")
+
+                    // The reference is the correlation id from the log line
+                    // below: the player quotes it, the log search finds it.
+                    _ => (HttpStatusCode.InternalServerError,
+                        $"An unexpected error occurred. Reference: {correlationId}")
                 };
 
                 if (statusCode == HttpStatusCode.InternalServerError)
-                    _logger.LogError(ex, "Unhandled exception on {Path}", context.Request.Path);
+                {
+                    _logger.LogError(ex,
+                        "Unhandled exception {Method} {Path} CorrelationId={CorrelationId}",
+                        context.Request.Method, context.Request.Path, correlationId);
+                }
+                else if (statusCode == HttpStatusCode.Forbidden)
+                {
+                    // A 403 is either a permission bug or someone probing an
+                    // admin endpoint; either way it is worth a visible line.
+                    // The other 4xx are expected domain answers (a conflict
+                    // mid-match, a bad request) and would only add noise at
+                    // Warning, so they stay at Debug.
+                    _logger.LogWarning(
+                        "Forbidden {Method} {Path} CorrelationId={CorrelationId}: {Message}",
+                        context.Request.Method, context.Request.Path, correlationId, message);
+                }
+                else
+                {
+                    _logger.LogDebug(
+                        "Domain exception {StatusCode} {Method} {Path} CorrelationId={CorrelationId}: {Message}",
+                        (int)statusCode, context.Request.Method, context.Request.Path,
+                        correlationId, message);
+                }
+
+                if (context.Response.HasStarted)
+                {
+                    // Headers (and maybe part of the body) already went out, so
+                    // no error body can replace them. Rethrow and let the
+                    // server abort the response instead of failing again here
+                    // trying to set a status code.
+                    throw;
+                }
 
                 context.Response.ContentType = "application/json";
                 context.Response.StatusCode = (int)statusCode;

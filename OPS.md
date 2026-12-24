@@ -1,0 +1,186 @@
+# Clutched — Operations
+
+Running the deployed site: health checks, backups, restore, error tracking,
+required configuration, and the deploy checklist. This is deliberately short;
+it covers only what an operator needs, not how the code works.
+
+## Health endpoint and uptime monitoring
+
+`GET /health` on the API, no authentication:
+
+```json
+200  { "status": "ok",       "database": "ok",          "utc": "2026-12-24T19:00:00Z" }
+503  { "status": "degraded", "database": "unreachable", "utc": "2026-12-24T19:00:00Z" }
+```
+
+It checks that the API process is up **and** that the database answers
+(`CanConnectAsync`, 3-second timeout). It returns no detail beyond that, and
+it is exempt from rate limiting, so polling it cannot throttle itself.
+
+Point an uptime monitor (UptimeRobot, Better Stack, Azure availability test,
+…) at it:
+
+- **URL:** `https://<api-host>/health` — HTTPS, not HTTP. Outside Development
+  the API redirects HTTP to HTTPS, and a monitor following that redirect can
+  report "up" for the wrong reason.
+- **Interval:** 1–5 minutes.
+- **Expect:** HTTP 200, and if the monitor supports a keyword check, the body
+  containing `"status":"ok"` (the degraded body never contains it).
+- **Timeout:** 10 seconds (the endpoint itself answers within ~3s).
+- **Alert after 2 consecutive failures**, so one blip during a deploy or an
+  app-pool recycle does not page anyone.
+
+A 503 with the process up means the database is unreachable — check the
+connection string and the database server first, not the API.
+
+## Database backups
+
+`scripts/backup-database.ps1` takes a timestamped full backup
+(`<Database>-yyyyMMdd-HHmmss.bak`, compressed with checksum), verifies it
+with `RESTORE VERIFYONLY`, and only then prunes that database's backups older
+than the retention (default 14 days). Run `Get-Help .\scripts\backup-database.ps1 -Examples`
+for usage. Notes:
+
+- The backup path is written by the **SQL Server service account**, so the
+  directory must be writable by that account, on the SQL Server machine or a
+  UNC share it can reach.
+- SQL Server **Express** does not support backup compression: pass
+  `-NoCompression`.
+- Prefer Windows authentication (omit `-SqlUser`) with the scheduled task
+  running as an account that has `BACKUP DATABASE` permission. If a SQL login
+  is used, its password comes from the `SQLCMDPASSWORD` environment variable
+  only — never put it in the script or the task command line.
+- A backup on the same disk as the database is not a backup. Copy the `.bak`
+  files somewhere else (another machine, object storage) on a schedule.
+
+### Scheduling (Windows Task Scheduler)
+
+Daily at 04:00, from an elevated prompt (adjust paths/instance):
+
+```bat
+schtasks /Create /TN "Clutched DB backup" /SC DAILY /ST 04:00 ^
+  /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Clutched\scripts\backup-database.ps1 -Server .\SQLEXPRESS -Database ValorantTournamentDb -BackupDirectory D:\Backups\Clutched -NoCompression" ^
+  /RU "<account with backup permission>"
+```
+
+Check it afterwards: Task Scheduler → the task → Last Run Result must be `0`.
+Non-zero means no verified backup was taken (1 = backup/verify failed,
+2 = sqlcmd missing or `SQLCMDPASSWORD` unset). Alert on that — a silently
+failing backup job is discovered at restore time, which is too late.
+
+### Restore
+
+> **Warning:** `WITH REPLACE` overwrites the existing database. Everything
+> written after the backup was taken is lost. Take a fresh backup of the
+> current state first if there is anything in it worth keeping.
+
+1. Stop the API (stop the App Service / app pool / process), so nothing
+   writes during the restore and no connections block it.
+2. Restore:
+
+   ```sql
+   ALTER DATABASE [ValorantTournamentDb] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+   RESTORE DATABASE [ValorantTournamentDb]
+       FROM DISK = N'D:\Backups\Clutched\ValorantTournamentDb-20261224-040000.bak'
+       WITH REPLACE, RECOVERY;
+   ALTER DATABASE [ValorantTournamentDb] SET MULTI_USER;
+   ```
+
+   (Skip the `SINGLE_USER`/`MULTI_USER` pair if the database does not exist
+   yet on this server; if the data/log file paths differ from the original
+   server, add `WITH MOVE` clauses — `RESTORE FILELISTONLY FROM DISK = N'...'`
+   shows the logical names.)
+3. If the backup predates a schema change, apply migrations (see deploy
+   checklist) before starting the API.
+4. Start the API and confirm `GET /health` returns 200.
+
+Test a restore onto a scratch database occasionally; an untested backup is a
+hope, not a backup.
+
+## Errors and correlation ids
+
+Every API response carries an `X-Correlation-Id` header. A caller may send
+its own (plain token, max 64 chars) and it is echoed; otherwise the API
+generates one. A 500 response quotes it — `An unexpected error occurred.
+Reference: <id>` — and the server log line for that failure contains the same
+id with method and path:
+
+```
+Unhandled exception POST /api/match/12/result CorrelationId=<id>
+```
+
+So a bug report with a reference id is one log search. 403s are logged at
+Warning (permission bug or probing); other 4xx domain answers at Debug.
+Logs go to the console by default — on Azure App Service that is the Log
+stream / App Service logs; enable "Application Logging (Filesystem)" or send
+them to Log Analytics if they need to survive restarts.
+
+Frontend crashes: an `ErrorBoundary` around the routes shows a themed
+fallback instead of a blank page, and render crashes plus
+`window.error`/`unhandledrejection` are logged to the browser console with
+`[ErrorBoundary]` / `[window.error]` / `[unhandledrejection]` prefixes.
+Nothing is reported to a server yet.
+
+### Adding real error tracking later (not installed)
+
+Either option is a small, contained change; neither is wired up now.
+
+- **Sentry** (covers API + React in one place): add the `Sentry.AspNetCore`
+  package, initialise it first thing in `Program.cs` (`builder.WebHost.UseSentry(...)`
+  with the DSN from configuration/environment, never committed), and on the
+  client add `@sentry/react`, `Sentry.init(...)` in `main.tsx`, and a
+  `Sentry.captureException(error, { extra: { componentStack } })` call inside
+  `ErrorBoundary.componentDidCatch` — that component is the single hook.
+  Tag releases with the deployed commit so errors map to code.
+- **Application Insights** (if staying all-Azure): add
+  `Microsoft.ApplicationInsights.AspNetCore`, call
+  `builder.Services.AddApplicationInsightsTelemetry()`, and set the
+  `APPLICATIONINSIGHTS_CONNECTION_STRING` environment variable on the App
+  Service. Correlation ids above line up with its request telemetry.
+
+## Required configuration
+
+Names only — values live in user secrets locally and environment variables /
+App Service settings in production, never in the repo. In environment
+variables, `:` becomes `__` (e.g. `JWT__Key`, `Cors__AllowedOrigins__0`).
+
+| Key | Purpose |
+| --- | --- |
+| `ConnectionStrings:ValorantTournamentDb` | SQL Server connection string |
+| `JWT:Key` | Token signing key (long random secret) |
+| `JWT:Issuer` | Token issuer, validated on every request |
+| `JWT:Audience` | Token audience, validated on every request |
+| `JWT:DurationInMinutes` | Access-token lifetime; must be a positive number |
+| `Cors:AllowedOrigins` | Array of exact client origins (scheme + host, no trailing slash). Unset falls back to localhost:5173 — wrong in production |
+| `BrevoSettings:ApiKey` | Brevo transactional email (OTP codes) |
+| `BrevoSettings:SenderEmail` | From address for OTP email |
+| `BrevoSettings:SenderName` | From name for OTP email |
+| `CloudinarySettings:CloudName` | Image uploads (match screenshots) |
+| `CloudinarySettings:ApiKey` | Cloudinary API key |
+| `CloudinarySettings:ApiSecret` | Cloudinary API secret |
+| `ResendSettings:ApiKey` | Bound in DI but currently unused — Brevo is the registered email service. Not required |
+| `ASPNETCORE_ENVIRONMENT` | `Production` when deployed (enables HTTPS redirect, disables Swagger) |
+
+The API refuses to start if the `JWT:*` keys are missing or the duration is
+not positive, and names the missing keys in the startup error.
+
+## Deploy checklist
+
+1. **Back up the database** before deploying anything that migrates it.
+2. Apply EF migrations against the production database:
+   `dotnet ef database update --project ValorantTournament.Infrastructure --startup-project ValorantTournament.API`
+   (with the production connection string in the environment).
+3. Set/verify the configuration above on the host, especially
+   `Cors:AllowedOrigins` (the real client origin) and
+   `ASPNETCORE_ENVIRONMENT=Production`.
+4. HTTPS: the API redirects HTTP→HTTPS outside Development and trusts
+   `X-Forwarded-For`/`X-Forwarded-Proto` from the proxy (Cloudflare / App
+   Service front end). That trust is only safe while the API cannot be called
+   directly — keep the App Service access restrictions on.
+5. Deploy API and client; confirm the client was built with `VITE_API_URL`
+   set to the production API URL (it is baked in at build time and defaults
+   to `http://localhost:5002`).
+6. Smoke-test: `GET https://<api-host>/health` returns 200, the site loads,
+   login works, and a response header shows `X-Correlation-Id`.
+7. Confirm the uptime monitor and the backup task are still green after the
+   deploy.

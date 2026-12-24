@@ -42,7 +42,11 @@ namespace ValorantTournament.API
                     policy.WithOrigins(allowedOrigins)
                           .AllowAnyMethod()
                           .AllowAnyHeader()
-                          .AllowCredentials();
+                          .AllowCredentials()
+                          // Without this the browser hides the correlation id
+                          // from client code, and a bug report cannot quote
+                          // the reference the error message points at.
+                          .WithExposedHeaders(ExceptionHandlingMiddleware.CorrelationIdHeader);
                 });
             });
 
