@@ -39,7 +39,7 @@
             <table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0" style="width:560px;max-width:560px;background:#16212b;border:1px solid #2a3641;border-radius:6px;">
             <tr><td style="height:4px;background:#ff4655;font-size:0;line-height:0;">&nbsp;</td></tr>
             <tr><td style="padding:28px 32px 0 32px;">
-            <div style="font-family:Impact,'Arial Black',sans-serif;font-size:20px;letter-spacing:2px;color:#ece8e1;text-transform:uppercase;">Valorant 5v5</div>
+            <div style="font-family:Impact,'Arial Black',sans-serif;font-size:20px;letter-spacing:2px;color:#ece8e1;text-transform:uppercase;">Clutched</div>
             <div style="font-family:Arial,sans-serif;font-size:11px;letter-spacing:3px;color:#8494a0;text-transform:uppercase;margin-top:4px;">Tournaments</div>
             </td></tr>
             <tr><td style="padding:24px 32px 0 32px;">
@@ -57,7 +57,7 @@
             <p style="margin:16px 0 0 0;font-family:Arial,sans-serif;font-size:12px;line-height:19px;color:#6f7d88;">{{outro}}</p>
             </td></tr>
             </table>
-            <div style="font-family:Arial,sans-serif;font-size:11px;color:#4d5a64;margin-top:16px;">Valorant 5v5 Tournaments</div>
+            <div style="font-family:Arial,sans-serif;font-size:11px;color:#4d5a64;margin-top:16px;">Clutched Tournaments</div>
             </td></tr></table>
             </body></html>
             """;
