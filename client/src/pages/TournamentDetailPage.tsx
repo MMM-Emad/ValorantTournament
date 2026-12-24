@@ -662,7 +662,7 @@ export default function TournamentDetailPage() {
                         </Button>
                       </div>
                     )}
-                    {isAdmin && tournament.status !== 'Finished' && (
+                    {isAdmin && tournament.status !== 'Finished' && team.status !== 'Withdrawn' && (
                       <div className="mt-3 border-t border-line-soft pt-3">
                         {renamingTeamId === team.id ? (
                           <form

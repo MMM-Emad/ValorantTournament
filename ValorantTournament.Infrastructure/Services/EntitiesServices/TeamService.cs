@@ -238,6 +238,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.Tournament is null)
                 return new TeamResponseDTO { Message = "Team not found!" };
 
+            if (team.Status == TeamStatus.Withdrawn)
+                return new TeamResponseDTO { Message = "This team has withdrawn from the tournament!" };
+
             if (team.Tournament.Status == TournamentStatus.Finished)
                 return new TeamResponseDTO { Message = "The team name is locked once the tournament is finished!" };
 
