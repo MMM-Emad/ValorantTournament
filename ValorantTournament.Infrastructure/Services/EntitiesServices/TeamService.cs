@@ -178,10 +178,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.Status == TeamStatus.Withdrawn)
                 return new TeamResponseDTO { Message = "This team has withdrawn from the tournament!" };
 
-            // Every other team write goes through IsRegistrationOpen, which refuses once the draw
-            // exists. This one did not, so a name could change on the bracket mid-tournament.
-            if (team.Tournament is not null && team.Tournament.BracketGeneratedAt is not null)
-                return new TeamResponseDTO { Message = "The team name is locked once the bracket is drawn!" };
+            // Renaming follows the same gate as every other team write: only while
+            // registration is open, so the name is settled before the bracket exists.
+            if (team.Tournament is null || !IsRegistrationOpen(team.Tournament))
+                return new TeamResponseDTO { Message = "The team name is locked once registration closes!" };
 
             var name = updateTeamDTO.Name.Trim();
 

@@ -10,6 +10,7 @@ import {
   joinTeamByCode,
   leaveTeam,
   rotateJoinCode,
+  updateTeam,
   withdrawTeam,
   listMyTeams,
   removeMember,
@@ -33,6 +34,10 @@ export default function TeamPage() {
   const [name, setName] = useState('')
   const [inviteTarget, setInviteTarget] = useState('')
   const [joinCode, setJoinCode] = useState('')
+  // Which team's name is being edited, and the draft for it. Keyed by team
+  // id so several teams on the page never share one editing state.
+  const [editingTeamId, setEditingTeamId] = useState<number | null>(null)
+  const [nameDraft, setNameDraft] = useState('')
 
   // One team per tournament, not one team ever: creating and joining by code
   // stay available for any open tournament the player is not in yet.
@@ -203,6 +208,62 @@ export default function TeamPage() {
         return (
           <section key={team.id} className="mt-10">
             <SectionTitle label={team.tournamentName} title={team.name} />
+
+            {isCaptain && rosterOpen && editingTeamId !== team.id && (
+              <button
+                className="mt-2 text-[12px] font-bold uppercase tracking-[0.14em] text-val-red hover:underline"
+                disabled={busy}
+                onClick={() => {
+                  setEditingTeamId(team.id)
+                  setNameDraft(team.name)
+                }}
+              >
+                Edit team name
+              </button>
+            )}
+
+            {isCaptain && rosterOpen && editingTeamId === team.id && (
+              <form
+                className="mt-3 flex flex-wrap items-end gap-3"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  void (async () => {
+                    const renamed = await run(
+                      () => updateTeam(team.id, nameDraft.trim()),
+                      'Team name updated.',
+                    )
+                    if (renamed) setEditingTeamId(null)
+                  })()
+                }}
+              >
+                <div className="min-w-56 flex-1">
+                  <Field
+                    label="Team name"
+                    required
+                    maxLength={50}
+                    value={nameDraft}
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    placeholder="Team name"
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={busy || !nameDraft.trim() || nameDraft.trim() === team.name}
+                >
+                  Save name
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => setEditingTeamId(null)}
+                >
+                  Cancel
+                </Button>
+              </form>
+            )}
 
             <Panel className="mt-4 p-6">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-soft pb-4">
