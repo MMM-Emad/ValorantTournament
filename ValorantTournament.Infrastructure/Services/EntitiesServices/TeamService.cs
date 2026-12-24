@@ -222,6 +222,57 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
+        // The admin's way out of a locked name. Deliberately not IsRegistrationOpen:
+        // the whole point is that this one still works after registration closed.
+        // The unique index stays the real guard on the name, exactly as above.
+        public async Task<TeamResponseDTO> RenameAsAdminAsync(int id, UpdateTeamDTO updateTeamDTO, bool canManage)
+        {
+            var team = await LoadTeamAsync(id);
+
+            if (team is null)
+                return new TeamResponseDTO { Message = "Team not found!" };
+
+            if (!canManage)
+                return new TeamResponseDTO { Message = "Only an admin of this tournament can rename this team!" };
+
+            if (team.Tournament is null)
+                return new TeamResponseDTO { Message = "Team not found!" };
+
+            if (team.Tournament.Status == TournamentStatus.Finished)
+                return new TeamResponseDTO { Message = "The team name is locked once the tournament is finished!" };
+
+            var name = updateTeamDTO.Name.Trim();
+
+            if (name.Length < 2)
+                return new TeamResponseDTO { Message = "The team name is too short!" };
+
+            if (await _context.Teams.AnyAsync(t => t.TournamentId == team.TournamentId && t.Id != team.Id && t.Name == name))
+                return new TeamResponseDTO { Message = "A team with this name is already in this tournament!" };
+
+            team.Name = name;
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return new TeamResponseDTO { Message = "Someone else changed this team at the same time. Reload the page and try again." };
+            }
+            catch (DbUpdateException)
+            {
+                return new TeamResponseDTO { Message = "A team with this name is already in this tournament!" };
+            }
+
+            var users = await LoadUsersAsync(new List<Team> { team });
+
+            return new TeamResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Team name updated",
+                Team = ToDTO(team, users)
+            };
+        }
+
         public async Task<TeamResponseDTO> DeleteAsync(int id, string userId, bool canManage)
         {
             var team = await LoadTeamAsync(id);

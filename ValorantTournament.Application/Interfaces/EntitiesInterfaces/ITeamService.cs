@@ -10,6 +10,11 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
 
         Task<TeamResponseDTO> CreateAsync(CreateTeamDTO createTeamDTO, string userId);
         Task<TeamResponseDTO> UpdateAsync(int id, UpdateTeamDTO updateTeamDTO, string userId);
+
+        // The captain's rename is gated on the registration window, so a name typo
+        // noticed after it closes has no other way out. An admin of the team's
+        // tournament may still fix it, until the tournament is finished.
+        Task<TeamResponseDTO> RenameAsAdminAsync(int id, UpdateTeamDTO updateTeamDTO, bool canManage);
         Task<TeamResponseDTO> DeleteAsync(int id, string userId, bool canManage);
 
         Task<InviteResponseDTO> InviteAsync(int teamId, CreateInviteDTO createInviteDTO, string userId);

@@ -1,9 +1,10 @@
 ﻿import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { Button, Chip, EmptyState, Panel, PanelSkeleton, SectionTitle, ShareIcon, Skeleton, SkeletonRegion, TrophyIcon, matchStatusLabel } from '../components/ui'
-import { approveWithdrawal, rejectWithdrawal } from '../api/teams'
+import { Button, Chip, EmptyState, Field, Panel, PanelSkeleton, SectionTitle, ShareIcon, Skeleton, SkeletonRegion, TrophyIcon, matchStatusLabel } from '../components/ui'
+import { approveWithdrawal, rejectWithdrawal, renameTeam } from '../api/teams'
 import BracketView from '../components/BracketView'
 import { RegistrationCountdown, formatDate, formatOf } from '../components/TournamentCard'
+import { RegistrationState } from '../components/Countdown'
 import { shareTournament } from '../lib/share'
 import { getTournamentBySlug, updateTournamentRules } from '../api/tournaments'
 import { listTeams } from '../api/teams'
@@ -41,6 +42,9 @@ export default function TournamentDetailPage() {
   const [bracketNote, setBracketNote] = useState('')
   const [bracketPublished, setBracketPublished] = useState(true)
   const [teamError, setTeamError] = useState('')
+  // Which team's name the admin is editing, keyed by id so two cards never share it.
+  const [renamingTeamId, setRenamingTeamId] = useState<number | null>(null)
+  const [teamNameDraft, setTeamNameDraft] = useState('')
   const [rulesEditing, setRulesEditing] = useState(false)
   const [rulesDraft, setRulesDraft] = useState('')
   const [rulesError, setRulesError] = useState('')
@@ -127,6 +131,23 @@ export default function TournamentDetailPage() {
         </p>
       </div>
     )
+  }
+
+  const saveTeamName = async (teamId: number) => {
+    const next = teamNameDraft.trim()
+    if (!next) return
+    setBusy(true)
+    setTeamError('')
+    try {
+      await renameTeam(teamId, next)
+      toast.success('Team name updated.')
+      setRenamingTeamId(null)
+      setReloadKey((key) => key + 1)
+    } catch (e) {
+      setTeamError(e instanceof Error ? errorMessage(e) : 'That did not work.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const decideWithdrawal = async (teamId: number, approve: boolean) => {
@@ -261,9 +282,7 @@ export default function TournamentDetailPage() {
                 // already says "Opens in ..." / "Registration closed".
                 tournament.status !== 'Registration' && (
                   <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
-                    {new Date(tournament.registrationOpenAt).getTime() > Date.now()
-                      ? 'Registration not open'
-                      : 'Registration closed'}
+                    <RegistrationState openAt={tournament.registrationOpenAt} />
                   </span>
                 )
               )}
@@ -641,6 +660,56 @@ export default function TournamentDetailPage() {
                         >
                           Reject
                         </Button>
+                      </div>
+                    )}
+                    {isAdmin && tournament.status !== 'Finished' && (
+                      <div className="mt-3 border-t border-line-soft pt-3">
+                        {renamingTeamId === team.id ? (
+                          <form
+                            className="flex flex-wrap items-end gap-2"
+                            onSubmit={(event) => {
+                              event.preventDefault()
+                              void saveTeamName(team.id)
+                            }}
+                          >
+                            <div className="min-w-40 flex-1">
+                              <Field
+                                label="Team name"
+                                required
+                                maxLength={50}
+                                value={teamNameDraft}
+                                onChange={(e) => setTeamNameDraft(e.target.value)}
+                              />
+                            </div>
+                            <Button
+                              type="submit"
+                              size="sm"
+                              disabled={busy || !teamNameDraft.trim() || teamNameDraft.trim() === team.name}
+                            >
+                              Save
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy}
+                              onClick={() => setRenamingTeamId(null)}
+                            >
+                              Cancel
+                            </Button>
+                          </form>
+                        ) : (
+                          <button
+                            type="button"
+                            className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted hover:text-val-white"
+                            onClick={() => {
+                              setTeamNameDraft(team.name)
+                              setRenamingTeamId(team.id)
+                            }}
+                          >
+                            Rename team
+                          </button>
+                        )}
                       </div>
                     )}
                     <ul className="mt-4 space-y-1.5 border-t border-line-soft pt-3 text-xs text-val-white/55">

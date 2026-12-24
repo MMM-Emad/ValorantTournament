@@ -12,6 +12,16 @@ type CountdownProps = {
 
 // A leaf on the shared 1s tick (lib/countdown): this span re-renders each
 // second, the card or page around it does not.
+// "Registration not open" vs "Registration closed". Reading the clock in the page
+// body made the whole detail page re-render every second (and the React compiler
+// skip it); as a leaf on the shared tick, only this label updates.
+export function RegistrationState({ openAt }: { openAt: string }) {
+  const now = useNow()
+  const opens = new Date(openAt).getTime()
+  if (Number.isNaN(opens)) return null
+  return <>{opens > now ? 'Registration not open' : 'Registration closed'}</>
+}
+
 export function Countdown({ target, label, pastLabel, className = '' }: CountdownProps) {
   const now = useNow()
   if (!target) return null

@@ -116,6 +116,36 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        // A main admin or this team's tournament admin. Same scope helper the delete
+        // endpoint uses, and the service re-checks the finished lock.
+        [Authorize]
+        [HttpPut("{id:int}/name")]
+        public async Task<IActionResult> Rename(int id, [FromBody] UpdateTeamDTO updateTeamDTO)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var canManage = await _tournamentAdmins.CanManageTeamAsync(id, userId);
+            var result = await _teamService.RenameAsAdminAsync(id, updateTeamDTO, canManage);
+
+            if (!result.IsSuccess)
+            {
+                if (result.Message == "Team not found!")
+                {
+                    var notFound = ApiResponse.NotFound(result.Message);
+                    return NotFound(notFound);
+                }
+
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Team name updated");
+            return Ok(response);
+        }
+
         [Authorize]
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> Delete(int id)

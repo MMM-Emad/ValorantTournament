@@ -35,6 +35,12 @@ export async function updateTeam(id: number, name: string) {
   return put<unknown>(`/api/team/${id}`, { name })
 }
 
+// The admin path: still works after registration closed, which is when a captain
+// can no longer fix the name themselves.
+export async function renameTeam(id: number, name: string) {
+  return put<unknown>(`/api/team/${id}/name`, { name })
+}
+
 export async function deleteTeam(id: number) {
   return del<unknown>(`/api/team/${id}`)
 }
