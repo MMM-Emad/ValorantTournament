@@ -87,10 +87,21 @@ export default function TeamPage() {
       setError('Enter the join code your captain gave you.')
       return
     }
-    void run(async () => {
-      await joinTeamByCode(code)
-      setJoinCode('')
-    }, 'You joined the team.')
+    void (async () => {
+      const joined = await run(async () => {
+        await joinTeamByCode(code)
+        setJoinCode('')
+      }, 'You joined the team.')
+      if (joined) {
+        // The join form sits below the team list, so bring the team the
+        // player just joined into view to show it worked.
+        requestAnimationFrame(() => {
+          document
+            .getElementById('my-teams')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        })
+      }
+    })()
   }
 
   async function run(action: () => Promise<unknown>, done: string) {
@@ -100,8 +111,10 @@ export default function TeamPage() {
       await action()
       toast.success(done)
       await refresh()
+      return true
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'That did not work.')
+      return false
     } finally {
       setBusy(false)
     }
@@ -180,6 +193,7 @@ export default function TeamPage() {
           <Alert>{error}</Alert>
         </div>
       )}
+      <div id="my-teams" className="scroll-mt-24">
       {teams.map((team) => {
         const isCaptain = team.captainUserId === user?.id
         // The API decides: registration has to be open right now, not just the status saying so.
@@ -239,7 +253,7 @@ export default function TeamPage() {
                 ))}
               </ul>
 
-              {isCaptain && (
+              {isCaptain && rosterOpen && (
                 <div className="mt-6 border-t border-line-soft pt-5">
                   <p className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
                     Join code
@@ -271,7 +285,7 @@ export default function TeamPage() {
                 </div>
               )}
 
-              {isCaptain && team.inviteSlotsLeft > 0 && (
+              {isCaptain && rosterOpen && team.inviteSlotsLeft > 0 && (
                 <form
                   className="mt-6 flex flex-wrap items-end gap-3 border-t border-line-soft pt-5"
                   onSubmit={(e) => {
@@ -300,14 +314,14 @@ export default function TeamPage() {
                 </form>
               )}
 
-              {isCaptain && (
+              {isCaptain && rosterOpen && (
                 <p className="mt-3 text-xs text-val-muted">
                   {team.inviteSlotsLeft} of {team.maxMembers - team.memberCount} invite slots left.
                   {' '}The player needs an account here already; a pending invite holds its seat until it is answered.
                 </p>
               )}
 
-              {isCaptain && team.inviteSlotsLeft === 0 && (
+              {isCaptain && rosterOpen && team.inviteSlotsLeft === 0 && (
                 <p className="mt-3 text-xs text-val-muted">
                   All invite slots are used. Cancel a pending invite on the{' '}
                   <Link to="/invites" className="text-val-red hover:underline">
@@ -369,6 +383,7 @@ export default function TeamPage() {
           </section>
         )
       })}
+      </div>
 
       {(teams.length === 0 || joinableTournaments.length > 0) && (
         <section className="mt-10">

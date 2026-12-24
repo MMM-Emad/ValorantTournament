@@ -261,7 +261,9 @@ export default function TournamentDetailPage() {
                 // already says "Opens in ..." / "Registration closed".
                 tournament.status !== 'Registration' && (
                   <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
-                    Registration not open
+                    {new Date(tournament.registrationOpenAt).getTime() > Date.now()
+                      ? 'Registration not open'
+                      : 'Registration closed'}
                   </span>
                 )
               )}
