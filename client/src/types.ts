@@ -96,6 +96,8 @@ export type Tournament = {
   rules: string | null
   teamCount: number
   registrationOpen: boolean
+  // Winner of the terminal match, set by the API on Finished tournaments.
+  championName: string | null
   createdAt: string
 }
 

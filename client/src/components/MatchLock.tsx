@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { Panel } from './ui'
+import { Countdown } from './Countdown'
 
 // Shown instead of the match room until the round time arrives. Reloads itself the moment
 // the match opens, so nobody has to sit on refresh.
@@ -32,6 +33,13 @@ export default function MatchLock({ scheduledAt }: { scheduledAt: string | null 
             })}.`
           : 'The admin has not set a time for this round yet.'}
       </p>
+      {scheduledAt && (
+        <Countdown
+          target={scheduledAt}
+          label="Opens in"
+          className="mt-4 block font-display text-2xl uppercase tracking-[0.08em] text-val-red"
+        />
+      )}
     </Panel>
   )
 }

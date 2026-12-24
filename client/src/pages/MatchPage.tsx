@@ -10,6 +10,7 @@ import { connectMatchRoom } from '../lib/matchChat'
 import { getChat, sendChat } from '../api/chat'
 import { getVeto, startVeto } from '../api/veto'
 import { useSession } from '../lib/session'
+import { Countdown } from '../components/Countdown'
 import { toast } from '../lib/toast'
 import { useAdminScope } from '../lib/adminScope'
 import type { ChatMessage, Match, Veto } from '../types'
@@ -270,6 +271,17 @@ export default function MatchPage() {
             })}
           </span>
         )}
+        {match.scheduledAt &&
+          match.status !== 'Done' &&
+          match.status !== 'Forfeit' &&
+          match.status !== 'Bye' && (
+            <Countdown
+              target={match.scheduledAt}
+              label="Starts in"
+              pastLabel={match.status === 'AwaitingResult' ? 'Live now' : 'Started'}
+              className="text-xs uppercase tracking-[0.2em] text-val-red"
+            />
+          )}
       </div>
 
       <Panel className="mt-6 p-6">

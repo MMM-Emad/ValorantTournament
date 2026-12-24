@@ -107,6 +107,43 @@ export function Chip({
   )
 }
 
+export function TrophyIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={`${className} shrink-0`}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="square"
+      aria-hidden
+    >
+      <path d="M7 3.5h10V9a5 5 0 0 1-10 0V3.5Z" />
+      <path d="M7 5H4.2a2.8 2.8 0 0 0 2.9 4.6M17 5h2.8a2.8 2.8 0 0 1-2.9 4.6" />
+      <path d="M12 14v3.2M8.5 20.5h7M9.8 17.2h4.4l.7 3.3H9.1l.7-3.3Z" />
+    </svg>
+  )
+}
+
+export function ShareIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={`${className} shrink-0`}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="square"
+      aria-hidden
+    >
+      <circle cx="6" cy="12" r="2.6" />
+      <circle cx="17.5" cy="5.5" r="2.6" />
+      <circle cx="17.5" cy="18.5" r="2.6" />
+      <path d="m8.3 10.7 6.9-4M8.3 13.3l6.9 4" />
+    </svg>
+  )
+}
+
 // One set of words for a match status, the same ones the bracket uses.
 export const matchStatusLabel = (status: string) =>
   status === 'Done' ? 'Finished' : status === 'AwaitingResult' ? 'Ready' : status

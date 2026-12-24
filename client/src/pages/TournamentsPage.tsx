@@ -1,6 +1,6 @@
 ﻿import { useEffect, useState } from 'react'
 import TournamentCard from '../components/TournamentCard'
-import { EmptyState, SkeletonRegion, TournamentCardSkeleton } from '../components/ui'
+import { Button, EmptyState, SkeletonRegion, TournamentCardSkeleton } from '../components/ui'
 import { listTournaments } from '../api/tournaments'
 import type { Tournament, TournamentStatus } from '../types'
 
@@ -13,6 +13,7 @@ const filters: Array<{ key: 'all' | TournamentStatus; label: string }> = [
 
 export default function TournamentsPage() {
   const [filter, setFilter] = useState<'all' | TournamentStatus>('all')
+  const [query, setQuery] = useState('')
   const [tournaments, setTournaments] = useState<Tournament[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -24,7 +25,12 @@ export default function TournamentsPage() {
       .finally(() => setLoading(false))
   }, [])
 
-  const list = filter === 'all' ? tournaments : tournaments.filter((t) => t.status === filter)
+  const search = query.trim().toLowerCase()
+  const list = tournaments.filter(
+    (t) =>
+      (filter === 'all' || t.status === filter) &&
+      (search === '' || t.name.toLowerCase().includes(search)),
+  )
 
   return (
     <div className="mx-auto max-w-6xl px-5 py-14">
@@ -34,25 +40,77 @@ export default function TournamentsPage() {
       </div>
       <h1 className="mt-5 text-5xl md:text-6xl">Pick your bracket</h1>
 
-      <div className="mt-8 flex flex-wrap gap-2 border-b border-line-soft pb-4">
-        {filters.map((f) => {
-          const active = filter === f.key
-          return (
+      <div className="mt-8 flex flex-wrap items-end justify-between gap-4 border-b border-line-soft pb-4">
+        <div className="flex flex-wrap gap-2">
+          {filters.map((f) => {
+            const active = filter === f.key
+            return (
+              <button
+                key={f.key}
+                onClick={() => setFilter(f.key)}
+                className={[
+                  'cut-tr px-4 py-2 font-display text-xs uppercase tracking-[0.18em] transition-colors',
+                  active
+                    ? 'bg-val-red text-ink-deep'
+                    : 'border border-line text-val-muted hover:border-val-red hover:text-val-red',
+                ].join(' ')}
+              >
+                {f.label}
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="relative w-full sm:w-72">
+          <svg
+            viewBox="0 0 24 24"
+            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-val-muted"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="square"
+            aria-hidden
+          >
+            <circle cx="10.5" cy="10.5" r="6.5" />
+            <path d="m15.5 15.5 5 5" />
+          </svg>
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search tournaments"
+            aria-label="Search tournaments by name"
+            className="h-[42px] w-full border border-line bg-ink-deep/70 pl-10 pr-10 text-[14px] font-medium text-val-white shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] outline-none transition-all duration-200 placeholder:text-val-muted/45 hover:border-val-muted/40 focus:border-val-red focus:bg-ink-2 focus:shadow-[inset_2px_0_0_0_var(--color-val-red),0_0_0_3px_rgba(255,70,85,0.14)] [&::-webkit-search-cancel-button]:hidden"
+          />
+          {query !== '' && (
             <button
-              key={f.key}
-              onClick={() => setFilter(f.key)}
-              className={[
-                'cut-tr px-4 py-2 font-display text-xs uppercase tracking-[0.18em] transition-colors',
-                active
-                  ? 'bg-val-red text-ink-deep'
-                  : 'border border-line text-val-muted hover:border-val-red hover:text-val-red',
-              ].join(' ')}
+              type="button"
+              aria-label="Clear search"
+              onClick={() => setQuery('')}
+              className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center text-val-muted transition-colors hover:text-val-red"
             >
-              {f.label}
+              <svg
+                viewBox="0 0 16 16"
+                className="h-3.5 w-3.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="square"
+                aria-hidden
+              >
+                <path d="m3 3 10 10M13 3 3 13" />
+              </svg>
             </button>
-          )
-        })}
+          )}
+        </div>
       </div>
+
+      {!loading && !error && search !== '' && list.length > 0 && (
+        <p className="mt-5 text-[12px] uppercase tracking-[0.2em] text-val-muted">
+          {list.length} {list.length === 1 ? 'tournament matches' : 'tournaments match'}{' '}
+          <span className="text-val-white">&ldquo;{query.trim()}&rdquo;</span>
+        </p>
+      )}
 
       <div className="mt-8">
         {loading ? (
@@ -63,6 +121,20 @@ export default function TournamentsPage() {
           </SkeletonRegion>
         ) : error ? (
           <EmptyState title="Could not load" hint={error} />
+        ) : list.length === 0 && search !== '' ? (
+          <EmptyState
+            title={`No tournaments match "${query.trim()}"`}
+            hint={
+              filter === 'all'
+                ? 'Check the spelling, or clear the search to see every tournament.'
+                : 'Nothing in this tab matches. Clear the search, or check the other tabs.'
+            }
+            action={
+              <Button size="sm" variant="ghost" onClick={() => setQuery('')}>
+                Clear search
+              </Button>
+            }
+          />
         ) : list.length === 0 ? (
           <EmptyState
             title="Nothing here yet"

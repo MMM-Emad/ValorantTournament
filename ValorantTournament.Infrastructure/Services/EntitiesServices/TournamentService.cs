@@ -44,10 +44,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Select(t => new { Tournament = t, TeamCount = t.Teams.Count })
                 .ToListAsync();
 
+            var champions = await ChampionNamesAsync(rows
+                .Where(r => r.Tournament.Status == TournamentStatus.Finished)
+                .Select(r => r.Tournament.Id)
+                .ToList());
+
             return new TournamentListResponseDTO
             {
                 IsSuccess = true,
-                Tournaments = rows.Select(r => ToDTO(r.Tournament, r.TeamCount)).ToList()
+                Tournaments = rows
+                    .Select(r => ToDTO(r.Tournament, r.TeamCount,
+                        champions.GetValueOrDefault(r.Tournament.Id)))
+                    .ToList()
             };
         }
 
@@ -62,7 +70,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (row is null)
                 return new TournamentResponseDTO { Message = "Tournament not found!" };
 
-            return new TournamentResponseDTO { IsSuccess = true, Tournament = ToDTO(row.Tournament, row.TeamCount) };
+            return new TournamentResponseDTO
+            {
+                IsSuccess = true,
+                Tournament = ToDTO(row.Tournament, row.TeamCount,
+                    await ChampionNameAsync(row.Tournament))
+            };
         }
 
         public async Task<TournamentResponseDTO> GetBySlugAsync(string slug)
@@ -78,7 +91,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (row is null)
                 return new TournamentResponseDTO { Message = "Tournament not found!" };
 
-            return new TournamentResponseDTO { IsSuccess = true, Tournament = ToDTO(row.Tournament, row.TeamCount) };
+            return new TournamentResponseDTO
+            {
+                IsSuccess = true,
+                Tournament = ToDTO(row.Tournament, row.TeamCount,
+                    await ChampionNameAsync(row.Tournament))
+            };
         }
 
         public async Task<TournamentResponseDTO> CreateAsync(CreateTournamentDTO createTournamentDTO, string userId)
@@ -232,7 +250,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Tournament status updated successfully",
-                Tournament = ToDTO(tournament, teamCount)
+                // So finishing a tournament returns its champion in the same
+                // response instead of dropping it until the next fetch.
+                Tournament = ToDTO(tournament, teamCount, await ChampionNameAsync(tournament))
             };
         }
 
@@ -372,11 +392,53 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Select(t => new { Tournament = t, TeamCount = t.Teams.Count })
                 .ToListAsync();
 
+            var champions = await ChampionNamesAsync(rows
+                .Where(r => r.Tournament.Status == TournamentStatus.Finished)
+                .Select(r => r.Tournament.Id)
+                .ToList());
+
             return new TournamentListResponseDTO
             {
                 IsSuccess = true,
-                Tournaments = rows.Select(r => ToDTO(r.Tournament, r.TeamCount)).ToList()
+                Tournaments = rows
+                    .Select(r => ToDTO(r.Tournament, r.TeamCount,
+                        champions.GetValueOrDefault(r.Tournament.Id)))
+                    .ToList()
             };
+        }
+
+        // The champion is the winner of the terminal match: the one nobody
+        // advances from, winner or loser - the single-elimination final, or
+        // the grand final in double elimination. One query for every finished
+        // tournament in the list, never one per row. A finished tournament
+        // whose final has no winner (both teams withdrew) has no champion.
+        private async Task<Dictionary<int, string>> ChampionNamesAsync(
+            IReadOnlyCollection<int> finishedTournamentIds)
+        {
+            if (finishedTournamentIds.Count == 0)
+                return new Dictionary<int, string>();
+
+            var rows = await _context.Matches
+                .AsNoTracking()
+                .Where(m => finishedTournamentIds.Contains(m.TournamentId)
+                    && m.NextMatchId == null
+                    && m.LoserNextMatchId == null
+                    && m.WinnerTeamId != null)
+                .Select(m => new { m.TournamentId, WinnerName = m.Winner!.Name })
+                .ToListAsync();
+
+            return rows
+                .GroupBy(r => r.TournamentId)
+                .ToDictionary(g => g.Key, g => g.First().WinnerName);
+        }
+
+        private async Task<string?> ChampionNameAsync(Tournament tournament)
+        {
+            if (tournament.Status != TournamentStatus.Finished)
+                return null;
+
+            var champions = await ChampionNamesAsync(new[] { tournament.Id });
+            return champions.GetValueOrDefault(tournament.Id);
         }
 
         private const string RulesLockedMessage =
@@ -409,7 +471,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return dashed.Trim('-');
         }
 
-        private static TournamentDTO ToDTO(Tournament tournament, int teamCount) => new TournamentDTO
+        private static TournamentDTO ToDTO(
+            Tournament tournament, int teamCount, string? championName = null) => new TournamentDTO
         {
             Id = tournament.Id,
             Name = tournament.Name,
@@ -423,6 +486,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             Rules = tournament.Rules,
             TeamCount = teamCount,
             RegistrationOpen = IsRegistrationOpen(tournament),
+            ChampionName = championName,
             CreatedAt = tournament.CreatedAt
         };
 

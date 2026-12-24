@@ -14,6 +14,8 @@
         public string? Rules { get; set; }
         public int TeamCount { get; set; }
         public bool RegistrationOpen { get; set; }
+        // Winner of the terminal match; only set on Finished tournaments.
+        public string? ChampionName { get; set; }
         public DateTime CreatedAt { get; set; }
     }
 

@@ -1,6 +1,10 @@
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { Tournament } from '../types'
-import { Chip } from './ui'
+import { Chip, ShareIcon, TrophyIcon } from './ui'
+import { Countdown } from './Countdown'
+import { useNow } from '../lib/countdown'
+import { shareTournament } from '../lib/share'
 
 const HUE_PALETTE = [352, 196, 268, 32]
 
@@ -24,8 +28,44 @@ export function formatDate(value: string | null | undefined) {
   })
 }
 
+// "Opens in 2d 4h" before registration starts, "Closes in 3h 12m" while it
+// runs, nothing once it has closed or the tournament moved on. A leaf
+// component so the shared 1s tick re-renders this line only, not the card
+// (or detail header) around it.
+export function RegistrationCountdown({
+  tournament,
+  className = '',
+  fallback = null,
+}: {
+  tournament: Tournament
+  className?: string
+  fallback?: ReactNode
+}) {
+  const now = useNow()
+  const opensAt = new Date(tournament.registrationOpenAt).getTime()
+
+  if ((tournament.status === 'Draft' || tournament.status === 'Registration') && opensAt > now) {
+    return <Countdown target={tournament.registrationOpenAt} label="Opens in" className={className} />
+  }
+  if (tournament.status === 'Registration') {
+    // Past the close time this reads "Registration closed" instead of
+    // vanishing, so a countdown watched down to zero never flips back to a
+    // stale "open" label.
+    return (
+      <Countdown
+        target={tournament.registrationCloseAt}
+        label="Closes in"
+        pastLabel="Registration closed"
+        className={className}
+      />
+    )
+  }
+  return <>{fallback}</>
+}
+
 export default function TournamentCard({ tournament }: { tournament: Tournament }) {
-  const { id, name, slug, status, teamCount, registrationCloseAt, bannerUrl } = tournament
+  const { id, name, slug, status, teamCount, registrationCloseAt, bannerUrl, championName } =
+    tournament
   const hue = HUE_PALETTE[id % HUE_PALETTE.length]
 
   return (
@@ -60,6 +100,22 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
         <div className="absolute left-4 top-4">
           <Chip tone={toneFor(status)}>{labelFor(status)}</Chip>
         </div>
+
+        {/* The card itself is a link; the share button stops the click from
+            navigating and shares/copies this tournament's URL instead. */}
+        <button
+          type="button"
+          aria-label={`Share ${name}`}
+          title="Share"
+          onClick={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            void shareTournament(name, slug)
+          }}
+          className="cut-tr absolute right-4 top-4 flex h-8 w-8 items-center justify-center bg-ink-deep/60 text-val-white/80 backdrop-blur transition-colors hover:bg-val-red hover:text-white focus-visible:bg-val-red focus-visible:text-white"
+        >
+          <ShareIcon className="h-3.5 w-3.5" />
+        </button>
       </div>
 
       <div className="flex flex-1 flex-col px-5 pb-5 pt-2">
@@ -81,15 +137,28 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
             <p className="font-display text-lg leading-none tabular text-val-white">{teamCount}</p>
           </div>
 
-          <p className="mt-3 text-[12px] uppercase tracking-[0.2em] text-val-muted">
-            {status === 'Registration'
-              ? 'Registration open'
-              : status === 'Running'
-                ? 'Bracket in progress'
-                : status === 'Finished'
-                  ? 'Final results published'
-                  : 'Draft, not announced'}
-          </p>
+          {status === 'Finished' && championName ? (
+            <p className="mt-3 flex items-center gap-2 text-[12px] uppercase tracking-[0.2em] text-val-red">
+              <TrophyIcon className="h-3.5 w-3.5" />
+              <span className="truncate">Champions: {championName}</span>
+            </p>
+          ) : (
+            <p className="mt-3 text-[12px] uppercase tracking-[0.2em] text-val-muted">
+              <RegistrationCountdown
+                tournament={tournament}
+                className="text-val-red"
+                fallback={
+                  status === 'Registration'
+                    ? 'Registration open'
+                    : status === 'Running'
+                      ? 'Bracket in progress'
+                      : status === 'Finished'
+                        ? 'Final results published'
+                        : 'Draft, not announced'
+                }
+              />
+            </p>
+          )}
         </div>
       </div>
     </Link>

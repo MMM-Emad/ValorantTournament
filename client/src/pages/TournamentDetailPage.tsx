@@ -1,9 +1,10 @@
 ﻿import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { Button, Chip, EmptyState, Panel, PanelSkeleton, SectionTitle, Skeleton, SkeletonRegion, matchStatusLabel } from '../components/ui'
+import { Button, Chip, EmptyState, Panel, PanelSkeleton, SectionTitle, ShareIcon, Skeleton, SkeletonRegion, TrophyIcon, matchStatusLabel } from '../components/ui'
 import { approveWithdrawal, rejectWithdrawal } from '../api/teams'
 import BracketView from '../components/BracketView'
-import { formatDate, formatOf } from '../components/TournamentCard'
+import { RegistrationCountdown, formatDate, formatOf } from '../components/TournamentCard'
+import { shareTournament } from '../lib/share'
 import { getTournamentBySlug, updateTournamentRules } from '../api/tournaments'
 import { listTeams } from '../api/teams'
 import { generateBracket, getBracket, publishBracket } from '../api/bracket'
@@ -167,6 +168,18 @@ export default function TournamentDetailPage() {
     status === 'AwaitingResult' ? 'live' : status === 'Done' || status === 'Forfeit' ? 'done' : 'muted'
   const hue = [352, 196, 268, 32][tournament.id % 4]
 
+  // The API names the champion on Finished tournaments; the bracket/matches
+  // fallbacks cover a response from before that field existed.
+  const championName =
+    tournament.status === 'Finished'
+      ? (tournament.championName ??
+        bracket?.grandFinal?.winnerName ??
+        matches.find(
+          (m) => m.nextMatchId === null && m.loserNextMatchId === null && m.winnerName,
+        )?.winnerName ??
+        null)
+      : null
+
   return (
     <div>
       <section className="relative overflow-hidden border-b border-line-soft">
@@ -227,6 +240,10 @@ export default function TournamentDetailPage() {
                 <p className="font-display text-2xl tabular">
                   {formatDate(tournament.registrationOpenAt)} - {formatDate(tournament.registrationCloseAt)}
                 </p>
+                <RegistrationCountdown
+                  tournament={tournament}
+                  className="mt-1.5 block text-[12px] uppercase tracking-[0.2em] text-val-red"
+                />
               </div>
               <div>
                 <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Format</p>
@@ -234,20 +251,58 @@ export default function TournamentDetailPage() {
               </div>
             </div>
 
-            {tournament.registrationOpen ? (
-              <Button to={signedIn ? `/team?tournament=${tournament.id}` : '/login'} size="md">
-                Register team
+            <div className="flex flex-wrap items-center gap-3">
+              {tournament.registrationOpen ? (
+                <Button to={signedIn ? `/team?tournament=${tournament.id}` : '/login'} size="md">
+                  Register team
+                </Button>
+              ) : (
+                // In Registration status the countdown line under the dates
+                // already says "Opens in ..." / "Registration closed".
+                tournament.status !== 'Registration' && (
+                  <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
+                    Registration not open
+                  </span>
+                )
+              )}
+              <Button
+                variant="ghost"
+                size="md"
+                onClick={() => void shareTournament(tournament.name, tournament.slug)}
+              >
+                <ShareIcon />
+                Share
               </Button>
-            ) : (
-              <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
-                {tournament.status === 'Registration' ? 'Registration closed' : 'Registration not open'}
-              </span>
-            )}
+            </div>
           </div>
         </div>
       </section>
 
       <div className="mx-auto max-w-6xl px-5 py-10">
+        {championName && (
+          <div className="panel cut-tl-br relative mb-10 overflow-hidden border border-val-red/50 px-6 py-6 shadow-[0_18px_44px_rgba(255,70,85,0.18)]">
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  'radial-gradient(80% 160% at 8% 50%, rgba(255,70,85,0.28), transparent 60%)',
+              }}
+            />
+            <div className="absolute inset-0 grid-lines opacity-40" />
+            <div className="relative flex flex-wrap items-center gap-5">
+              <span className="cut-btn flex h-14 w-14 items-center justify-center border border-val-red/60 bg-val-red/10 text-val-red shadow-[0_0_28px_rgba(255,70,85,0.35)]">
+                <TrophyIcon className="h-7 w-7" />
+              </span>
+              <div className="min-w-0">
+                <p className="label">Champions</p>
+                <p className="mt-1 truncate font-display text-4xl leading-none md:text-5xl">
+                  {championName}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="flex gap-2 border-b border-line-soft">
           {tabs.map((t) => (
             <button
