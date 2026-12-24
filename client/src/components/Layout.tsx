@@ -20,12 +20,21 @@ const publicLinks = [
 // what shows a team, so the tab is not hidden from visitors.
 const myTeamLink = { to: '/team', label: 'My team', end: false }
 
-const publicNavLinks = [
-  ...publicLinks,
-  { to: '/contact#host', label: 'Host', end: false },
-  { to: '/feedback', label: 'Feedback', end: false },
+// Navbar groups. The footer keeps using publicLinks/playerLinks/adminLinks
+// above, so its columns are unaffected by how the bar is arranged.
+const primaryLinks = [
+  { to: '/tournaments', label: 'Tournaments', end: false },
   myTeamLink,
 ]
+
+const invitesLink = { to: '/invites', label: 'Invites', end: false }
+
+const secondaryLinks = [
+  { to: '/contact#host', label: 'Host', end: false },
+  { to: '/feedback', label: 'Feedback', end: false },
+]
+
+const profileLink = { to: '/profile', label: 'Profile', end: false }
 
 const playerLinks = [
   { to: '/invites', label: 'Invites', end: false },
@@ -46,12 +55,14 @@ function NavItem({
   label,
   end,
   badge,
+  quiet,
   onClick,
 }: {
   to: string
   label: string
   end: boolean
   badge?: number
+  quiet?: boolean
   onClick?: () => void
 }) {
   return (
@@ -61,8 +72,13 @@ function NavItem({
       onClick={onClick}
       className={({ isActive }) =>
         [
-          'relative whitespace-nowrap py-1.5 font-display text-[12px] font-bold uppercase tracking-[0.14em] transition-colors',
-          isActive ? 'text-val-white' : 'text-val-muted hover:text-val-white',
+          'relative whitespace-nowrap py-1.5 font-display font-bold uppercase tracking-[0.14em] transition-colors',
+          quiet ? 'text-[11px]' : 'text-[12px]',
+          isActive
+            ? 'text-val-white'
+            : quiet
+              ? 'text-val-muted/70 hover:text-val-white'
+              : 'text-val-muted hover:text-val-white',
           'after:absolute after:-bottom-0.5 after:left-0 after:h-0.5 after:bg-val-red after:transition-all after:duration-300',
           isActive ? 'after:w-full' : 'after:w-0 hover:after:w-full',
         ].join(' ')
@@ -75,6 +91,122 @@ function NavItem({
         </span>
       ) : null}
     </NavLink>
+  )
+}
+
+const menuItemClass = (isActive: boolean) =>
+  [
+    'flex w-full items-center px-4 py-2.5 text-left font-display text-[12px] font-bold uppercase tracking-[0.14em] transition-colors',
+    isActive ? 'bg-val-red/15 text-val-white' : 'text-val-muted hover:bg-white/[0.04] hover:text-val-white',
+  ].join(' ')
+
+function MenuLink({
+  to,
+  label,
+  onSelect,
+}: {
+  to: string
+  label: string
+  onSelect: () => void
+}) {
+  return (
+    <NavLink to={to} role="menuitem" onClick={onSelect} className={({ isActive }) => menuItemClass(isActive)}>
+      {label}
+    </NavLink>
+  )
+}
+
+// One navbar dropdown. The parent owns which menu is open so only one shows
+// at a time; this handles outside click and Escape (refocusing the trigger).
+function NavDropdown({
+  id,
+  label,
+  active,
+  open,
+  onOpenChange,
+  children,
+}: {
+  id: string
+  label: React.ReactNode
+  active?: boolean
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  children: React.ReactNode
+}) {
+  const wrapRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onOpenChange(false)
+        triggerRef.current?.focus()
+      }
+    }
+    const onDown = (event: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+        onOpenChange(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    document.addEventListener('mousedown', onDown)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.removeEventListener('mousedown', onDown)
+    }
+  }, [open, onOpenChange])
+
+  const highlighted = active || open
+  return (
+    <div ref={wrapRef} className="relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => onOpenChange(!open)}
+        className={[
+          'relative flex items-center gap-1.5 whitespace-nowrap py-1.5 font-display text-[12px] font-bold uppercase tracking-[0.14em] transition-colors',
+          highlighted ? 'text-val-white' : 'text-val-muted hover:text-val-white',
+          'after:absolute after:-bottom-0.5 after:left-0 after:h-0.5 after:bg-val-red after:transition-all after:duration-300',
+          highlighted ? 'after:w-full' : 'after:w-0 hover:after:w-full',
+        ].join(' ')}
+      >
+        {label}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 10 6"
+          className={`h-1.5 w-2.5 shrink-0 text-val-red transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+        >
+          <path d="M1 1l4 4 4-4" />
+        </svg>
+      </button>
+      {open && (
+        <div
+          id={id}
+          role="menu"
+          className="panel cut-tl-br absolute right-0 top-full z-40 mt-3 min-w-[180px] border border-line py-1.5"
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function MobileGroup({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="font-display text-[11px] font-bold uppercase tracking-[0.18em] text-val-red">
+        {title}
+      </p>
+      {children}
+    </div>
   )
 }
 
@@ -102,6 +234,7 @@ export default function Layout() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
+  const [openMenu, setOpenMenu] = useState<'admin' | 'account' | null>(null)
   const [inviteCount, setInviteCount] = useState(0)
   const [sherlockOpen, setSherlockOpen] = useState(false)
   const sherlockWrapRef = useRef<HTMLDivElement | null>(null)
@@ -114,11 +247,22 @@ export default function Layout() {
   // adding a main admin stay with a main admin.
   const managesAny = isMainAdmin || tournamentIds.length > 0
   const staffLinks = isMainAdmin ? adminLinks : adminLinks.slice(0, 1)
-  const links = !signedIn
-    ? publicNavLinks
-    : managesAny
-      ? [...publicNavLinks, ...playerLinks, ...staffLinks]
-      : [...publicNavLinks, ...playerLinks]
+  const barPrimaryLinks = signedIn ? [...primaryLinks, invitesLink] : primaryLinks
+
+  // Any navigation closes the dropdowns and the mobile menu.
+  const [lastPathname, setLastPathname] = useState(pathname)
+  if (pathname !== lastPathname) {
+    setLastPathname(pathname)
+    setOpenMenu(null)
+    setOpen(false)
+  }
+
+  const signOut = async () => {
+    setOpenMenu(null)
+    setOpen(false)
+    await logout()
+    navigate('/login')
+  }
 
   useEffect(() => {
     if (!signedIn) {
@@ -199,28 +343,61 @@ export default function Layout() {
             <span className={`${wordmark} text-[26px] text-val-white`}>Clutched</span>
           </Link>
 
-          <nav className="hidden items-center gap-4 md:flex lg:gap-7">
-            {links.map((l) => (
+          <nav aria-label="Primary" className="hidden items-center gap-4 md:flex lg:gap-7">
+            {barPrimaryLinks.map((l) => (
               <NavItem key={l.to} {...l} badge={l.to === '/invites' ? inviteCount : undefined} />
             ))}
           </nav>
 
-          <div className="ml-auto flex items-center gap-5">
+          <div className="ml-auto flex items-center gap-4 lg:gap-6">
+            <nav aria-label="Secondary" className="hidden items-center gap-4 md:flex lg:gap-6">
+              {secondaryLinks.map((l) => (
+                <NavItem key={l.to} {...l} quiet />
+              ))}
+            </nav>
+
+            {signedIn && isMainAdmin ? (
+              <div className="hidden md:block">
+                <NavDropdown
+                  id="admin-menu"
+                  label="Admin"
+                  active={pathname.startsWith('/admin')}
+                  open={openMenu === 'admin'}
+                  onOpenChange={(next) => setOpenMenu(next ? 'admin' : null)}
+                >
+                  {adminLinks.map((l) => (
+                    <MenuLink key={l.to} to={l.to} label={l.label} onSelect={() => setOpenMenu(null)} />
+                  ))}
+                </NavDropdown>
+              </div>
+            ) : signedIn && managesAny ? (
+              <div className="hidden md:block">
+                <NavItem {...adminLinks[0]} />
+              </div>
+            ) : null}
+
             {signedIn ? (
-              <div className="flex items-center gap-4">
-                <span className="hidden text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted sm:inline">
-                  {user?.userName}
-                </span>
+              <NavDropdown
+                id="account-menu"
+                label={
+                  <span className="max-w-[90px] truncate sm:max-w-[130px] lg:max-w-[170px]">
+                    {user?.userName}
+                  </span>
+                }
+                active={pathname === '/profile' || pathname.startsWith('/profile/')}
+                open={openMenu === 'account'}
+                onOpenChange={(next) => setOpenMenu(next ? 'account' : null)}
+              >
+                <MenuLink to={profileLink.to} label={profileLink.label} onSelect={() => setOpenMenu(null)} />
                 <button
-                  onClick={async () => {
-                    await logout()
-                    navigate('/login')
-                  }}
-                  className="font-display text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted transition-colors hover:text-val-red"
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void signOut()}
+                  className={menuItemClass(false) + ' hover:text-val-red'}
                 >
                   Sign out
                 </button>
-              </div>
+              </NavDropdown>
             ) : !isLogin ? (
               <div className="hidden md:block">
                 <Button to="/login" size="sm" variant="ghost">
@@ -232,6 +409,7 @@ export default function Layout() {
             <button
               onClick={() => setOpen((v) => !v)}
               aria-label="Menu"
+              aria-expanded={open}
               className="cut-tr flex h-10 w-10 flex-col items-center justify-center gap-1.5 border border-white/15 bg-white/[0.03] transition-colors hover:border-val-red/60 md:hidden"
             >
               <span className="h-px w-4 bg-val-white" />
@@ -242,21 +420,48 @@ export default function Layout() {
         </div>
 
         {open && (
-          <nav className="border-t border-white/10 bg-ink px-6 py-4 md:hidden">
-            <div className="flex flex-col gap-4">
-              {links.map((l) => (
-                <NavItem
-                  key={l.to}
-                  {...l}
-                  badge={l.to === '/invites' ? inviteCount : undefined}
-                  onClick={() => setOpen(false)}
-                />
-              ))}
-              {!signedIn && (
-                <Button to="/login" size="sm" variant="ghost">
-                  Sign in
-                </Button>
+          <nav aria-label="Mobile" className="border-t border-white/10 bg-ink px-6 py-5 md:hidden">
+            <div className="flex flex-col gap-6">
+              <MobileGroup title="Play">
+                {barPrimaryLinks.map((l) => (
+                  <NavItem
+                    key={l.to}
+                    {...l}
+                    badge={l.to === '/invites' ? inviteCount : undefined}
+                    onClick={() => setOpen(false)}
+                  />
+                ))}
+              </MobileGroup>
+              <MobileGroup title="More">
+                {secondaryLinks.map((l) => (
+                  <NavItem key={l.to} {...l} quiet onClick={() => setOpen(false)} />
+                ))}
+              </MobileGroup>
+              {signedIn && managesAny && (
+                <MobileGroup title="Admin">
+                  {staffLinks.map((l) => (
+                    <NavItem key={l.to} {...l} onClick={() => setOpen(false)} />
+                  ))}
+                </MobileGroup>
               )}
+              <MobileGroup title="Account">
+                {signedIn ? (
+                  <>
+                    <NavItem {...profileLink} onClick={() => setOpen(false)} />
+                    <button
+                      type="button"
+                      onClick={() => void signOut()}
+                      className="py-1.5 text-left font-display text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted transition-colors hover:text-val-red"
+                    >
+                      Sign out
+                    </button>
+                  </>
+                ) : (
+                  <Button to="/login" size="sm" variant="ghost">
+                    Sign in
+                  </Button>
+                )}
+              </MobileGroup>
             </div>
           </nav>
         )}
