@@ -15,7 +15,11 @@ it covers only what an operator needs, not how the code works.
 
 It checks that the API process is up **and** that the database answers
 (`CanConnectAsync`, 3-second timeout). It returns no detail beyond that, and
-it is exempt from rate limiting, so polling it cannot throttle itself.
+it is exempt from rate limiting, so polling it cannot throttle itself. The
+verdict is cached for 10 seconds (5 when degraded) and concurrent polls share
+one database probe, so hammering the endpoint cannot drain the connection
+pool; the trade-off is that an outage or recovery can take up to ~10 seconds
+to show up here, which is nothing against a 1-minute poll interval.
 
 Point an uptime monitor (UptimeRobot, Better Stack, Azure availability test,
 …) at it:

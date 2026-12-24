@@ -177,6 +177,12 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
 
             // Singleton: the sliding window has to outlive a single request.
             services.AddSingleton<FeedbackRateLimiter>();
+
+            // Singleton: /health's cached verdict has to outlive a single
+            // request. Factory registration so DI unambiguously picks the
+            // scope-factory constructor over the test seam.
+            services.AddSingleton(sp => new CachedDatabaseHealthCheck(
+                sp.GetRequiredService<IServiceScopeFactory>()));
             services.AddScoped<IFeedbackService, FeedbackService>();
 
             return services;
