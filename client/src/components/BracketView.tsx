@@ -471,6 +471,9 @@ function BracketViewport({ rounds, focusIndex, children }: {
       onPointerUp={endPointer}
       onPointerCancel={endPointer}
       onKeyDown={(event) => {
+        // Only when the window itself has focus: arrows typed into a
+        // round-time input (or any control inside) belong to that control.
+        if (event.target !== event.currentTarget) return
         const step = 64
         const v = viewRef.current
         if (event.key === 'ArrowLeft') apply({ ...v, x: v.x + step })
