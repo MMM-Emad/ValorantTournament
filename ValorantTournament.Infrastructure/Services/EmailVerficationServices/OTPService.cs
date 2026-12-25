@@ -38,12 +38,6 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
             _cache = cache;
         }
 
-        public string GenerateAndStoreOtp(string email)
-        {
-            TryGenerateAndStoreOtp(email, out var otpCode);
-            return otpCode;
-        }
-
         public bool TryGenerateAndStoreOtp(string email, out string otpCode)
         {
             lock (_gate)

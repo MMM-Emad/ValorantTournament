@@ -2,9 +2,7 @@
 {
     public interface IOTPService
     {
-        string GenerateAndStoreOtp(string email);
-
-        // Same, but refused when this address was sent a code in the last
+        // Refused when this address was sent a code in the last
         // minute or five in the last hour. The existing code stays valid, so
         // a refused resend cannot burn the code the player is typing, and the
         // mail quota cannot be drained through one inbox.

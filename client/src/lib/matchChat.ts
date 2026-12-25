@@ -47,15 +47,28 @@ export async function connectMatchRoom(
       await join()
       handlers.onStatus?.('live')
     } catch (e) {
+      // Refused on rejoin means the room is no longer ours (admin removed,
+      // team taken out, session killed). Stop instead of holding an open
+      // socket that receives nothing and retries nothing.
       console.error('match room rejoin failed', e)
       handlers.onStatus?.('offline')
+      await connection.stop().catch(() => undefined)
     }
   })
   connection.onclose(() => handlers.onStatus?.('offline'))
 
   handlers.onStatus?.('connecting')
-  await connection.start()
-  await join()
+  try {
+    await connection.start()
+    await join()
+  } catch (e) {
+    // A refused join used to leak the open socket and leave the page stuck on
+    // "connecting" forever: nothing stopped the connection and no status ever
+    // reported the failure.
+    handlers.onStatus?.('offline')
+    await connection.stop().catch(() => undefined)
+    throw e
+  }
   handlers.onStatus?.('live')
 
   return connection

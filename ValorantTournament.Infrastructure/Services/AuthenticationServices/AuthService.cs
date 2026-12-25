@@ -621,7 +621,10 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 new Claim("username", user.UserName),
                 new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
                 new Claim(JwtRegisteredClaimNames.Email, user.Email),
-                new Claim("uid", user.Id)
+                new Claim("uid", user.Id),
+                // Lets the SignalR hub recognise a session minted before a
+                // password change rotated the stamp, and drop it.
+                new Claim("sst", user.SecurityStamp ?? string.Empty)
             }
             .Union(userClaims)
             .Union(roleClaims);

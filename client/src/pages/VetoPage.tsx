@@ -27,7 +27,7 @@ export default function VetoPage() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [loadError, setLoadError] = useState('')
-  const [live, setLive] = useState<MatchRoomStatus>('connecting')
+  const [live, setLive] = useState<MatchRoomStatus>('offline')
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true)
@@ -59,9 +59,17 @@ export default function VetoPage() {
     void load()
   }, [load])
 
-  // Live veto: the other captain's pick lands here without a refresh.
+  // Live veto: the other captain's pick lands here without a refresh. Only
+  // opened once the match is loaded and this user is actually in the room —
+  // a captain of one of the two teams, or an admin who runs it. Connecting
+  // first and being refused left the page claiming to connect forever.
+  const inRoom =
+    match !== null &&
+    (canManage(match.tournamentId) ||
+      (myTeamId !== null && (myTeamId === match.teamAId || myTeamId === match.teamBId)))
+
   useEffect(() => {
-    if (!userId) return
+    if (!userId || !inRoom) return
 
     let connection: { stop: () => Promise<void> } | null = null
     let cancelled = false
@@ -85,7 +93,7 @@ export default function VetoPage() {
       cancelled = true
       void connection?.stop()
     }
-  }, [matchId, userId, load])
+  }, [matchId, userId, load, inRoom])
 
   async function start() {
     setBusy(true)
