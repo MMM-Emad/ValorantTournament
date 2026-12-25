@@ -8,7 +8,7 @@ namespace ValorantTournament.Application.Interfaces.AuthenticationInterfaces
     public interface IAuthService
     {
         Task<RegisterResponseDTO> RegisterAsync(RegisterDTO registerDTO);
-        Task<LoginResponseDTO> LoginAsync(LoginDTO loginDto);
+        Task<LoginResponseDTO> LoginAsync(LoginDTO loginDto, string? clientIp, CancellationToken cancellationToken = default);
         Task<ForgotPasswordResponseDTO> ForgotPasswordAsync(ForgotPasswordDTO forgotPasswordDTO);
         Task<ResetPasswordResponseDTO> ResetPasswordAsync(ResetPasswordDTO resetPasswordDto);
         Task<AddAdminResponseDTO> AddAdminAsync(AddAdminDTO addAdminDTO);

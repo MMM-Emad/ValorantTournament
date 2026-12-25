@@ -32,9 +32,21 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         private readonly IEmailService _emailService;
         private readonly ILogger<AuthService> _logger;
 
-        // One gate per account, so password guesses against it are checked one at a
-        // time and the progressive delay below cannot be bypassed in parallel.
-        private static readonly ConcurrentDictionary<string, SemaphoreSlim> LoginGates = new();
+        // Progressive-delay state per (account, client IP) pair. It used to be one
+        // gate per account with the delay served inside it, which handed anyone who
+        // knew an email a lockout: a wrong guess every eight seconds kept the gate
+        // shut and the owner's correct password was rejected after a three-second
+        // wait — the exact denial of service disabling Identity lockout was meant
+        // to prevent, at 7.5 requests a minute, under the auth rate limit. Keyed by
+        // pair, an attacker's guesses only ever slow the attacker's own address.
+        private sealed class LoginAttemptState
+        {
+            public readonly SemaphoreSlim Gate = new(1, 1);
+            public int Failures;
+            public DateTime CooldownUntilUtc;
+        }
+
+        private static readonly ConcurrentDictionary<string, LoginAttemptState> LoginAttempts = new();
 
         public AuthService(UserManager<AppUser> userManager, RoleManager<IdentityRole> roleManager, AppDbContext context, IOptions<JWT> jwt, IOTPService oTPService, IEmailService emailService, ILogger<AuthService> logger)
         {
@@ -106,7 +118,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             };
         }
 
-        public async Task<LoginResponseDTO> LoginAsync(LoginDTO loginDto)
+        public async Task<LoginResponseDTO> LoginAsync(LoginDTO loginDto, string? clientIp, CancellationToken cancellationToken = default)
         {
             var loginResponse = new LoginResponseDTO();
             var user = await _userManager.FindByEmailAsync(loginDto.Email);
@@ -116,38 +128,66 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
             // No account lockout: anyone who knows an email could lock its owner out
             // for fifteen minutes with five guesses, timed for a veto or a match.
-            // Instead, guesses against one account are serialised and each wrong one
-            // answers slower than the last, while the correct password always goes
-            // straight through and resets the count.
-            var gate = LoginGates.GetOrAdd(user.Id, _ => new SemaphoreSlim(1, 1));
+            // Instead, wrong guesses from one address against one account answer
+            // slower and slower, while the owner signing in from anywhere else —
+            // and the correct password from the same address, once its own cooldown
+            // has passed — goes through and resets that pair's count.
+            var attemptKey = user.Id + "|" + (string.IsNullOrWhiteSpace(clientIp) ? "unknown" : clientIp);
+            var attempt = LoginAttempts.GetOrAdd(attemptKey, _ => new LoginAttemptState());
+            PruneLoginAttempts();
 
-            // The wait is bounded: the delay below is served inside the gate, so an
-            // unbounded queue would let parallel wrong guesses park the owner behind
-            // all of them — a longer lockout than the one this replaced. Giving up
-            // after three seconds caps the owner's wait, and the guesser still only
-            // gets one checked attempt per delay.
-            if (!await gate.WaitAsync(TimeSpan.FromSeconds(3)))
-                throw new UnauthorizedException("Email or Password is incorrect!");
-            try
+            while (true)
             {
-                if (!await _userManager.CheckPasswordAsync(user, loginDto.Password))
+                // The cooldown is waited out holding nothing. The gate below is held
+                // only for the password check itself, never across a delay.
+                var cooldown = attempt.CooldownUntilUtc - DateTime.UtcNow;
+                if (cooldown > TimeSpan.Zero)
+                    await Task.Delay(cooldown, cancellationToken);
+
+                await attempt.Gate.WaitAsync(cancellationToken);
+                bool gateHeld = true;
+                try
                 {
-                    user.AccessFailedCount++;
-                    await _userManager.UpdateAsync(user);
+                    // Another guess from this address may have failed while this one
+                    // waited for the gate and pushed the cooldown out; go back and
+                    // wait that out too, or parallel guesses would burst through
+                    // together the moment the first cooldown ended.
+                    if (attempt.CooldownUntilUtc > DateTime.UtcNow)
+                        continue;
 
-                    var delay = FailedLoginDelay(user.AccessFailedCount);
-                    if (delay > TimeSpan.Zero)
-                        await Task.Delay(delay);
+                    if (!await _userManager.CheckPasswordAsync(user, loginDto.Password))
+                    {
+                        attempt.Failures++;
+                        var delay = FailedLoginDelay(attempt.Failures);
+                        attempt.CooldownUntilUtc = DateTime.UtcNow + delay;
 
-                    throw new UnauthorizedException("Email or Password is incorrect!");
+                        // Release before delaying: the slow answer is for this
+                        // caller only, nobody else waits behind it.
+                        attempt.Gate.Release();
+                        gateHeld = false;
+                        if (delay > TimeSpan.Zero)
+                            await Task.Delay(delay, cancellationToken);
+
+                        throw new UnauthorizedException("Email or Password is incorrect!");
+                    }
+
+                    attempt.Failures = 0;
+                    attempt.CooldownUntilUtc = DateTime.MinValue;
+                    LoginAttempts.TryRemove(attemptKey, out _);
+
+                    if (user.AccessFailedCount > 0)
+                        await _userManager.ResetAccessFailedCountAsync(user);
+
+                    break;
                 }
-
-                if (user.AccessFailedCount > 0)
-                    await _userManager.ResetAccessFailedCountAsync(user);
-            }
-            finally
-            {
-                gate.Release();
+                finally
+                {
+                    // The wrong-password path releases early, before its delay, and
+                    // by the time it throws another attempt may hold the gate —
+                    // releasing on CurrentCount alone would release theirs.
+                    if (gateHeld)
+                        attempt.Gate.Release();
+                }
             }
 
             var role = await _userManager.GetRolesAsync(user);
@@ -413,6 +453,22 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         // The exponent is clamped, not the result: 1 << 31 is int.MinValue, so the
         // delay vanished at the 34th failure, and because C# masks the shift count
         // to five bits the whole curve restarted every 32 attempts.
+        // Pair entries are dropped on success; this only sweeps the ones an
+        // attacker spraying many addresses leaves behind, once there are enough
+        // of them to be worth a pass. An entry whose cooldown has passed and
+        // whose gate is free carries nothing worth keeping.
+        private static void PruneLoginAttempts()
+        {
+            if (LoginAttempts.Count < 10_000) return;
+
+            var now = DateTime.UtcNow;
+            foreach (var (key, state) in LoginAttempts)
+            {
+                if (state.CooldownUntilUtc <= now && state.Gate.CurrentCount == 1)
+                    LoginAttempts.TryRemove(key, out _);
+            }
+        }
+
         private static TimeSpan FailedLoginDelay(int failedCount)
         {
             if (failedCount <= 2)

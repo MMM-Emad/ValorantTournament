@@ -53,7 +53,13 @@ namespace ValorantTournament.API.Controllers
         {
             var response = new ApiResponse();
 
-            var result = await _authService.LoginAsync(loginDTO);
+            // The client IP scopes the progressive login delay, so guesses from one
+            // address can never slow the account owner down from another. Forwarded
+            // headers are already applied by the time this runs.
+            var result = await _authService.LoginAsync(
+                loginDTO,
+                HttpContext.Connection.RemoteIpAddress?.ToString(),
+                HttpContext.RequestAborted);
 
             if (!string.IsNullOrEmpty(result.RefreshToken))
             {

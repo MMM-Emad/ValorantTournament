@@ -185,6 +185,15 @@ not positive, and names the missing keys in the startup error.
    set to the production API URL (it is baked in at build time and defaults
    to `http://localhost:5002`).
 6. Smoke-test: `GET https://<api-host>/health` returns 200, the site loads,
-   login works, and a response header shows `X-Correlation-Id`.
+   login works, and a response header shows `X-Correlation-Id`. Then open a
+   deep link directly (e.g. `https://<client-host>/tournaments/<slug>`) and
+   refresh it: the client is a `BrowserRouter` SPA, so the host must rewrite
+   unknown paths to `index.html` or every shared link and refresh is a 404.
+   The repo carries the rewrite for the common hosts — `client/public/_redirects`
+   (Netlify / Cloudflare Pages), `client/vercel.json` (Vercel),
+   `client/public/staticwebapp.config.json` (Azure Static Web Apps) and
+   `client/public/web.config` (IIS / Azure App Service); each platform reads
+   only its own file, so they can all stay. On any other host, configure the
+   equivalent fallback before announcing the link.
 7. Confirm the uptime monitor and the backup task are still green after the
    deploy.
