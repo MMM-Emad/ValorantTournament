@@ -337,7 +337,7 @@ export default function VetoPage() {
                     <img
                       src={map.imageUrl}
                       alt=""
-                      className="absolute inset-0 h-full w-full object-cover opacity-45 transition-all duration-300 group-hover:scale-105 group-hover:opacity-65"
+                      className="absolute inset-0 h-full w-full scale-[1.02] object-cover opacity-45 transition-all duration-300 will-change-transform group-hover:scale-105 group-hover:opacity-65"
                     />
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/60 to-transparent" />

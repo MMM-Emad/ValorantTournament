@@ -88,6 +88,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Select(t => new { Tournament = t, TeamCount = t.Teams.Count })
                 .FirstOrDefaultAsync();
 
+            // Links built before a slug was available fall back to the
+            // numeric id (match/team pages do this), so accept that here
+            // instead of answering "not found" for a real tournament.
+            if (row is null && int.TryParse(clean, out var id))
+            {
+                row = await _context.Tournaments
+                    .AsNoTracking()
+                    .Where(t => t.Id == id)
+                    .Select(t => new { Tournament = t, TeamCount = t.Teams.Count })
+                    .FirstOrDefaultAsync();
+            }
+
             if (row is null)
                 return new TournamentResponseDTO { Message = "Tournament not found!" };
 

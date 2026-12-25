@@ -21,6 +21,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 Id = match.Id,
                 TournamentId = match.TournamentId,
                 TournamentName = match.Tournament?.Name ?? string.Empty,
+                TournamentSlug = match.Tournament?.Slug ?? string.Empty,
                 RoundId = match.RoundId,
                 RoundName = match.Round?.Name ?? string.Empty,
                 RoundNumber = match.Round?.RoundNumber ?? 0,

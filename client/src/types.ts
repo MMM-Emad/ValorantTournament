@@ -222,6 +222,7 @@ export type Match = {
   id: number
   tournamentId: number
   tournamentName: string
+  tournamentSlug: string
   roundId: number
   roundName: string
   roundNumber: number

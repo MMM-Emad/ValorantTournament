@@ -73,29 +73,36 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
       to={`/tournaments/${slug}`}
       className="panel group relative flex flex-col cut-tl-br border border-line transition-all duration-300 hover:-translate-y-1.5 hover:border-val-red/70 hover:drop-shadow-[0_22px_36px_rgba(255,70,85,0.16)] focus-visible:border-val-red"
     >
-      <div className="relative h-32 overflow-hidden">
-        {bannerUrl ? (
-          <>
-            <img
-              src={bannerUrl}
-              alt=""
-              loading="lazy"
-              className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-surface via-surface/35 to-ink-deep/70" />
-          </>
-        ) : (
-          <>
-            <div
-              className="absolute inset-0 transition-transform duration-500 group-hover:scale-105"
-              style={{
-                background: `radial-gradient(120% 140% at 15% 10%, hsl(${hue} 70% 42% / 0.55), transparent 60%), linear-gradient(135deg, #1c1c1c 0%, #0c0c0c 100%)`,
-              }}
-            />
-            <div className="absolute inset-0 grid-lines opacity-60" />
-            <div className="absolute inset-0 bg-gradient-to-t from-surface via-transparent to-transparent" />
-          </>
-        )}
+      {/* -mb-px overlaps the card body by a pixel: without it the seam
+          under the banner anti-aliases into a visible line while the card
+          lifts and the banner zooms on hover. The zoom lives on a wrapper
+          that bleeds past every edge and carries the gradient with the
+          image, so no layer edge ever sits inside the banner. */}
+      <div className="relative -mb-px h-32 overflow-hidden bg-surface">
+        <div className="absolute -inset-2 transition-transform duration-500 will-change-transform group-hover:scale-105">
+          {bannerUrl ? (
+            <>
+              <img
+                src={bannerUrl}
+                alt=""
+                loading="lazy"
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-surface via-surface/35 to-ink-deep/70" />
+            </>
+          ) : (
+            <>
+              <div
+                className="absolute inset-0"
+                style={{
+                  background: `radial-gradient(120% 140% at 15% 10%, hsl(${hue} 70% 42% / 0.55), transparent 60%), linear-gradient(135deg, #1c1c1c 0%, #0c0c0c 100%)`,
+                }}
+              />
+              <div className="absolute inset-0 grid-lines opacity-60" />
+              <div className="absolute inset-0 bg-gradient-to-t from-surface via-transparent to-transparent" />
+            </>
+          )}
+        </div>
 
         <div className="absolute left-4 top-4">
           <Chip tone={toneFor(status)}>{labelFor(status)}</Chip>

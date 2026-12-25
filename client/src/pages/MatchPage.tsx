@@ -213,16 +213,17 @@ export default function MatchPage() {
 
   // A main admin, or an admin of this match's tournament, keeps working.
   const isAdmin = canManage(match.tournamentId)
+  const tournamentPath = `/tournaments/${match.tournamentSlug || match.tournamentId}`
 
   if (match.isLocked && !isAdmin) {
     return (
       <div className="mx-auto max-w-4xl px-5 py-12">
         <Link
-          to="/tournaments"
+          to={tournamentPath}
           className="text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
         >
           <span className="mr-2 inline-block h-2 w-2 -translate-y-px rotate-45 border-b border-l border-current" aria-hidden />
-          Tournaments
+          {match.tournamentName || 'Tournament'}
         </Link>
 
         <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -249,11 +250,11 @@ export default function MatchPage() {
   return (
     <div className="mx-auto max-w-4xl px-5 py-12">
       <Link
-        to="/tournaments"
+        to={tournamentPath}
         className="text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
       >
         <span className="mr-2 inline-block h-2 w-2 -translate-y-px rotate-45 border-b border-l border-current" aria-hidden />
-        Tournaments
+        {match.tournamentName || 'Tournament'}
       </Link>
 
       <div className="mt-6 flex flex-wrap items-center gap-3">

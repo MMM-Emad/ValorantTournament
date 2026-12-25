@@ -20,6 +20,7 @@
         public int Id { get; set; }
         public int TournamentId { get; set; }
         public string TournamentName { get; set; } = null!;
+        public string TournamentSlug { get; set; } = string.Empty;
 
         public int RoundId { get; set; }
         public string RoundName { get; set; } = null!;
