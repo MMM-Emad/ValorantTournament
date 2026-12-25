@@ -421,6 +421,10 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.Property<int>("MatchId")
                         .HasColumnType("int");
 
+                    b.Property<string>("Note")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
                     b.Property<string>("ScreenshotUrl")
                         .HasMaxLength(300)
                         .HasColumnType("nvarchar(300)");

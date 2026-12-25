@@ -110,6 +110,7 @@
         public int? WinnerTeamId { get; set; }
         public string? ScreenshotUrl { get; set; }
         public string EnteredByAdminId { get; set; } = null!;
+        public string? Note { get; set; }
         public DateTime CreatedAt { get; set; }
     }
 }

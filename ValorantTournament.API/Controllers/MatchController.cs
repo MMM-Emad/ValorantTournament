@@ -83,6 +83,24 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        // A mistyped map score mid-series: only the latest entered map, only
+        // while the series is still open. A decided series goes through revert.
+        [RequireTournamentAdmin(TournamentScope.Match)]
+        [HttpDelete("{id:int}/maps/{mapNumber:int}/result")]
+        public async Task<IActionResult> RemoveLastMapResult(int id, int mapNumber)
+        {
+            var result = await _matchService.RemoveLastMapResultAsync(id, mapNumber, CurrentUserId!);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Map result removed");
+            return Ok(response);
+        }
+
         [RequireTournamentAdmin(TournamentScope.Match)]
         [HttpPost("{id:int}/forfeit")]
         public async Task<IActionResult> Forfeit(int id, [FromBody] ForfeitMatchDTO forfeitMatchDTO)

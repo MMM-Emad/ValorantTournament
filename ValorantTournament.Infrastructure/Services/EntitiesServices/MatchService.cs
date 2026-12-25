@@ -490,6 +490,80 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return await GetByIdAsync(matchId, true);
         }
 
+        // The mid-series correction: an admin who mistypes map 1 of a BO3 used
+        // to have no way back — entering again is refused, revert only takes a
+        // decided series, and the veto reset refuses while a score exists — so
+        // the only escape was fake scores to close the series, then revert,
+        // polluting the log. Only the latest entered map can come off, and only
+        // while the series is open, so this cannot rewrite a decided match or
+        // pull a map out from under later ones.
+        public async Task<MatchResponseDTO> RemoveLastMapResultAsync(int matchId, int mapNumber, string adminUserId)
+        {
+            var match = await _context.Matches
+                .Include(m => m.Maps)
+                .FirstOrDefaultAsync(m => m.Id == matchId);
+
+            if (match is null)
+                return new MatchResponseDTO { IsSuccess = false, Message = "Match not found." };
+
+            if (match.Status != MatchStatus.AwaitingResult)
+                return new MatchResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "Only a map in an open series can be removed. Revert a decided result instead."
+                };
+
+            var entered = match.Maps
+                .Where(m => m.TeamAScore is not null)
+                .OrderBy(m => m.MapNumber)
+                .ToList();
+            var last = entered.LastOrDefault();
+
+            if (last is null || last.MapNumber != mapNumber)
+                return new MatchResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = last is null
+                        ? "No map result has been entered yet."
+                        : $"Only the latest entered map (map {last.MapNumber}) can be removed."
+                };
+
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
+            var removed = $"{last.TeamAScore}-{last.TeamBScore}";
+            last.TeamAScore = null;
+            last.TeamBScore = null;
+            last.WinnerTeamId = null;
+            last.ResultEnteredByAdminId = null;
+            last.ResultEnteredAt = null;
+
+            // Same row touch as entering a result, so a concurrent entry and
+            // removal conflict instead of interleaving.
+            _context.Entry(match).Property(m => m.Status).IsModified = true;
+
+            var mapsA = match.Maps.Count(m => m.WinnerTeamId is not null && m.WinnerTeamId == match.TeamAId);
+            var mapsB = match.Maps.Count(m => m.WinnerTeamId is not null && m.WinnerTeamId == match.TeamBId);
+            _context.MatchResultLogs.Add(new MatchResultLog
+            {
+                MatchId = match.Id,
+                EnteredByAdminId = adminUserId,
+                TeamAScore = mapsA,
+                TeamBScore = mapsB,
+                WinnerTeamId = null,
+                Note = $"Map {mapNumber} result removed (was {removed}).",
+                CreatedAt = DateTime.UtcNow
+            });
+
+            await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
+
+            _logger.LogInformation(
+                "Admin {AdminId} removed the map {MapNumber} result ({Removed}) from match {MatchId}.",
+                adminUserId, mapNumber, removed, matchId);
+
+            return await GetByIdAsync(matchId, true);
+        }
+
         public async Task<MatchResultLogListResponseDTO> GetResultLogAsync(int matchId)
         {
             var exists = await _context.Matches.AnyAsync(m => m.Id == matchId);
@@ -509,6 +583,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     WinnerTeamId = l.WinnerTeamId,
                     ScreenshotUrl = l.ScreenshotUrl,
                     EnteredByAdminId = l.EnteredByAdminId,
+                    Note = l.Note,
                     CreatedAt = l.CreatedAt
                 })
                 .ToListAsync();

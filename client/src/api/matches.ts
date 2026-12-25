@@ -25,6 +25,13 @@ export async function enterMapResult(id: number, mapNumber: number, teamAScore: 
   return data
 }
 
+export async function removeLastMapResult(id: number, mapNumber: number) {
+  const { data } = await api.delete<ApiEnvelope<MatchResponse>>(
+    `/api/match/${id}/maps/${mapNumber}/result`,
+  )
+  return data
+}
+
 export async function forfeitMatch(id: number, winnerTeamId: number) {
   const { data } = await api.post<ApiEnvelope<MatchResponse>>(`/api/match/${id}/forfeit`, { winnerTeamId })
   return data

@@ -2,7 +2,14 @@
 import { Link, useParams } from 'react-router-dom'
 import { Button, Chip, Field, Panel, PanelSkeleton, SectionTitle, Skeleton, SkeletonRegion, matchStatusLabel } from '../components/ui'
 import MatchLock from '../components/MatchLock'
-import { getMatch, enterMapResult, forfeitMatch, revertResult, setMatchTime } from '../api/matches'
+import {
+  getMatch,
+  enterMapResult,
+  forfeitMatch,
+  removeLastMapResult,
+  revertResult,
+  setMatchTime,
+} from '../api/matches'
 import { isNotFound } from '../api/http'
 import { errorMessage } from '../lib/api'
 import { API_URL } from '../lib/api'
@@ -514,8 +521,37 @@ export default function MatchPage() {
                           {map.mapName}
                         </p>
                         {entered && (
-                          <span className="font-display text-sm tabular text-val-white/85">
-                            {map.teamAScore} - {map.teamBScore}
+                          <span className="flex items-center gap-3">
+                            <span className="font-display text-sm tabular text-val-white/85">
+                              {map.teamAScore} - {map.teamBScore}
+                            </span>
+                            {!played &&
+                              map.mapNumber ===
+                                Math.max(
+                                  ...match.maps
+                                    .filter((m) => m.teamAScore !== null)
+                                    .map((m) => m.mapNumber),
+                                ) && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={busy || match.resultLocked}
+                                  onClick={() => {
+                                    if (
+                                      window.confirm(
+                                        `Remove the map ${map.mapNumber} result (${map.teamAScore}-${map.teamBScore})? It can be entered again.`,
+                                      )
+                                    ) {
+                                      run(
+                                        () => removeLastMapResult(match.id, map.mapNumber),
+                                        `Map ${map.mapNumber} result removed.`,
+                                      )
+                                    }
+                                  }}
+                                >
+                                  Remove
+                                </Button>
+                              )}
                           </span>
                         )}
                       </div>

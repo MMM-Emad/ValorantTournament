@@ -25,6 +25,11 @@ namespace ValorantTournament.Domain.Entites
         [MaxLength(300)]
         public string? ScreenshotUrl { get; set; } = null!;
 
+        // Set on rows that are not a series result: a removed map score, with
+        // the score that was taken back, so the trail shows the correction.
+        [MaxLength(300)]
+        public string? Note { get; set; }
+
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }
 }
