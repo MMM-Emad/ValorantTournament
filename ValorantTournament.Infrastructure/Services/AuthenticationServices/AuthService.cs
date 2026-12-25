@@ -48,6 +48,26 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
         private static readonly ConcurrentDictionary<string, LoginAttemptState> LoginAttempts = new();
 
+        // Refresh-token rotation is serialised per account. Two tabs presenting
+        // the same cookie at once used to race on the user row: the loser's
+        // UpdateAsync failed with a concurrency error Identity reports as a
+        // failed IdentityResult instead of throwing, nobody checked it, and the
+        // tab was handed a cookie for a token that was never saved — a logout
+        // ten minutes later, mid-match. Inside the gate the second tab reloads,
+        // sees the token already rotated within the grace window, and its
+        // client's retry picks up the new cookie the first tab set.
+        private static readonly ConcurrentDictionary<string, SemaphoreSlim> RefreshGates = new();
+
+        // Identity reports concurrency failures through IdentityResult, not an
+        // exception, so every result that matters has to be checked or the
+        // caller carries on as if a write that never happened had succeeded.
+        private static void EnsureSucceeded(IdentityResult result, string action)
+        {
+            if (!result.Succeeded)
+                throw new ConflictException(
+                    $"Could not {action}: " + string.Join(", ", result.Errors.Select(e => e.Description)));
+        }
+
         public AuthService(UserManager<AppUser> userManager, RoleManager<IdentityRole> roleManager, AppDbContext context, IOptions<JWT> jwt, IOTPService oTPService, IEmailService emailService, ILogger<AuthService> logger)
         {
             _roleManager = roleManager;
@@ -94,7 +114,18 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 return new RegisterResponseDTO { Message = $"User creation failed! Errors: {errors}" };
             }
 
-            await _userManager.AddToRoleAsync(user, "Player");
+            var roleResult = await _userManager.AddToRoleAsync(user, "Player");
+            if (!roleResult.Succeeded)
+            {
+                // An account with no role can sign in and do nothing; do not leave
+                // one behind and call the registration a success.
+                await _userManager.DeleteAsync(user);
+                return new RegisterResponseDTO
+                {
+                    Message = "User creation failed! Errors: "
+                        + string.Join(", ", roleResult.Errors.Select(e => e.Description))
+                };
+            }
 
             await _context.SaveChangesAsync();
 
@@ -155,6 +186,14 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     if (attempt.CooldownUntilUtc > DateTime.UtcNow)
                         continue;
 
+                    // Reload inside the gate: the copy loaded before it can carry
+                    // a stale concurrency stamp if another tab refreshed or the
+                    // profile changed in between, and every write below would
+                    // then fail silently.
+                    _context.ChangeTracker.Clear();
+                    user = await _userManager.FindByEmailAsync(loginDto.Email)
+                        ?? throw new UnauthorizedException("Email or Password is incorrect!");
+
                     if (!await _userManager.CheckPasswordAsync(user, loginDto.Password))
                     {
                         attempt.Failures++;
@@ -176,7 +215,9 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     LoginAttempts.TryRemove(attemptKey, out _);
 
                     if (user.AccessFailedCount > 0)
-                        await _userManager.ResetAccessFailedCountAsync(user);
+                        EnsureSucceeded(
+                            await _userManager.ResetAccessFailedCountAsync(user),
+                            "reset the failed-login count");
 
                     break;
                 }
@@ -210,64 +251,105 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         public async Task<LoginResponseDTO> LoginWithRefreshTokenAsync(string token)
         {
             var loginResponse = new LoginResponseDTO();
-
             var tokenHash = HashToken(token);
-            var user = await _userManager.Users.SingleOrDefaultAsync(u => u.RefreshTokens.Any(rf => rf.Token == tokenHash));
 
-            if (user == null)
+            var userId = await _userManager.Users
+                .AsNoTracking()
+                .Where(u => u.RefreshTokens.Any(rf => rf.Token == tokenHash))
+                .Select(u => u.Id)
+                .SingleOrDefaultAsync();
+
+            if (userId is null)
             {
                 loginResponse.Message = "Invalid Refresh Token!";
                 return loginResponse;
             }
 
-            var refreshToken = user.RefreshTokens.Single(rt => rt.Token == tokenHash);
-
-            if (!refreshToken.IsActive)
+            var gate = RefreshGates.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync();
+            try
             {
-                // A revoked-but-unexpired token presented again means somebody kept a copy
-                // of a token that was already rotated away: the classic stolen-cookie
-                // signal. Kill every session the account has, not just this one. The short
-                // grace window covers two tabs refreshing with the same cookie at once.
-                if (refreshToken.RevokedOn is not null && !refreshToken.IsExpired &&
-                    refreshToken.RevokedOn < DateTime.UtcNow.AddSeconds(-30))
-                {
-                    foreach (var active in user.RefreshTokens.Where(t => t.IsActive))
-                        active.RevokedOn = DateTime.UtcNow;
+                // Reload inside the gate: whatever another tab rotated a moment
+                // ago has to be visible here, or this request writes over it.
+                _context.ChangeTracker.Clear();
+                var user = await _userManager.Users
+                    .SingleOrDefaultAsync(u => u.RefreshTokens.Any(rf => rf.Token == tokenHash));
 
-                    await _userManager.UpdateAsync(user);
-                    _logger.LogWarning("Refresh token reuse detected for user {UserId}; all sessions revoked.", user.Id);
+                if (user is null)
+                {
+                    loginResponse.Message = "Invalid Refresh Token!";
+                    return loginResponse;
                 }
 
-                loginResponse.Message = "Inactive Refresh Token!";
+                var refreshToken = user.RefreshTokens.Single(rt => rt.Token == tokenHash);
+
+                if (!refreshToken.IsActive)
+                {
+                    // A revoked-but-unexpired token presented again means somebody kept a copy
+                    // of a token that was already rotated away: the classic stolen-cookie
+                    // signal. Kill every session the account has, not just this one. The short
+                    // grace window covers two tabs refreshing with the same cookie at once.
+                    if (refreshToken.RevokedOn is not null && !refreshToken.IsExpired &&
+                        refreshToken.RevokedOn < DateTime.UtcNow.AddSeconds(-30))
+                    {
+                        foreach (var active in user.RefreshTokens.Where(t => t.IsActive))
+                            active.RevokedOn = DateTime.UtcNow;
+
+                        var revokeResult = await _userManager.UpdateAsync(user);
+                        if (revokeResult.Succeeded)
+                            _logger.LogWarning("Refresh token reuse detected for user {UserId}; all sessions revoked.", user.Id);
+                        else
+                            _logger.LogError(
+                                "Refresh token reuse detected for user {UserId} but revoking sessions failed: {Errors}",
+                                user.Id, string.Join(", ", revokeResult.Errors.Select(e => e.Description)));
+                    }
+
+                    loginResponse.Message = "Inactive Refresh Token!";
+                    return loginResponse;
+                }
+
+                // Revoke Current RefreshToken
+                refreshToken.RevokedOn = DateTime.UtcNow;
+
+                // Generate New RefreshToken and Append It to The User
+                var (plainToken, newRefreshToken) = GenerateRefreshToken();
+                user.RefreshTokens.Add(newRefreshToken);
+                PruneExpiredTokens(user);
+
+                // The new cookie is only worth handing out if the token behind it
+                // was actually saved. On failure answer 401 with no cookie: the
+                // client's retry presents the cookie the winning tab set.
+                var updateResult = await _userManager.UpdateAsync(user);
+                if (!updateResult.Succeeded)
+                {
+                    _logger.LogWarning(
+                        "Refresh rotation for user {UserId} lost a concurrency race: {Errors}",
+                        user.Id, string.Join(", ", updateResult.Errors.Select(e => e.Description)));
+                    loginResponse.Message = "Inactive Refresh Token!";
+                    return loginResponse;
+                }
+
+                // Create New JWT Token
+                var jwtToken = await CreateJwtToken(user);
+
+                loginResponse.Message = "Logged successfully!";
+                loginResponse.Id = user.Id;
+                loginResponse.Email = user.Email;
+                loginResponse.UserName = user.UserName;
+                loginResponse.IsAuthenticated = true;
+                loginResponse.Token = new JwtSecurityTokenHandler().WriteToken(jwtToken);
+                loginResponse.ExpiresOn = jwtToken.ValidTo;
+                var role = await _userManager.GetRolesAsync(user);
+                loginResponse.Role = role.FirstOrDefault();
+                loginResponse.RefreshToken = plainToken;
+                loginResponse.RefreshTokenExpiration = newRefreshToken.ExpiresOn;
+
                 return loginResponse;
             }
-
-            // Revoke Current RefreshToken
-            refreshToken.RevokedOn = DateTime.UtcNow;
-
-            // Generate New RefreshToken and Append It to The User
-            var (plainToken, newRefreshToken) = GenerateRefreshToken();
-            user.RefreshTokens.Add(newRefreshToken);
-            PruneExpiredTokens(user);
-            await _userManager.UpdateAsync(user);
-
-            // Create New JWT Token
-            var jwtToken = await CreateJwtToken(user);
-
-            // Initialize The LoginResponse and Return It
-            loginResponse.Message = "Logged successfully!";
-            loginResponse.Id = user.Id;
-            loginResponse.Email = user.Email;
-            loginResponse.UserName = user.UserName;
-            loginResponse.IsAuthenticated = true;
-            loginResponse.Token = new JwtSecurityTokenHandler().WriteToken(jwtToken);
-            loginResponse.ExpiresOn = jwtToken.ValidTo;
-            var role = await _userManager.GetRolesAsync(user);
-            loginResponse.Role = role.FirstOrDefault();
-            loginResponse.RefreshToken = plainToken;
-            loginResponse.RefreshTokenExpiration = newRefreshToken.ExpiresOn;
-
-            return loginResponse;
+            finally
+            {
+                gate.Release();
+            }
         }
 
         public async Task<ForgotPasswordResponseDTO> ForgotPasswordAsync(ForgotPasswordDTO forgotPasswordDTO)
@@ -356,7 +438,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             response.Message = "Password has been reset successfully. You can now log in.";
 
             user.Password = resetPasswordDto.NewPassword;
-            await _userManager.UpdateAsync(user);
+            EnsureSucceeded(await _userManager.UpdateAsync(user), "finish the password reset");
             await _context.SaveChangesAsync();
 
             return response;
@@ -417,7 +499,14 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 return response;
             }
 
-            await _userManager.AddToRoleAsync(user, "Admin");
+            var roleResult = await _userManager.AddToRoleAsync(user, "Admin");
+            if (!roleResult.Succeeded)
+            {
+                await _userManager.DeleteAsync(user);
+                response.Message = "Admin creation failed! Errors: "
+                    + string.Join(", ", roleResult.Errors.Select(e => e.Description));
+                return response;
+            }
 
             response.IsSuccess = true;
             response.Message = "Admin created successfully!";
@@ -427,24 +516,53 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         public async Task<bool> RevokeTokenAsync(string token)
         {
             var tokenHash = HashToken(token);
-            var user = await _userManager.Users.SingleOrDefaultAsync(u => u.RefreshTokens.Any(rf => rf.Token == tokenHash));
+            var userId = await _userManager.Users
+                .AsNoTracking()
+                .Where(u => u.RefreshTokens.Any(rf => rf.Token == tokenHash))
+                .Select(u => u.Id)
+                .SingleOrDefaultAsync();
 
-            if (user == null)
+            if (userId is null)
                 return false;
 
-            var refreshToken = user.RefreshTokens.Single(rt => rt.Token == tokenHash);
+            // Same gate as rotation, so a logout racing a refresh cannot leave
+            // the refreshed token alive behind it.
+            var gate = RefreshGates.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync();
+            try
+            {
+                _context.ChangeTracker.Clear();
+                var user = await _userManager.Users
+                    .SingleOrDefaultAsync(u => u.RefreshTokens.Any(rf => rf.Token == tokenHash));
 
-            if (!refreshToken.IsActive)
-                return false;
+                if (user is null)
+                    return false;
 
-            // Removed, not revoked, for the same reason as the reset path: the
-            // cookie coming back later must not read as theft and kill the
-            // account's other sessions.
-            user.RefreshTokens.Remove(refreshToken);
-            await _userManager.UpdateAsync(user);
-            await _context.SaveChangesAsync();
+                var refreshToken = user.RefreshTokens.Single(rt => rt.Token == tokenHash);
 
-            return true;
+                if (!refreshToken.IsActive)
+                    return false;
+
+                // Removed, not revoked, for the same reason as the reset path: the
+                // cookie coming back later must not read as theft and kill the
+                // account's other sessions.
+                user.RefreshTokens.Remove(refreshToken);
+                var result = await _userManager.UpdateAsync(user);
+                if (!result.Succeeded)
+                {
+                    _logger.LogWarning(
+                        "Revoking a refresh token for user {UserId} failed: {Errors}",
+                        user.Id, string.Join(", ", result.Errors.Select(e => e.Description)));
+                    return false;
+                }
+
+                await _context.SaveChangesAsync();
+                return true;
+            }
+            finally
+            {
+                gate.Release();
+            }
         }
 
         // Two free typos, then 1s, 2s, 4s, capped at 8s: a serialised guesser gets
@@ -564,7 +682,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             var (plainToken, newRefreshToken) = GenerateRefreshToken();
             user.RefreshTokens.Add(newRefreshToken);
             PruneExpiredTokens(user);
-            await _userManager.UpdateAsync(user);
+            EnsureSucceeded(await _userManager.UpdateAsync(user), "save the new session");
 
             return (new JwtSecurityTokenHandler().WriteToken(jwtSecurityToken), jwtSecurityToken.ValidTo, plainToken, newRefreshToken.ExpiresOn);
         }

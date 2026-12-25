@@ -90,7 +90,9 @@ export async function addAdmin(payload: AddAdminRequest): Promise<OtpResult> {
 
 export async function logout() {
   try {
-    await api.post('/api/auth/revoke-token')
+    await api.post('/api/auth/revoke-token', null, {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    })
   } catch {
     // the cookie may already be gone; clearing the local session is what matters
   }

@@ -35,7 +35,9 @@ async function requestRefresh(): Promise<string | null> {
     const { data } = await axios.post(
       `${API_URL}/api/auth/refresh-token`,
       {},
-      { withCredentials: true },
+      // The server requires this header on the cookie-only endpoints: a plain
+      // cross-site form cannot send it, which is what stops logout CSRF.
+      { withCredentials: true, headers: { 'X-Requested-With': 'XMLHttpRequest' } },
     )
     const token = data?.data?.token as string | undefined
     if (!token) return null

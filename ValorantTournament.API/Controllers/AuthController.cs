@@ -18,10 +18,31 @@ namespace ValorantTournament.API.Controllers
     public class AuthController : ControllerBase
     {
         private readonly IAuthService _authService;
-        public AuthController(IAuthService authService)
+        private readonly SameSiteMode _cookieSameSite;
+
+        public AuthController(IAuthService authService, IConfiguration configuration)
         {
             _authService = authService;
+
+            // SameSite=None is what a cross-site deployment needs, and it is also
+            // what Safari and Brave treat as a third-party cookie and drop, which
+            // signs those players out on every reload. Host the client and API
+            // under one registrable domain (clutched.gg + api.clutched.gg, or a
+            // reverse proxy) and set Auth:CookieSameSite=Lax; until then None is
+            // the only setting that works cross-site at all.
+            _cookieSameSite = Enum.TryParse<SameSiteMode>(
+                    configuration["Auth:CookieSameSite"], ignoreCase: true, out var mode)
+                ? mode
+                : SameSiteMode.None;
         }
+
+        // The cookie-only endpoints take no body and no bearer token, so without
+        // this any site could form-POST a logout (or burn a refresh rotation) in
+        // a signed-in player's browser. A custom header cannot be sent by a
+        // plain form, and sending one cross-origin needs a CORS preflight this
+        // API only grants to the real client origin.
+        private bool HasClientHeader() =>
+            Request.Headers.ContainsKey("X-Requested-With");
 
         [EnableRateLimiting(RateLimitPolicies.Auth)]
         [HttpPost("register")]
@@ -75,6 +96,13 @@ namespace ValorantTournament.API.Controllers
         {
             var response = new ApiResponse();
 
+            if (!HasClientHeader())
+            {
+                response = ApiResponse.Unauthorized(
+                    new List<string> { "Missing client header." }, HttpStatusCode.Unauthorized);
+                return Unauthorized(response);
+            }
+
             var token = Request.Cookies["refreshToken"];
 
             if (string.IsNullOrEmpty(token))
@@ -102,33 +130,23 @@ namespace ValorantTournament.API.Controllers
         [HttpPost("revoke-token")]
         public async Task<IActionResult> RevokeToken()
         {
-            var response = new ApiResponse();
+            if (!HasClientHeader())
+            {
+                var rejected = ApiResponse.Unauthorized(
+                    new List<string> { "Missing client header." }, HttpStatusCode.Unauthorized);
+                return Unauthorized(rejected);
+            }
+
             var token = Request.Cookies["refreshToken"];
+            if (!string.IsNullOrEmpty(token))
+                await _authService.RevokeTokenAsync(token);
 
-            if (string.IsNullOrEmpty(token))
-            {
-                response = ApiResponse.BadRequest(new List<string> { "No Refresh Token Provided" }, HttpStatusCode.BadRequest);
-                return BadRequest(response);
-            }
+            // Always clear the cookie, even when the token behind it was already
+            // expired or unknown: answering 400 first left the dead cookie in the
+            // browser to be presented again on every visit. Logout is idempotent.
+            Response.Cookies.Delete("refreshToken", CookieOptions());
 
-            var result = await _authService.RevokeTokenAsync(token);
-
-            if (!result)
-            {
-                response = ApiResponse.BadRequest(new List<string> { "Token Revocation Failed" }, HttpStatusCode.BadRequest);
-                return BadRequest(response);
-            }
-
-            Response.Cookies.Delete("refreshToken",
-                new CookieOptions
-                {
-                    HttpOnly = true,
-                    Secure = true,
-                    SameSite = SameSiteMode.None,
-                    Path = "/"
-                });
-
-            response = ApiResponse.Success(null, "Token Revoked Successfully", HttpStatusCode.OK);
+            var response = ApiResponse.Success(null, "Token Revoked Successfully", HttpStatusCode.OK);
             return Ok(response);
         }
 
@@ -179,16 +197,18 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        private CookieOptions CookieOptions() => new()
+        {
+            HttpOnly = true,
+            SameSite = _cookieSameSite,
+            Path = "/",
+            Secure = true,
+        };
+
         private void SetRefreshTokenInCookie(string refreshToken, DateTime expires)
         {
-            var cookieOptions = new CookieOptions
-            {
-                HttpOnly = true,
-                SameSite = SameSiteMode.None,
-                Path = "/",
-                Secure = true,
-                Expires = new DateTimeOffset(expires)
-            };
+            var cookieOptions = CookieOptions();
+            cookieOptions.Expires = new DateTimeOffset(expires);
             Response.Cookies.Append("refreshToken", refreshToken, cookieOptions);
         }
     }

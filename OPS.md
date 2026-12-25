@@ -156,6 +156,7 @@ variables, `:` becomes `__` (e.g. `JWT__Key`, `Cors__AllowedOrigins__0`).
 | `JWT:Audience` | Token audience, validated on every request |
 | `JWT:DurationInMinutes` | Access-token lifetime; must be a positive number |
 | `Cors:AllowedOrigins` | Array of exact client origins (scheme + host, no trailing slash). Unset falls back to localhost:5173 — wrong in production |
+| `Auth:CookieSameSite` | `None` (default, cross-site client/API) or `Lax`. Set `Lax` once client and API share one registrable domain — see the deploy checklist |
 | `BrevoSettings:ApiKey` | Brevo transactional email (OTP codes) |
 | `BrevoSettings:SenderEmail` | From address for OTP email |
 | `BrevoSettings:SenderName` | From name for OTP email |
@@ -184,6 +185,12 @@ not positive, and names the missing keys in the startup error.
 5. Deploy API and client; confirm the client was built with `VITE_API_URL`
    set to the production API URL (it is baked in at build time and defaults
    to `http://localhost:5002`).
+   Host them under one registrable domain if at all possible
+   (`clutched.gg` + `api.clutched.gg`, or a reverse proxy for `/api` and
+   `/hubs`): on unrelated domains the refresh cookie needs `SameSite=None`,
+   which Safari (every iOS browser) and Brave treat as a third-party cookie
+   and drop, signing those players out on every reload. Same-site hosting
+   plus `Auth:CookieSameSite=Lax` removes that whole class of logout.
 6. Smoke-test: `GET https://<api-host>/health` returns 200, the site loads,
    login works, and a response header shows `X-Correlation-Id`. Then open a
    deep link directly (e.g. `https://<client-host>/tournaments/<slug>`) and
