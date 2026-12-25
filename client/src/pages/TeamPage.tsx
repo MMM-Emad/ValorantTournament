@@ -294,7 +294,10 @@ export default function TeamPage() {
                       <span className="text-[12px] uppercase tracking-[0.2em] text-val-muted">
                         {player.role}
                       </span>
-                      {isCaptain && player.userId !== user?.id && (
+                      {isCaptain &&
+                        team.status !== 'Withdrawn' &&
+                        team.tournamentStatus !== 'Finished' &&
+                        player.userId !== user?.id && (
                         <button
                           className="text-[12px] uppercase tracking-[0.2em] text-val-muted hover:text-val-white hover:underline"
                           disabled={busy}

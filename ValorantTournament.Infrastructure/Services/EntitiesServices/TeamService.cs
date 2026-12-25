@@ -783,6 +783,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.Members.All(m => m.UserId != dto.NewCaptainUserId))
                 return new TeamResponseDTO { Message = "The new captain has to be on the team!" };
 
+            // CaptainUserId is the authority every permission checks; the
+            // member rows carry the same fact for display, so both move.
+            foreach (var member in team.Members)
+                member.Role = member.UserId == dto.NewCaptainUserId
+                    ? TeamMemberRole.Captain
+                    : TeamMemberRole.Player;
             team.CaptainUserId = dto.NewCaptainUserId;
             await _context.SaveChangesAsync();
 
@@ -1147,8 +1153,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             InviteSlotsLeft = Math.Max(0, MaxTeamSize - team.Members.Count
                 - team.Invites.Count(i => i.Status == InviteStatus.Pending && i.ExpiresAt > DateTime.UtcNow)),
             CreatedAt = team.CreatedAt,
+            // The role is derived from CaptainUserId, the one authority:
+            // a stored Role that disagrees (a transfer before this was
+            // kept in step) must not put the badge on the wrong player.
             Members = team.Members
-                .OrderBy(m => m.Role)
+                .OrderBy(m => m.UserId == team.CaptainUserId ? 0 : 1)
                 .ThenBy(m => m.JoinedAt)
                 .Select(m =>
                 {
@@ -1165,7 +1174,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         UserName = user?.UserName ?? string.Empty,
                         RiotId = showIdentifiers ? (user?.RiotId ?? string.Empty) : string.Empty,
                         DiscordId = showIdentifiers ? (user?.DiscordId ?? string.Empty) : string.Empty,
-                        Role = m.Role.ToString(),
+                        Role = m.UserId == team.CaptainUserId
+                            ? nameof(TeamMemberRole.Captain)
+                            : nameof(TeamMemberRole.Player),
                         JoinedAt = m.JoinedAt
                     };
                 })

@@ -754,22 +754,24 @@ export default function TournamentDetailPage() {
                         >
                           Disqualify
                         </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={busy}
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                `Delete ${team.name} completely? Only possible before the bracket is drawn.`,
-                              )
-                            ) {
-                              void adminTeamAction(() => deleteTeam(team.id), 'Team deleted.')
-                            }
-                          }}
-                        >
-                          Delete team
-                        </Button>
+                        {!tournament.bracketGeneratedAt && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Delete ${team.name} completely? Only possible before the bracket is drawn.`,
+                                )
+                              ) {
+                                void adminTeamAction(() => deleteTeam(team.id), 'Team deleted.')
+                              }
+                            }}
+                          >
+                            Delete team
+                          </Button>
+                        )}
                       </div>
                     )}
                     <ul className="mt-4 space-y-1.5 border-t border-line-soft pt-3 text-xs text-val-white/55">
