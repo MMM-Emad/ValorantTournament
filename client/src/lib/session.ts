@@ -38,6 +38,24 @@ function read(): AuthUser | null {
 // changes, which is what useSyncExternalStore requires of a snapshot.
 let current: AuthUser | null = read()
 const listeners = new Set<() => void>()
+const identityListeners = new Set<() => void>()
+
+// Fired when the signed-in account itself changes (sign in, sign out, or
+// another tab doing either): cached data belongs to the previous account.
+export function onIdentityChange(listener: () => void) {
+  identityListeners.add(listener)
+  return () => {
+    identityListeners.delete(listener)
+  }
+}
+
+function identityChanged(previousId: string | undefined) {
+  if (previousId === current?.id) return
+  // The in-memory token belongs to the previous account; never send it as
+  // the new one. The next call refreshes from the shared cookie instead.
+  tokenStore.clear()
+  for (const listener of identityListeners) listener()
+}
 
 function emit() {
   for (const listener of listeners) listener()
@@ -52,8 +70,11 @@ function subscribe(listener: () => void) {
 
 // Another tab signing in or out writes the same keys; follow it here too.
 window.addEventListener('storage', (event) => {
-  if (event.key !== USER_KEY) return
+  // key === null is a full clear from another tab.
+  if (event.key !== null && event.key !== USER_KEY) return
+  const previousId = current?.id
   current = read()
+  identityChanged(previousId)
   emit()
 })
 
@@ -65,8 +86,12 @@ export const session = {
     return current
   },
   set(user: AuthUser) {
+    const previousId = current?.id
     current = user
     tokenStore.set(user.token)
+    if (previousId !== user.id) {
+      for (const listener of identityListeners) listener()
+    }
     localStorage.setItem(USER_KEY, JSON.stringify({ ...user, token: '' }))
     emit()
   },
@@ -88,9 +113,13 @@ export const session = {
     }
   },
   clear() {
+    const previousId = current?.id
     current = null
     localStorage.removeItem(USER_KEY)
     tokenStore.clear()
+    if (previousId) {
+      for (const listener of identityListeners) listener()
+    }
     emit()
   },
   isAdmin(): boolean {

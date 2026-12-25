@@ -8,15 +8,35 @@ export const api = axios.create({
   withCredentials: true,
 })
 
+// Auth endpoints that must not trigger a refresh: they are how a session
+// starts or ends. add-admin is deliberately NOT here: it is an authorized
+// admin call that happens to live under /api/auth/, and skipping it meant
+// a ten-minute-old token failed with no refresh.
+const noRefreshPaths = [
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/refresh-token',
+  '/api/auth/revoke-token',
+  '/api/auth/forgot-password',
+  '/api/auth/reset-password',
+]
+
+function skipsRefresh(url: string) {
+  return noRefreshPaths.some((path) => url.includes(path))
+}
+
 api.interceptors.request.use(async (config) => {
   let token = tokenStore.get()
   // After a reload the profile is restored but the access token is not: it is
   // memory-only now. Exchange the refresh cookie before the first signed-in
   // call instead of sending it bare and eating a 401.
-  if (!token && session.get() && !String(config.url ?? '').includes('/api/auth/')) {
+  if (!token && session.get() && !skipsRefresh(String(config.url ?? ''))) {
     token = await refreshAccessToken()
   }
-  if (token) {
+  // Never attach a token when nobody is signed in: after another tab signs
+  // out or switches account the memory token is cleared, and this guard is
+  // the second lock on that door.
+  if (token && session.get()) {
     config.headers.Authorization = `Bearer ${token}`
   }
   return config
@@ -30,6 +50,11 @@ type RetryableConfig = { _retry?: boolean } & Record<string, unknown>
 // came back inactive and the session was torn down under a signed-in user.
 let refreshInFlight: Promise<string | null> | null = null
 
+// Why the last refresh failed: 'ended' is the server refusing the cookie
+// (400/401, the session is really over); 'transient' is network trouble,
+// 429 or 5xx, where signing the player out would punish a blip.
+let lastRefreshFailure: 'ended' | 'transient' | null = null
+
 async function requestRefresh(): Promise<string | null> {
   try {
     const { data } = await axios.post(
@@ -40,10 +65,16 @@ async function requestRefresh(): Promise<string | null> {
       { withCredentials: true, headers: { 'X-Requested-With': 'XMLHttpRequest' } },
     )
     const token = data?.data?.token as string | undefined
-    if (!token) return null
+    if (!token) {
+      lastRefreshFailure = 'ended'
+      return null
+    }
+    lastRefreshFailure = null
     session.updateToken(token)
     return token
-  } catch {
+  } catch (error) {
+    const status = axios.isAxiosError(error) ? error.response?.status : undefined
+    lastRefreshFailure = status === 400 || status === 401 ? 'ended' : 'transient'
     return null
   }
 }
@@ -71,7 +102,7 @@ api.interceptors.response.use(
   async (error) => {
     const original = error.config as RetryableConfig | undefined
     const url = String(original?.url ?? '')
-    const isAuthCall = url.includes('/api/auth/')
+    const isAuthCall = skipsRefresh(url)
 
     // One silent refresh with the HttpOnly cookie before giving up on the session.
     if (error.response?.status === 401 && original && !original._retry && !isAuthCall) {
@@ -84,10 +115,18 @@ api.interceptors.response.use(
       }
     }
 
-    // The session is over only when a signed-in call still 401s after the refresh.
-    // A guest hitting a protected endpoint, or a failed sign-in attempt, is not a
-    // session ending and must not bounce the page to /login.
-    if (error.response?.status === 401 && !isAuthCall && session.get()) {
+    // The session is over only when a signed-in call still 401s after the
+    // refresh AND the refresh itself was refused. A network blip, a 429 or
+    // a recycling server during refresh leaves the session standing; the
+    // call simply fails and the next one retries. A guest hitting a
+    // protected endpoint, or a failed sign-in attempt, is not a session
+    // ending and must not bounce the page to /login.
+    if (
+      error.response?.status === 401 &&
+      !isAuthCall &&
+      session.get() &&
+      lastRefreshFailure === 'ended'
+    ) {
       session.clear()
       if (!window.location.pathname.startsWith('/login')) {
         const from = window.location.pathname + window.location.search

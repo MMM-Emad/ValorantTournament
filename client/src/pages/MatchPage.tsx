@@ -333,11 +333,19 @@ export default function MatchPage() {
                     </span>
                   )}
                   <span className="text-[12px] uppercase text-val-muted">
-                    {map.sidePickedByTeamId === match.teamAId
-                      ? `${match.teamAName} picks side`
-                      : map.sidePickedByTeamId === match.teamBId
-                        ? `${match.teamBName} picks side`
-                        : 'Side to be picked'}
+                    {map.pickedSide
+                      ? `${map.pickedSide} - ${
+                          map.sidePickedByTeamId === match.teamAId
+                            ? match.teamAName
+                            : map.sidePickedByTeamId === match.teamBId
+                              ? match.teamBName
+                              : 'picked'
+                        }`
+                      : map.sidePickedByTeamId === match.teamAId
+                        ? `${match.teamAName} picks side`
+                        : map.sidePickedByTeamId === match.teamBId
+                          ? `${match.teamBName} picks side`
+                          : 'Side to be picked'}
                   </span>
                 </div>
               </Panel>
