@@ -305,8 +305,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (inBracket)
                 return new TeamResponseDTO { Message = "This team is in the bracket, so it cannot be deleted. Withdraw it instead." };
 
-            // Once the tournament is running the roster is frozen, for the admin too.
-            if (!IsRegistrationOpen(team.Tournament))
+            // The roster freezes for the captain once registration closes. An
+            // admin may still remove a team outright until the draw exists —
+            // a fake or ineligible team found after the close must not be
+            // forced into the bracket — but once drawn, withdrawal is the
+            // only way out so the bracket stays consistent.
+            if (!IsRegistrationOpen(team.Tournament)
+                && !(canManage && team.Tournament.BracketGeneratedAt is null))
                 return new TeamResponseDTO { Message = RosterLockedMessage };
 
             _context.Teams.Remove(team);
@@ -687,6 +692,31 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.Status != TeamStatus.WithdrawalRequested)
                 return new TeamResponseDTO { Message = "This team has no withdrawal waiting." };
 
+            return await WithdrawTeamAsync(team, adminUserId, forced: false);
+        }
+
+        // Disqualify: the admin removes a team without waiting for its
+        // captain to ask — a cheating or vanished team mid-tournament used
+        // to mean a manual forfeit in every match it reached, upper and
+        // lower. Same mechanics as an approved withdrawal from here.
+        public async Task<TeamResponseDTO> ForceWithdrawAsync(int teamId, string adminUserId)
+        {
+            var team = await LoadTeamAsync(teamId);
+
+            if (team is null)
+                return new TeamResponseDTO { Message = "Team not found!" };
+
+            if (team.Status == TeamStatus.Withdrawn)
+                return new TeamResponseDTO { Message = "This team has already withdrawn." };
+
+            if (team.Tournament.Status == TournamentStatus.Finished)
+                return new TeamResponseDTO { Message = "This tournament is already finished." };
+
+            return await WithdrawTeamAsync(team, adminUserId, forced: true);
+        }
+
+        private async Task<TeamResponseDTO> WithdrawTeamAsync(Team team, string adminUserId, bool forced)
+        {
             // The status, the approval row and the bracket recompute are one change: a failure
             // between them left a team marked Withdrawn with its open matches never forfeited.
             await using var transaction = await _context.Database.BeginTransactionAsync();
@@ -712,14 +742,56 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await transaction.CommitAsync();
 
             var users = await LoadUsersAsync(new List<Team> { team });
+            var verb = forced ? "Team disqualified." : "Withdrawal approved.";
 
             return new TeamResponseDTO
             {
                 IsSuccess = true,
                 Message = published
-                    ? "Withdrawal approved. The team is out and its open matches are forfeits."
-                    : "Withdrawal approved. The team is out; redraw the bracket without it, " +
+                    ? verb + " The team is out and its open matches are forfeits."
+                    : verb + " The team is out; redraw the bracket without it, " +
                       "or publish and its matches become forfeits.",
+                Team = ToDTO(team, users)
+            };
+        }
+
+        // Handing the team over: only the captain can act in the veto and the
+        // match chat, so a captain who cannot play used to lock the whole
+        // roster out. The captain may hand over, and an admin may move it
+        // when the captain is the one who vanished. Any time before the
+        // tournament ends — mid-tournament is exactly when it is needed.
+        public async Task<TeamResponseDTO> TransferCaptainAsync(
+            int teamId, TransferCaptainDTO dto, string actorUserId, bool canManage)
+        {
+            var team = await LoadTeamAsync(teamId);
+
+            if (team is null)
+                return new TeamResponseDTO { Message = "Team not found!" };
+
+            if (!canManage && team.CaptainUserId != actorUserId)
+                return new TeamResponseDTO { Message = "Only the captain or an admin can hand over the team!" };
+
+            if (team.Status == TeamStatus.Withdrawn)
+                return new TeamResponseDTO { Message = "This team has withdrawn from the tournament!" };
+
+            if (team.Tournament.Status == TournamentStatus.Finished)
+                return new TeamResponseDTO { Message = "This tournament is already finished." };
+
+            if (dto.NewCaptainUserId == team.CaptainUserId)
+                return new TeamResponseDTO { Message = "That player is already the captain!" };
+
+            if (team.Members.All(m => m.UserId != dto.NewCaptainUserId))
+                return new TeamResponseDTO { Message = "The new captain has to be on the team!" };
+
+            team.CaptainUserId = dto.NewCaptainUserId;
+            await _context.SaveChangesAsync();
+
+            var users = await LoadUsersAsync(new List<Team> { team });
+
+            return new TeamResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Captaincy handed over.",
                 Team = ToDTO(team, users)
             };
         }

@@ -21,6 +21,12 @@ namespace ValorantTournament.Application.DTOs.TeamDTOs
 
     // The code a player types on My team. Spaces and dashes are stripped and case
     // is ignored, because a code gets read out loud and typed by hand.
+    public class TransferCaptainDTO
+    {
+        [Required, MaxLength(450)]
+        public string NewCaptainUserId { get; set; } = null!;
+    }
+
     public class JoinTeamByCodeDTO
     {
         [Required, MaxLength(20)]

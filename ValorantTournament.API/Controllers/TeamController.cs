@@ -396,6 +396,54 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        // Disqualify: no captain request needed. Same admin scope as
+        // approving a withdrawal.
+        [RequireTournamentAdmin(TournamentScope.Team)]
+        [HttpPost("{id:int}/disqualify")]
+        public async Task<IActionResult> Disqualify(int id)
+        {
+            var result = await _teamService.ForceWithdrawAsync(id, CurrentUserId!);
+
+            if (!result.IsSuccess)
+            {
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Team disqualified");
+            return Ok(response);
+        }
+
+        // The captain hands over, or an admin moves captaincy when the
+        // captain vanished. The service checks which of the two this is.
+        [Authorize]
+        [HttpPost("{id:int}/captain")]
+        public async Task<IActionResult> TransferCaptain(int id, [FromBody] TransferCaptainDTO dto)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+                return Unauthorized(ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." }));
+
+            var canManage = await _tournamentAdmins.CanManageTeamAsync(id, userId);
+            var result = await _teamService.TransferCaptainAsync(id, dto, userId, canManage);
+
+            if (!result.IsSuccess)
+            {
+                if (result.Message == "Team not found!")
+                {
+                    var notFound = ApiResponse.NotFound(result.Message);
+                    return NotFound(notFound);
+                }
+
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Captaincy handed over");
+            return Ok(response);
+        }
+
         [Authorize]
         [EnableRateLimiting(RateLimitPolicies.TeamWrite)]
         [HttpPost("join")]

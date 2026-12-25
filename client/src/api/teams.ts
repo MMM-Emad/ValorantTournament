@@ -90,3 +90,11 @@ export async function approveWithdrawal(teamId: number) {
 export async function rejectWithdrawal(teamId: number) {
   return post<TeamResult>(`/api/team/${teamId}/withdraw/reject`)
 }
+
+export async function disqualifyTeam(teamId: number) {
+  return post<TeamResult>(`/api/team/${teamId}/disqualify`)
+}
+
+export async function transferCaptain(teamId: number, newCaptainUserId: string) {
+  return post<TeamResult>(`/api/team/${teamId}/captain`, { newCaptainUserId })
+}

@@ -14,6 +14,7 @@ import {
   withdrawTeam,
   listMyTeams,
   removeMember,
+  transferCaptain,
 } from '../api/teams'
 import { session, useSession } from '../lib/session'
 import { toast } from '../lib/toast'
@@ -293,6 +294,26 @@ export default function TeamPage() {
                       <span className="text-[12px] uppercase tracking-[0.2em] text-val-muted">
                         {player.role}
                       </span>
+                      {isCaptain && player.userId !== user?.id && (
+                        <button
+                          className="text-[12px] uppercase tracking-[0.2em] text-val-muted hover:text-val-white hover:underline"
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Make ${player.userName} the captain? Only the captain can act in the veto and match chat.`,
+                              )
+                            ) {
+                              run(
+                                () => transferCaptain(team.id, player.userId),
+                                'Captaincy handed over.',
+                              )
+                            }
+                          }}
+                        >
+                          Make captain
+                        </button>
+                      )}
                       {isCaptain && rosterOpen && player.userId !== user?.id && (
                         <button
                           className="text-[12px] uppercase tracking-[0.2em] text-val-red hover:underline"

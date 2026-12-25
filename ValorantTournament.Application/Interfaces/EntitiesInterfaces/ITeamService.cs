@@ -31,6 +31,8 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
 
         Task<TeamResponseDTO> RequestWithdrawalAsync(int teamId, string userId);
         Task<TeamResponseDTO> ApproveWithdrawalAsync(int teamId, string adminUserId);
+        Task<TeamResponseDTO> ForceWithdrawAsync(int teamId, string adminUserId);
+        Task<TeamResponseDTO> TransferCaptainAsync(int teamId, TransferCaptainDTO dto, string actorUserId, bool canManage);
         Task<TeamResponseDTO> RejectWithdrawalAsync(int teamId, string adminUserId);
     }
 }

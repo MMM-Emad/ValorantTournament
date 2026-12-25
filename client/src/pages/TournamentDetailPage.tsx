@@ -1,7 +1,14 @@
 ﻿import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Field, Panel, PanelSkeleton, SectionTitle, ShareIcon, Skeleton, SkeletonRegion, TrophyIcon, matchStatusLabel } from '../components/ui'
-import { approveWithdrawal, rejectWithdrawal, renameTeam } from '../api/teams'
+import {
+  approveWithdrawal,
+  deleteTeam,
+  disqualifyTeam,
+  rejectWithdrawal,
+  renameTeam,
+  transferCaptain,
+} from '../api/teams'
 import BracketView from '../components/BracketView'
 import { RegistrationCountdown, formatDate, formatOf } from '../components/TournamentCard'
 import { RegistrationState } from '../components/Countdown'
@@ -157,6 +164,20 @@ export default function TournamentDetailPage() {
       if (approve) await approveWithdrawal(teamId)
       else await rejectWithdrawal(teamId)
       toast.success(approve ? 'Withdrawal approved.' : 'Withdrawal rejected.')
+      setReloadKey((key) => key + 1)
+    } catch (e) {
+      setTeamError(e instanceof Error ? errorMessage(e) : 'That did not work.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const adminTeamAction = async (action: () => Promise<unknown>, done: string) => {
+    setBusy(true)
+    setTeamError('')
+    try {
+      await action()
+      toast.success(done)
       setReloadKey((key) => key + 1)
     } catch (e) {
       setTeamError(e instanceof Error ? errorMessage(e) : 'That did not work.')
@@ -712,16 +733,75 @@ export default function TournamentDetailPage() {
                         )}
                       </div>
                     )}
+                    {isAdmin && tournament.status !== 'Finished' && team.status !== 'Withdrawn' && (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Disqualify ${team.name}? The team is out and its open matches become forfeits.`,
+                              )
+                            ) {
+                              void adminTeamAction(
+                                () => disqualifyTeam(team.id),
+                                'Team disqualified.',
+                              )
+                            }
+                          }}
+                        >
+                          Disqualify
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Delete ${team.name} completely? Only possible before the bracket is drawn.`,
+                              )
+                            ) {
+                              void adminTeamAction(() => deleteTeam(team.id), 'Team deleted.')
+                            }
+                          }}
+                        >
+                          Delete team
+                        </Button>
+                      </div>
+                    )}
                     <ul className="mt-4 space-y-1.5 border-t border-line-soft pt-3 text-xs text-val-white/55">
                       {team.members.map((player) => (
                         <li key={player.userId} className="flex items-center justify-between">
                           <span className={player.role === 'Captain' ? 'text-val-white' : ''}>
                             {player.userName}
                           </span>
-                          {player.role === 'Captain' && (
+                          {player.role === 'Captain' ? (
                             <span className="text-[12px] uppercase tracking-[0.2em] text-val-red">
                               Captain
                             </span>
+                          ) : (
+                            isAdmin &&
+                            tournament.status !== 'Finished' &&
+                            team.status !== 'Withdrawn' && (
+                              <button
+                                type="button"
+                                className="text-[12px] uppercase tracking-[0.2em] text-val-muted hover:text-val-white"
+                                disabled={busy}
+                                onClick={() => {
+                                  if (window.confirm(`Make ${player.userName} captain of ${team.name}?`)) {
+                                    void adminTeamAction(
+                                      () => transferCaptain(team.id, player.userId),
+                                      'Captaincy handed over.',
+                                    )
+                                  }
+                                }}
+                              >
+                                Make captain
+                              </button>
+                            )
                           )}
                         </li>
                       ))}
