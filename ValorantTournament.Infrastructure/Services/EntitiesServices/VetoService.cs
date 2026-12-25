@@ -90,7 +90,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Include(s => s.Steps)
                 .FirstOrDefaultAsync(s => s.MatchId == matchId);
 
-            if (existing is not null && existing.State is VetoState.InProgress or VetoState.Completed)
+            // A session left behind by a revert names teams that are no longer in
+            // this match. Returning it as "already running" would stick the new
+            // teams with a veto they cannot act in; it falls through and is
+            // replaced below instead.
+            bool existingIsStale = existing is not null
+                && existing.FirstPickTeamId != match.TeamAId
+                && existing.FirstPickTeamId != match.TeamBId;
+
+            if (existing is not null && !existingIsStale
+                && existing.State is VetoState.InProgress or VetoState.Completed)
                 return new VetoResponseDTO
                 {
                     IsSuccess = true,
@@ -191,6 +200,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var step = session.Steps.FirstOrDefault(s => s.StepNumber == stepNumber);
             if (step is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Step not found." };
+
+            // The veto was started by the teams that were in this match then. If a
+            // revert has since taken one of them out, its steps must not act on a
+            // match it no longer belongs in — starting the veto never touched the
+            // match row, so nothing else would have caught the swap.
+            if (step.TeamId != match.TeamAId && step.TeamId != match.TeamBId)
+                return new VetoResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "The teams in this match changed since the veto started. Reset the veto and start it again."
+                };
+
+            if (match.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit)
+                return new VetoResponseDTO { IsSuccess = false, Message = "This match is already over." };
 
             if (!isAdmin && !await IsCaptainOfAsync(step.TeamId, userId))
                 return new VetoResponseDTO { IsSuccess = false, Message = "This step belongs to the other team." };

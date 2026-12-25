@@ -1,6 +1,7 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using ValorantTournament.Application.DTOs.MatchDTOs;
+using ValorantTournament.Application.Exceptions;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Domain.Enums;
@@ -406,6 +407,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                               "Revert an earlier result instead if the wrong team advanced."
                 };
 
+            // The lock check, the downstream veto cleanup and the unwind itself are
+            // one transaction. They used to run before it began, so a veto started
+            // (or a result entered) downstream in between survived a revert that
+            // then committed over it.
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
             var lockMessage = await LockMessageAsync(match);
             if (lockMessage is not null)
                 return new MatchResponseDTO { IsSuccess = false, Message = lockMessage };
@@ -428,8 +435,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             // Clearing the maps, pulling both teams out of the next matches, the log entry and the
             // bracket recompute are one change. Half of it would leave the bracket lying.
-            await using var transaction = await _context.Database.BeginTransactionAsync();
-
             foreach (var playedMap in await _context.MatchMaps.Where(m => m.MatchId == match.Id).ToListAsync())
             {
                 playedMap.TeamAScore = null;
@@ -442,11 +447,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var winnerId = match.WinnerTeamId;
             var loserId = winnerId == match.TeamAId ? match.TeamBId : match.TeamAId;
 
-            if (match.NextMatchId is not null && winnerId is not null)
-                await BracketResolver.RemoveTeamAsync(_context, match.NextMatchId.Value, winnerId.Value);
+            // If a downstream match was played while this revert was being prepared,
+            // the team cannot be pulled out of it. Rolling back and saying so beats
+            // committing a bracket where the reverted team is still standing in a
+            // match it no longer belongs in.
+            if (match.NextMatchId is not null && winnerId is not null
+                && !await BracketResolver.RemoveTeamAsync(_context, match.NextMatchId.Value, winnerId.Value))
+                throw new ConflictException(
+                    "A later match was played while this revert was being prepared, so it was not applied. Reload and try again.");
 
-            if (match.LoserNextMatchId is not null && loserId is not null)
-                await BracketResolver.RemoveTeamAsync(_context, match.LoserNextMatchId.Value, loserId.Value);
+            if (match.LoserNextMatchId is not null && loserId is not null
+                && !await BracketResolver.RemoveTeamAsync(_context, match.LoserNextMatchId.Value, loserId.Value))
+                throw new ConflictException(
+                    "A later match was played while this revert was being prepared, so it was not applied. Reload and try again.");
 
             match.WinnerTeamId = null;
             match.ConfirmedAt = null;

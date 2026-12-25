@@ -490,15 +490,32 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (!hasRounds)
                 return new BracketResponseDTO { IsSuccess = false, Message = "Draw the bracket before publishing it." };
 
+            // Publishing is the moment play starts, so it is also the moment a team
+            // that withdrew while the bracket was still a draft actually loses its
+            // matches: approving the withdrawal deliberately resolved nothing then,
+            // so the admin could still redraw without it. One transaction, so a
+            // failure cannot leave a published bracket with the withdrawal unplayed.
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
             tournament.BracketPublishedAt = DateTime.UtcNow;
 
-            // Publishing is the moment play starts. Without this the tournament
-            // still says Registration while matches are being played, until the
-            // first result happens to sync it.
+            // Without this the tournament still says Registration while matches are
+            // being played, until the first result happens to sync it.
             if (tournament.Status is TournamentStatus.Draft or TournamentStatus.Registration)
                 tournament.Status = TournamentStatus.Running;
 
             await _context.SaveChangesAsync();
+            await BracketResolver.ResolveAsync(_context, tournamentId);
+
+            // A two-team bracket whose one side withdrew is over the moment it is
+            // published; say so instead of leaving it Running with no matches left.
+            if (await BracketResolver.AllMatchesFinishedAsync(_context, tournamentId))
+            {
+                tournament.Status = TournamentStatus.Finished;
+                await _context.SaveChangesAsync();
+            }
+
+            await transaction.CommitAsync();
 
             var published = await GetAsync(tournamentId, isAdmin: true);
             published.Message = "Bracket published.";

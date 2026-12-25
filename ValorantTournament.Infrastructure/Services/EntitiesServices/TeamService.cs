@@ -695,10 +695,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             team.WithdrawalApprovedByUserId = adminUserId;
             await _context.SaveChangesAsync();
 
-            // A withdrawal counts as a loss: the bracket resolves every open match to the
-            // other team, and the tournament may be over as a result.
-            await BracketResolver.ResolveAsync(_context, team.TournamentId, adminUserId);
-            await SyncTournamentStatusAsync(team.TournamentId);
+            // A withdrawal counts as a loss once play has started: the bracket resolves
+            // every open match to the other team, and the tournament may be over as a
+            // result. Before the bracket is published there is no play to resolve, and
+            // resolving anyway wrote forfeits and result logs into a draft, which then
+            // blocked redrawing it without the withdrawn team forever (and could even
+            // finish an unpublished two-team tournament). Publishing resolves it then,
+            // if the admin publishes this draw instead of redrawing.
+            bool published = team.Tournament.BracketPublishedAt is not null;
+            if (published)
+            {
+                await BracketResolver.ResolveAsync(_context, team.TournamentId, adminUserId);
+                await SyncTournamentStatusAsync(team.TournamentId);
+            }
 
             await transaction.CommitAsync();
 
@@ -707,7 +716,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return new TeamResponseDTO
             {
                 IsSuccess = true,
-                Message = "Withdrawal approved. The team is out and its open matches are forfeits.",
+                Message = published
+                    ? "Withdrawal approved. The team is out and its open matches are forfeits."
+                    : "Withdrawal approved. The team is out; redraw the bracket without it, " +
+                      "or publish and its matches become forfeits.",
                 Team = ToDTO(team, users)
             };
         }
