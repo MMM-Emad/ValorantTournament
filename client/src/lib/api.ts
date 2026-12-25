@@ -42,7 +42,7 @@ api.interceptors.request.use(async (config) => {
   return config
 })
 
-type RetryableConfig = { _retry?: boolean } & Record<string, unknown>
+type RetryableConfig = { _retry?: boolean; _refreshed?: boolean } & Record<string, unknown>
 
 // One refresh at a time, shared by every request that 401s while it runs. Without
 // this, a page firing several calls with an expired token sent several refreshes
@@ -109,14 +109,16 @@ api.interceptors.response.use(
       original._retry = true
       const token = await refreshAccessToken()
       if (token) {
+        original._refreshed = true
         const headers = (original.headers ?? {}) as Record<string, string>
         original.headers = { ...headers, Authorization: `Bearer ${token}` }
         return api(original as never)
       }
     }
 
-    // The session is over only when a signed-in call still 401s after the
-    // refresh AND the refresh itself was refused. A network blip, a 429 or
+    // The session is over when a signed-in call still 401s after the
+    // refresh was refused, or when even the fresh token 401s (deleted
+    // account, stale claims). A network blip, a 429 or
     // a recycling server during refresh leaves the session standing; the
     // call simply fails and the next one retries. A guest hitting a
     // protected endpoint, or a failed sign-in attempt, is not a session
@@ -125,7 +127,7 @@ api.interceptors.response.use(
       error.response?.status === 401 &&
       !isAuthCall &&
       session.get() &&
-      lastRefreshFailure === 'ended'
+      (lastRefreshFailure === 'ended' || original?._refreshed)
     ) {
       session.clear()
       if (!window.location.pathname.startsWith('/login')) {

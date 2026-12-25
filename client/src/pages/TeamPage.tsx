@@ -132,8 +132,9 @@ export default function TeamPage() {
       setError('Pick a tournament first.')
       return
     }
-    await run(() => createTeam(Number(tournamentId), name.trim()), 'Team created.')
-    setName('')
+    if (await run(() => createTeam(Number(tournamentId), name.trim()), 'Team created.')) {
+      setName('')
+    }
   }
 
   if (loading) {

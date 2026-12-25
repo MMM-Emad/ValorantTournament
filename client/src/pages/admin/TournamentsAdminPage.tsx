@@ -8,6 +8,7 @@ import {
   listManagedTournaments,
   listTournaments,
   setTournamentStatus,
+  updateTournament,
   uploadTournamentBanner,
 } from '../../api/tournaments'
 import {
@@ -20,6 +21,13 @@ import { toast } from '../../lib/toast'
 import type { Tournament, TournamentAdmin, TournamentStatus } from '../../types'
 
 const toIso = (value: string) => (value ? new Date(value).toISOString() : '')
+
+// ISO from the API into the local value a datetime-local input wants.
+const toLocalInput = (iso: string) => {
+  const date = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
 
 // Mirrors the transition table in TournamentService.SetStatusAsync, so the page never offers a
 // move the API will refuse. Registration comes back only as the undo for closing it too early,
@@ -117,6 +125,12 @@ export default function TournamentsAdminPage() {
   const [admins, setAdmins] = useState<TournamentAdmin[] | null>(null)
   const [adminEmail, setAdminEmail] = useState('')
   const [adminsError, setAdminsError] = useState('')
+  const [editing, setEditing] = useState<Tournament | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editOpenAt, setEditOpenAt] = useState('')
+  const [editCloseAt, setEditCloseAt] = useState('')
+  const [editLower, setEditLower] = useState(false)
+  const [editRules, setEditRules] = useState('')
 
   const loadAdmins = useCallback(async (tournamentId: number) => {
     setAdminsError('')
@@ -196,25 +210,58 @@ export default function TournamentsAdminPage() {
     void refresh()
   }, [refresh])
 
-  async function run(action: () => Promise<unknown>, done: string) {
+  async function run(action: () => Promise<unknown>, done: string): Promise<boolean> {
     setError('')
     setBusy(true)
     try {
       await action()
       toast.success(done)
       await refresh()
+      return true
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'That did not work.')
+      return false
     } finally {
       setBusy(false)
     }
   }
 
+  function openEdit(tournament: Tournament) {
+    if (editing?.id === tournament.id) {
+      setEditing(null)
+      return
+    }
+    setEditing(tournament)
+    setEditName(tournament.name)
+    setEditOpenAt(toLocalInput(tournament.registrationOpenAt))
+    setEditCloseAt(toLocalInput(tournament.registrationCloseAt))
+    setEditLower(tournament.hasLowerBracket)
+    setEditRules(tournament.rules ?? '')
+  }
+
+  async function onEdit(event: React.FormEvent) {
+    event.preventDefault()
+    if (!editing) return
+    const saved = await run(
+      () =>
+        updateTournament(editing.id, {
+          name: editName.trim(),
+          hasLowerBracket: editLower,
+          registrationOpenAt: toIso(editOpenAt),
+          registrationCloseAt: toIso(editCloseAt),
+          rules: editRules.trim() || null,
+        }),
+      'Tournament updated.',
+    )
+    if (saved) setEditing(null)
+  }
+
   async function onCreate(event: React.FormEvent) {
     event.preventDefault()
     const picked = bannerFile
-
-    await run(async () => {
+    setError('')
+    setBusy(true)
+    try {
       const created = await createTournament({
         name: name.trim(),
         hasLowerBracket: lowerBracket,
@@ -222,15 +269,34 @@ export default function TournamentsAdminPage() {
         registrationCloseAt: toIso(closeAt),
         rules: rules.trim() || null,
       })
-      // The banner needs the tournament id, so it goes up right after the create.
-      if (created && picked) await uploadTournamentBanner(created.id, picked)
-    }, picked ? 'Tournament created with its banner.' : 'Tournament created.')
-
-    setName('')
-    setRules('')
-    setOpenAt('')
-    setCloseAt('')
-    setBannerFile(null)
+      // The banner needs the tournament id, so it goes up right after the
+      // create, in its own try: a failed banner must not hide a tournament
+      // that now exists (the retry would only say the name is taken).
+      let bannerFailed = ''
+      if (created && picked) {
+        try {
+          await uploadTournamentBanner(created.id, picked)
+        } catch (err) {
+          bannerFailed = err instanceof Error ? err.message : 'the upload failed'
+        }
+      }
+      await refresh()
+      if (bannerFailed) {
+        toast.error(`Tournament created, but the banner failed: ${bannerFailed}`)
+      } else {
+        toast.success(picked ? 'Tournament created with its banner.' : 'Tournament created.')
+      }
+      setName('')
+      setRules('')
+      setOpenAt('')
+      setCloseAt('')
+      setBannerFile(null)
+    } catch (err) {
+      // Nothing was created: keep every field, rules included, for the retry.
+      toast.error(err instanceof Error ? err.message : 'That did not work.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -381,6 +447,14 @@ export default function TournamentsAdminPage() {
                     size="sm"
                     variant="ghost"
                     disabled={busy}
+                    onClick={() => openEdit(t)}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
                     onClick={() => void openAdmins(t.id)}
                   >
                     Admins
@@ -400,6 +474,86 @@ export default function TournamentsAdminPage() {
                     </Button>
                   )}
                 </div>
+
+                {editing?.id === t.id && (
+                  <form
+                    onSubmit={(e) => void onEdit(e)}
+                    className="grid w-full gap-4 border-t border-line pt-4 sm:grid-cols-2"
+                  >
+                    <div className="sm:col-span-2">
+                      <Field
+                        label="Name"
+                        required
+                        maxLength={80}
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                      />
+                    </div>
+                    <label className="block">
+                      <span className="text-[12px] uppercase tracking-[0.22em] text-val-muted">
+                        Registration opens
+                      </span>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={editOpenAt}
+                        onChange={(e) => setEditOpenAt(e.target.value)}
+                        className="mt-2 w-full border border-line bg-ink px-4 py-3 text-sm outline-none focus:border-val-red"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-[12px] uppercase tracking-[0.22em] text-val-muted">
+                        Registration closes
+                      </span>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={editCloseAt}
+                        onChange={(e) => setEditCloseAt(e.target.value)}
+                        className="mt-2 w-full border border-line bg-ink px-4 py-3 text-sm outline-none focus:border-val-red"
+                      />
+                    </label>
+                    <label className="flex items-center gap-3 text-sm text-val-muted sm:col-span-2">
+                      <input
+                        type="checkbox"
+                        checked={editLower}
+                        onChange={(e) => setEditLower(e.target.checked)}
+                        className="h-4 w-4 accent-[var(--color-val-red)]"
+                      />
+                      Double elimination
+                    </label>
+                    <label className="block sm:col-span-2">
+                      <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
+                        Rules
+                      </span>
+                      <textarea
+                        value={editRules}
+                        onChange={(e) => setEditRules(e.target.value)}
+                        rows={6}
+                        maxLength={10000}
+                        className="mt-2 w-full border border-line bg-ink px-4 py-3 text-sm outline-none focus:border-val-red"
+                      />
+                    </label>
+                    <div className="flex gap-2 sm:col-span-2">
+                      <Button type="submit" size="sm" disabled={busy}>
+                        Save changes
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => setEditing(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                    <p className="text-[12px] text-val-muted sm:col-span-2">
+                      Dates and format lock once the bracket is drawn or the tournament
+                      starts; the server refuses those edits with the reason.
+                    </p>
+                  </form>
+                )}
 
                 {adminsFor === t.id && (
                   <div className="w-full border-t border-line pt-4">

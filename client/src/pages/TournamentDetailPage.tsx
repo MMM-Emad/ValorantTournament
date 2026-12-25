@@ -641,9 +641,20 @@ export default function TournamentDetailPage() {
           )}
 
           {tab === 'Teams' && (
-            teamError ? (
-              <p className="text-sm text-val-red">{teamError}</p>
-            ) : teams.length === 0 ? (
+            <>
+              {teamError && (
+                <div className="mb-4 flex items-start justify-between gap-4 border border-val-red/50 bg-val-red/10 px-4 py-3">
+                  <p className="text-sm text-val-red">{teamError}</p>
+                  <button
+                    type="button"
+                    onClick={() => setTeamError('')}
+                    className="shrink-0 text-[12px] font-bold uppercase tracking-[0.14em] text-val-red hover:underline"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+              {teams.length === 0 ? (
               <EmptyState title="No teams yet" hint="The first team to register shows up here." />
             ) : (
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -813,7 +824,8 @@ export default function TournamentDetailPage() {
                   </Panel>
                 ))}
               </div>
-            )
+              )}
+            </>
           )}
         </div>
       </div>

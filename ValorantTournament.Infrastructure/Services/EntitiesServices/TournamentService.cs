@@ -204,6 +204,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     return new TournamentResponseDTO { Message = "The bracket is already drawn, so registration cannot open again!" };
             }
 
+            // The registration window itself freezes once the bracket is
+            // drawn or the tournament is running: moving it then only
+            // misleads players about a door that will not open. The name
+            // (and, before the start, the rules) can still be edited.
+            if ((tournament.BracketGeneratedAt is not null
+                    || tournament.Status == TournamentStatus.Running)
+                && (updateTournamentDTO.RegistrationOpenAt != tournament.RegistrationOpenAt
+                    || updateTournamentDTO.RegistrationCloseAt != tournament.RegistrationCloseAt))
+                return new TournamentResponseDTO { Message = "Registration dates are locked once the bracket is drawn or the tournament starts!" };
+
             if ((updateTournamentDTO.Rules?.Trim().Length ?? 0) > MaxRulesLength)
                 return new TournamentResponseDTO { Message = "The rules are too long!" };
 
@@ -472,6 +482,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         {
             var now = DateTime.UtcNow;
             return tournament.Status == TournamentStatus.Registration
+                && tournament.BracketGeneratedAt is null
                 && now >= tournament.RegistrationOpenAt
                 && now <= tournament.RegistrationCloseAt;
         }
