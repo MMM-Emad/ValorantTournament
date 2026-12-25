@@ -366,6 +366,23 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var now = DateTime.UtcNow;
 
+            // Close out this team's lapsed invites first, in their own save.
+            // The pending-invite unique index cannot see ExpiresAt, so a row
+            // left Pending past its expiry would block re-inviting that
+            // player forever with a misleading conflict — and the update
+            // must land before the insert, not in the same batch.
+            var lapsed = await _context.TeamInvites
+                .Where(i => i.TeamId == team.Id
+                    && i.Status == InviteStatus.Pending
+                    && i.ExpiresAt <= now)
+                .ToListAsync();
+            if (lapsed.Count > 0)
+            {
+                foreach (var stale in lapsed)
+                    stale.Status = InviteStatus.Expired;
+                await _context.SaveChangesAsync();
+            }
+
             var duplicate = await _context.TeamInvites.FirstOrDefaultAsync(i => i.TeamId == team.Id
                 && i.Status == InviteStatus.Pending
                 && i.ExpiresAt > now
