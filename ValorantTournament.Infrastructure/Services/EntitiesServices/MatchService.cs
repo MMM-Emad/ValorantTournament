@@ -57,7 +57,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .ToListAsync();
 
             var scores = MatchMapper.LatestScores(logs);
-            var locked = MatchMapper.LockedMatches(matches);
+            var locked = MatchMapper.LockedMatches(matches, await WithdrawnTeamIdsAsync(tournamentId));
 
             return new MatchListResponseDTO
             {
@@ -102,7 +102,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Match loaded.",
-                Match = MatchMapper.ToDTO(match, teamNames, MatchMapper.LatestScores(logs), MatchMapper.LockedMatches(siblings))
+                Match = MatchMapper.ToDTO(match, teamNames, MatchMapper.LatestScores(logs),
+                    MatchMapper.LockedMatches(siblings, await WithdrawnTeamIdsAsync(match.TournamentId)))
             };
         }
 
@@ -390,20 +391,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Message = "Both teams withdrew from this match, so there is no result to revert."
                 };
 
-            // A forfeit caused by a withdrawal is not the admin's to undo: the team is
-            // still out, so the bracket pass at the end of this method would forfeit the
-            // match straight back and write another log entry, leaving the admin with a
-            // revert that silently did nothing. Restoring the team is the way back.
-            var teamWithdrew = await _context.Teams.AnyAsync(t =>
-                t.TournamentId == match.TournamentId
-                && t.Status == TeamStatus.Withdrawn
-                && (t.Id == match.TeamAId || t.Id == match.TeamBId));
-
-            if (teamWithdrew)
+            // A forfeit caused by a withdrawal is not the admin's to undo directly:
+            // the team is still out, so the bracket pass at the end of this method
+            // would forfeit the match straight back and write another log entry,
+            // leaving the admin with a revert that silently did nothing. Correcting
+            // an earlier result still works: that pulls the survivor back out of
+            // this match and the bracket recomputes. A played result (Done) with a
+            // withdrawn team in it can be reverted normally.
+            if (BracketResolver.IsWithdrawalForfeit(match, await WithdrawnTeamIdsAsync(match.TournamentId)))
                 return new MatchResponseDTO
                 {
                     IsSuccess = false,
-                    Message = "A team in this match has withdrawn, so the forfeit stands. Restore the team first."
+                    Message = "A team in this match has withdrawn, so this forfeit stands. " +
+                              "Revert an earlier result instead if the wrong team advanced."
                 };
 
             var lockMessage = await LockMessageAsync(match);
@@ -556,8 +556,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var downstream = BracketResolver.DownstreamIds(siblings, match);
             var later = siblings.Where(m => downstream.Contains(m.Id)).ToList();
 
+            var withdrawn = await WithdrawnTeamIdsAsync(match.TournamentId);
             if (later.Any(m => m.Status == MatchStatus.Done
-                               || (m.Status == MatchStatus.Forfeit && m.WinnerTeamId is not null)))
+                               || (m.Status == MatchStatus.Forfeit && m.WinnerTeamId is not null
+                                   && !BracketResolver.IsWithdrawalForfeit(m, withdrawn))))
                 return "A later match has already been played. Revert that result first.";
 
             if (later.Any(m => m.Maps.Any(map => map.ResultEnteredAt != null)))
@@ -565,6 +567,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             return null;
         }
+
+        private async Task<HashSet<int>> WithdrawnTeamIdsAsync(int tournamentId) =>
+            (await _context.Teams
+                .AsNoTracking()
+                .Where(t => t.TournamentId == tournamentId && t.Status == TeamStatus.Withdrawn)
+                .Select(t => t.Id)
+                .ToListAsync()).ToHashSet();
 
         private async Task SyncTournamentStatusAsync(int tournamentId)
         {

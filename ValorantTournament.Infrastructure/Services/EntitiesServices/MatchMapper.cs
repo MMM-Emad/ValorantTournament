@@ -71,15 +71,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // transitive — a winner can walk through a bye into a match two rounds away, and
         // reverting the original result would leave that played match holding a team that
         // no longer belongs there. A map result entered downstream locks it too, even
-        // before the series is decided. A forfeit with no winner (both teams withdrew)
-        // was never played, so it does not lock anything.
-        public static HashSet<int> LockedMatches(IEnumerable<Match> matches)
+        // before the series is decided. A forfeit with no winner (both teams withdrew),
+        // and a forfeit caused by a withdrawal, were never played, so they do not lock
+        // anything either: the survivor can be pulled back out when an earlier result
+        // is corrected. Anything actually played further downstream still locks.
+        public static HashSet<int> LockedMatches(
+            IEnumerable<Match> matches, IReadOnlySet<int> withdrawnTeamIds)
         {
             var all = matches.ToList();
 
             var played = all
                 .Where(m => m.Status == MatchStatus.Done
-                            || (m.Status == MatchStatus.Forfeit && m.WinnerTeamId is not null)
+                            || (m.Status == MatchStatus.Forfeit && m.WinnerTeamId is not null
+                                && !BracketResolver.IsWithdrawalForfeit(m, withdrawnTeamIds))
                             || m.Maps.Any(map => map.ResultEnteredAt != null))
                 .Select(m => m.Id)
                 .ToHashSet();

@@ -53,16 +53,39 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         }
 
 
+        // A forfeit whose loser has withdrawn was never played: the survivor only
+        // walked through because the other side left. It unwinds like a bye, so
+        // correcting an earlier result can still pull the survivor back out.
+        // (A manual forfeit whose loser later withdraws looks the same and is
+        // treated the same way, which is harmless for the same reason.)
+        public static bool IsWithdrawalForfeit(Match match, IReadOnlySet<int> withdrawnTeamIds)
+        {
+            if (match.Status != MatchStatus.Forfeit || match.WinnerTeamId is null) return false;
+            var loserId = match.WinnerTeamId == match.TeamAId ? match.TeamBId
+                : match.WinnerTeamId == match.TeamBId ? match.TeamAId
+                : null;
+            return loserId is not null && withdrawnTeamIds.Contains(loserId.Value);
+        }
+
         public static async Task RemoveTeamAsync(AppDbContext context, int matchId, int teamId)
         {
             var target = await context.Matches.FirstOrDefaultAsync(m => m.Id == matchId);
             if (target is null) return;
 
             // A played match cannot be unwound from here; its own result has to be reverted first.
-            // A forfeit with no winner (both teams withdrew) was never played, so it unwinds
-            // like a bye instead.
-            if (target.Status == MatchStatus.Done
-                || (target.Status == MatchStatus.Forfeit && target.WinnerTeamId is not null)) return;
+            // A forfeit with no winner (both teams withdrew), and a forfeit caused by a
+            // withdrawal, were never played, so they unwind like a bye instead. Without
+            // that, a wrong result feeding a withdrawal forfeit could never be corrected:
+            // the forfeit locked the earlier match, and reverting the forfeit itself was
+            // refused because the team had withdrawn.
+            if (target.Status == MatchStatus.Done) return;
+            if (target.Status == MatchStatus.Forfeit && target.WinnerTeamId is not null)
+            {
+                var loserId = target.WinnerTeamId == target.TeamAId ? target.TeamBId : target.TeamAId;
+                bool loserWithdrew = loserId is not null && await context.Teams.AnyAsync(t =>
+                    t.Id == loserId.Value && t.Status == TeamStatus.Withdrawn);
+                if (!loserWithdrew) return;
+            }
 
             // A bye means this team walked through on its own. Undo the bye and take the team
             // back out of the match it was pushed into, so the bracket can be recomputed.
@@ -78,6 +101,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 target.Status = MatchStatus.Scheduled;
                 target.WinnerTeamId = null;
                 target.ConfirmedAt = null;
+                target.ScoreEnteredByAdminId = null;
 
                 if (advanced is not null && target.NextMatchId is not null)
                     await RemoveTeamAsync(context, target.NextMatchId.Value, advanced.Value);

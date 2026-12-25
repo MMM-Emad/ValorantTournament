@@ -67,7 +67,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = rounds.Count == 0 ? "Bracket has not been generated yet." : "Bracket loaded.",
-                Bracket = BuildDTO(tournament, rounds, matches, teamNames, MatchMapper.LatestScores(logs))
+                Bracket = BuildDTO(tournament, rounds, matches, teamNames, MatchMapper.LatestScores(logs),
+                    await WithdrawnTeamIdsAsync(tournamentId))
             };
         }
 
@@ -469,7 +470,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Bracket generated.",
-                Bracket = BuildDTO(tournament, allRounds, allMatches, teamNames, MatchMapper.LatestScores(logs))
+                Bracket = BuildDTO(tournament, allRounds, allMatches, teamNames, MatchMapper.LatestScores(logs),
+                    await WithdrawnTeamIdsAsync(tournamentId))
             };
         }
 
@@ -629,14 +631,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return 1;
         }
 
+        private async Task<HashSet<int>> WithdrawnTeamIdsAsync(int tournamentId) =>
+            (await _context.Teams
+                .AsNoTracking()
+                .Where(t => t.TournamentId == tournamentId && t.Status == TeamStatus.Withdrawn)
+                .Select(t => t.Id)
+                .ToListAsync()).ToHashSet();
+
         private static BracketDTO BuildDTO(
             Tournament tournament,
             List<Round> rounds,
             List<Match> matches,
             Dictionary<int, string> teamNames,
-            Dictionary<int, (int TeamAScore, int TeamBScore)> scores)
+            Dictionary<int, (int TeamAScore, int TeamBScore)> scores,
+            IReadOnlySet<int> withdrawnTeamIds)
         {
-            var locked = MatchMapper.LockedMatches(matches);
+            var locked = MatchMapper.LockedMatches(matches, withdrawnTeamIds);
 
             var roundDtos = rounds.Select(r => new BracketRoundDTO
             {
