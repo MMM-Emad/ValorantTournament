@@ -93,15 +93,27 @@ export default function ProfilePage() {
     // A background refresh (after a password/email change) must not wipe
     // unsaved edits in the details form.
     const prev = latest.current
-    if (force || !prev.profile) {
-      setUserName(fresh.userName)
-      setDiscordId(fresh.discordId)
-      setRiotId(fresh.riotId)
-    } else {
-      if (prev.userName === prev.profile.userName) setUserName(fresh.userName)
-      if (prev.discordId === prev.profile.discordId) setDiscordId(fresh.discordId)
-      if (prev.riotId === prev.profile.riotId) setRiotId(fresh.riotId)
+    const next = {
+      profile: fresh,
+      userName:
+        force || !prev.profile || prev.userName === prev.profile.userName
+          ? fresh.userName
+          : prev.userName,
+      discordId:
+        force || !prev.profile || prev.discordId === prev.profile.discordId
+          ? fresh.discordId
+          : prev.discordId,
+      riotId:
+        force || !prev.profile || prev.riotId === prev.profile.riotId
+          ? fresh.riotId
+          : prev.riotId,
     }
+    // Written synchronously, not only in the effect above: two calls in
+    // the same tick must see each other's result, not the pre-render one.
+    latest.current = next
+    setUserName(next.userName)
+    setDiscordId(next.discordId)
+    setRiotId(next.riotId)
     setProfile(fresh)
     // The nav reads the session store, so a rename shows there straight away.
     session.updateIdentity({ userName: fresh.userName, email: fresh.email })
