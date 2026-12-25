@@ -58,7 +58,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
             var userName = updateDTO.UserName.Trim();
             var discordId = updateDTO.DiscordId.Trim();
-            var riotId = updateDTO.RiotId.Trim();
+            var riotId = AuthService.NormalizeRiotId(updateDTO.RiotId) ?? updateDTO.RiotId.Trim();
 
             if (userName.Length == 0 || discordId.Length == 0 || riotId.Length == 0)
                 return Fail("Username, Discord ID and Riot ID are all required.");

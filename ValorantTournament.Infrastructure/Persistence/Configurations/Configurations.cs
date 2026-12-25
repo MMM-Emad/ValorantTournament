@@ -8,6 +8,19 @@ namespace ValorantTournament.Infrastructure.Persistence
     // AspNetUsers from two directions, and deleting a user is never what you want
     // to do here anyway. Tournament-owned rows cascade from the tournament down.
 
+    public class AppUserConfiguration : IEntityTypeConfiguration<AppUser>
+    {
+        public void Configure(EntityTypeBuilder<AppUser> b)
+        {
+            // The service checks duplicates first for a friendly message; these
+            // indexes are what make the check true under parallel requests.
+            // Identity's own email index is not unique.
+            b.HasIndex(x => x.NormalizedEmail).IsUnique();
+            b.HasIndex(x => x.RiotId).IsUnique();
+            b.HasIndex(x => x.DiscordId).IsUnique();
+        }
+    }
+
     public class MapConfiguration : IEntityTypeConfiguration<Map>
     {
         public void Configure(EntityTypeBuilder<Map> b)

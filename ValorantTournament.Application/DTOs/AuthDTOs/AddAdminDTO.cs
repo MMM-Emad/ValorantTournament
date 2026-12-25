@@ -13,11 +13,12 @@ namespace ValorantTournament.Application.DTOs.AuthDTOs
         public string DiscordId { get; set; }
 
         [Required]
-        [MaxLength(50)]
+        [MaxLength(22)]
         public string RiotId { get; set; }
 
         [Required]
-        [MaxLength(50)]
+        [EmailAddress]
+        [MaxLength(256)]
         public string Email { get; set; }
 
         [Required]

@@ -937,13 +937,21 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("DiscordId")
+                        .IsUnique();
+
                     b.HasIndex("NormalizedEmail")
-                        .HasDatabaseName("EmailIndex");
+                        .IsUnique()
+                        .HasDatabaseName("EmailIndex")
+                        .HasFilter("[NormalizedEmail] IS NOT NULL");
 
                     b.HasIndex("NormalizedUserName")
                         .IsUnique()
                         .HasDatabaseName("UserNameIndex")
                         .HasFilter("[NormalizedUserName] IS NOT NULL");
+
+                    b.HasIndex("RiotId")
+                        .IsUnique();
 
                     b.ToTable("AspNetUsers", (string)null);
                 });

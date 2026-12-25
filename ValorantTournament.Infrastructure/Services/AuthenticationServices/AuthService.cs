@@ -81,6 +81,11 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
         public async Task<RegisterResponseDTO> RegisterAsync(RegisterDTO registerDTO)
         {
+            registerDTO.UserName = registerDTO.UserName.Trim();
+            registerDTO.DiscordId = registerDTO.DiscordId.Trim();
+            registerDTO.Email = registerDTO.Email.Trim();
+            registerDTO.RiotId = NormalizeRiotId(registerDTO.RiotId) ?? registerDTO.RiotId.Trim();
+
             if (await _userManager.FindByEmailAsync(registerDTO.Email) is not null)
                 return new RegisterResponseDTO { Message = "Email is already registered!" };
 
@@ -152,7 +157,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         public async Task<LoginResponseDTO> LoginAsync(LoginDTO loginDto, string? clientIp, CancellationToken cancellationToken = default)
         {
             var loginResponse = new LoginResponseDTO();
-            var user = await _userManager.FindByEmailAsync(loginDto.Email);
+            var user = await _userManager.FindByEmailAsync(loginDto.Email.Trim());
 
             if (user is null)
                 throw new UnauthorizedException("Email or Password is incorrect!");
@@ -191,7 +196,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     // profile changed in between, and every write below would
                     // then fail silently.
                     _context.ChangeTracker.Clear();
-                    user = await _userManager.FindByEmailAsync(loginDto.Email)
+                    user = await _userManager.FindByEmailAsync(loginDto.Email.Trim())
                         ?? throw new UnauthorizedException("Email or Password is incorrect!");
 
                     if (!await _userManager.CheckPasswordAsync(user, loginDto.Password))
@@ -355,6 +360,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         public async Task<ForgotPasswordResponseDTO> ForgotPasswordAsync(ForgotPasswordDTO forgotPasswordDTO)
         {
             var response = new ForgotPasswordResponseDTO();
+            forgotPasswordDTO.Email = forgotPasswordDTO.Email.Trim();
             var user = await _userManager.FindByEmailAsync(forgotPasswordDTO.Email);
 
             if (user == null)
@@ -396,6 +402,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 return response;
             }
 
+            resetPasswordDto.Email = resetPasswordDto.Email.Trim();
             var user = await _userManager.FindByEmailAsync(resetPasswordDto.Email);
             if (user == null)
             {
@@ -446,6 +453,11 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
         public async Task<AddAdminResponseDTO> AddAdminAsync(AddAdminDTO addAdminDTO)
         {
+            addAdminDTO.UserName = addAdminDTO.UserName.Trim();
+            addAdminDTO.DiscordId = addAdminDTO.DiscordId.Trim();
+            addAdminDTO.Email = addAdminDTO.Email.Trim();
+            addAdminDTO.RiotId = NormalizeRiotId(addAdminDTO.RiotId) ?? addAdminDTO.RiotId.Trim();
+
             var response = new AddAdminResponseDTO();
             if (await _userManager.FindByEmailAsync(addAdminDTO.Email) is not null)
             {
@@ -631,14 +643,26 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         // long enough, but the name in front is empty, so the account would have no
         // Riot name at all. Shared by registration, add-admin and the profile page,
         // so the rule cannot drift between them.
-        internal static bool IsValidRiotId(string? riotId)
+        // Riot's own rules: a 3-16 character name (spaces inside are normal,
+        // "Dark Knight") and a 3-5 character alphanumeric tag. Returns the
+        // canonical form, trimmed around the #, or null when invalid — storing
+        // one canonical spelling is what makes the duplicate check and team
+        // invites by Riot ID agree with each other.
+        public static string? NormalizeRiotId(string? riotId)
         {
-            if (string.IsNullOrWhiteSpace(riotId)) return false;
+            if (string.IsNullOrWhiteSpace(riotId)) return null;
             var parts = riotId.Split('#');
-            return parts.Length == 2
-                && parts[0].Trim().Length > 0
-                && parts[1].Length > 2;
+            if (parts.Length != 2) return null;
+
+            var name = parts[0].Trim();
+            var tag = parts[1].Trim();
+            if (name.Length is < 3 or > 16) return null;
+            if (tag.Length is < 3 or > 5 || !tag.All(char.IsAsciiLetterOrDigit)) return null;
+
+            return $"{name}#{tag}";
         }
+
+        internal static bool IsValidRiotId(string? riotId) => NormalizeRiotId(riotId) is not null;
 
         // Only the hash is stored: a database leak then hands out nothing that can be
         // presented as a cookie. The plain token exists in the response and nowhere else.

@@ -4,8 +4,8 @@ import { AuthError, register } from '../api/auth'
 import AuthShell, { Alert, FieldHint, PasswordRules } from '../components/AuthShell'
 import { Button, Field } from '../components/ui'
 import { safeReturnTo } from '../lib/returnTo'
+import { isValidRiotId } from '../lib/riotId'
 
-const riotPattern = /^[^#\s]{3,}#[A-Za-z0-9]{3,}$/
 
 export default function RegisterPage() {
   const navigate = useNavigate()
@@ -29,8 +29,8 @@ export default function RegisterPage() {
     event.preventDefault()
     setError('')
 
-    if (!riotPattern.test(form.riotId.trim())) {
-      setError('Riot ID must look like Name#1234 (the tag needs at least 3 characters).')
+    if (!isValidRiotId(form.riotId)) {
+      setError('Riot ID must look like Name#1234 (name 3-16 characters, tag 3-5 letters or digits).')
       return
     }
     if (form.password !== form.confirm) {

@@ -2,8 +2,8 @@
 import { AuthError, addAdmin } from '../../api/auth'
 import { Alert, FieldHint, PasswordRules } from '../../components/AuthShell'
 import { Button, Field, SectionTitle } from '../../components/ui'
+import { isValidRiotId } from '../../lib/riotId'
 
-const riotPattern = /^[^#\s]{3,}#[A-Za-z0-9]{3,}$/
 
 const empty = { userName: '', discordId: '', riotId: '', email: '', password: '' }
 
@@ -21,8 +21,8 @@ export default function AdminsPage() {
     setError('')
     setDone('')
 
-    if (!riotPattern.test(form.riotId.trim())) {
-      setError('Riot ID must look like Name#1234 (the tag needs at least 3 characters).')
+    if (!isValidRiotId(form.riotId)) {
+      setError('Riot ID must look like Name#1234 (name 3-16 characters, tag 3-5 letters or digits).')
       return
     }
 

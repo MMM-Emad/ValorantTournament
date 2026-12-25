@@ -39,6 +39,10 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
                 {
                     // Explicit rather than inherited defaults, so the policy the site
                     // actually enforces can be read in one place.
+                    // Without this Identity neither validates the email format
+                    // nor refuses a duplicate, and two parallel registrations
+                    // could leave FindByEmailAsync throwing on every login.
+                    options.User.RequireUniqueEmail = true;
                     options.Password.RequiredLength = 8;
                     options.Password.RequireDigit = true;
                     options.Password.RequireUppercase = true;

@@ -35,7 +35,7 @@ namespace ValorantTournament.Application.DTOs.ProfileDTOs
         public string DiscordId { get; set; } = null!;
 
         [Required]
-        [MaxLength(50)]
+        [MaxLength(22)]
         public string RiotId { get; set; } = null!;
     }
 
