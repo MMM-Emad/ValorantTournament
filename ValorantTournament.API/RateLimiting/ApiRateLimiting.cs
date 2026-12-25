@@ -12,6 +12,9 @@ namespace ValorantTournament.API.RateLimiting
         // Anything a stranger can guess at: login, register, forgot password, reset password.
         public const string Auth = "auth";
 
+        // Refreshing or revoking a session cookie.
+        public const string Session = "session";
+
         // Joining a team by code, and inviting a player.
         public const string TeamWrite = "team-write";
 
@@ -27,9 +30,18 @@ namespace ValorantTournament.API.RateLimiting
         // never comes close, and a loop still cannot hammer the API.
         private const int GlobalPermitsPerMinute = 600;
 
-        // 10 a minute per IP per endpoint. Counted per endpoint on purpose: burning the
-        // reset-password limit must not lock the same player out of login.
-        private const int AuthPermitsPerMinute = 10;
+        // 30 a minute per IP per endpoint: a team, or a whole cyber cafe, can sit
+        // behind one NAT address on match day, and the per-account login delay
+        // and OTP budgets are the real guessing brakes. Counted per endpoint on
+        // purpose: burning the reset-password limit must not lock the same
+        // player out of login. Authenticated endpoints (change password, email
+        // change) count per player instead, so one stolen token cannot guess
+        // against the shared network budget either.
+        private const int AuthPermitsPerMinute = 30;
+
+        // Refresh is chatty by design (tabs, SignalR reconnects, one retry), so
+        // the budget is roomy; it exists to stop a loop, not a player.
+        private const int SessionPermitsPerMinute = 60;
 
         // 20 a minute per player for team writes. The join code is 8 characters, so this is
         // what stops a loop from walking the code space.
@@ -61,10 +73,20 @@ namespace ValorantTournament.API.RateLimiting
                 // One bucket per endpoint: the request path is part of the key.
                 options.AddPolicy(RateLimitPolicies.Auth, context =>
                     RateLimitPartition.GetFixedWindowLimiter(
-                        "auth:" + ClientIp(context) + ":" + (context.Request.Path.Value ?? string.Empty).ToLowerInvariant(),
+                        "auth:" + ClientKey(context) + ":" + (context.Request.Path.Value ?? string.Empty).ToLowerInvariant(),
                         _ => new FixedWindowRateLimiterOptions
                         {
                             PermitLimit = AuthPermitsPerMinute,
+                            Window = WindowLength,
+                            QueueLimit = 0
+                        }));
+
+                options.AddPolicy(RateLimitPolicies.Session, context =>
+                    RateLimitPartition.GetFixedWindowLimiter(
+                        "session:" + ClientIp(context) + ":" + (context.Request.Path.Value ?? string.Empty).ToLowerInvariant(),
+                        _ => new FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = SessionPermitsPerMinute,
                             Window = WindowLength,
                             QueueLimit = 0
                         }));
@@ -126,7 +148,8 @@ namespace ValorantTournament.API.RateLimiting
 
             return policy switch
             {
-                RateLimitPolicies.Auth => "Too many attempts from this network. Wait a minute and try again.",
+                RateLimitPolicies.Auth => "Too many attempts. Wait a minute and try again.",
+                RateLimitPolicies.Session => "Too many session requests. Wait a minute and try again.",
                 RateLimitPolicies.TeamWrite => "Too many team actions. Wait a minute and try again.",
                 RateLimitPolicies.ChatUpload => "Too many messages at once. Wait a minute and try again.",
                 _ => "Too many requests from this network. Wait a minute and try again."

@@ -91,6 +91,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        [EnableRateLimiting(RateLimitPolicies.Session)]
         [HttpPost("refresh-token")]
         public async Task<IActionResult> RefreshToken()
         {
@@ -127,6 +128,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        [EnableRateLimiting(RateLimitPolicies.Session)]
         [HttpPost("revoke-token")]
         public async Task<IActionResult> RevokeToken()
         {

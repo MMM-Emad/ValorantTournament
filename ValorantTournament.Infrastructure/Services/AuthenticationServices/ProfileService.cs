@@ -204,14 +204,17 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             if (problem is not null)
                 return Fail(problem);
 
+            if (!_otpService.TryGenerateAndStoreOtp(OtpKey(user.Id, newEmail), out var otp))
+                return Fail("A code was sent recently. Wait a minute before asking for another.");
+
             try
             {
-                var otp = _otpService.GenerateAndStoreOtp(OtpKey(user.Id, newEmail));
                 var (subject, htmlBody) = EmailTemplates.EmailChangeOtp(otp);
                 await _emailService.SendEmailAsync(newEmail, subject, htmlBody);
             }
             catch (Exception ex)
             {
+                _otpService.ReleaseOtp(OtpKey(user.Id, newEmail));
                 _logger.LogError(ex, "Sending the email-change code for user {UserId} failed.", user.Id);
                 return Fail("Could not send the code. Try again in a minute.");
             }

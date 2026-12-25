@@ -689,10 +689,23 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
         private async Task SendPasswordResetOtpAsync(string email)
         {
-            var otp = _OTPService.GenerateAndStoreOtp(email);
-            var (subject, htmlBody) = EmailTemplates.PasswordResetOtp(otp);
+            // On cooldown or over the hourly budget nothing is sent and the
+            // caller still answers with the same vague success: the code
+            // already in the inbox stays valid, and the response must not
+            // reveal whether the address exists or was mailed recently.
+            if (!_OTPService.TryGenerateAndStoreOtp(email, out var otp))
+                return;
 
-            await _emailService.SendEmailAsync(email, subject, htmlBody);
+            var (subject, htmlBody) = EmailTemplates.PasswordResetOtp(otp);
+            try
+            {
+                await _emailService.SendEmailAsync(email, subject, htmlBody);
+            }
+            catch
+            {
+                _OTPService.ReleaseOtp(email);
+                throw;
+            }
         }
 
         // One place issues the session: the JWT plus a refresh token of its own. Every

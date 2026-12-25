@@ -28,6 +28,16 @@ namespace ValorantTournament.API
                 // access restrictions on so nothing can call it directly and forge the header.
                 options.KnownIPNetworks.Clear();
                 options.KnownProxies.Clear();
+
+                // Cloudflare in front of App Service is two hops. The default
+                // limit of 1 unwraps only App Service and leaves the Cloudflare
+                // edge address as the client IP, so every player behind that
+                // edge shares one rate-limit bucket and one login-delay pair.
+                // Set ForwardedHeaders:ForwardLimit=1 if there is no Cloudflare
+                // (or other CDN) in front: trusting one hop too many lets a
+                // caller forge the leftmost X-Forwarded-For entry.
+                options.ForwardLimit =
+                    builder.Configuration.GetValue<int?>("ForwardedHeaders:ForwardLimit") ?? 2;
             });
 
             var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();

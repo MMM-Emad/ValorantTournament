@@ -42,6 +42,7 @@ namespace ValorantTournament.API.Controllers
             return Respond(result);
         }
 
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         [HttpPost("change-password")]
         public async Task<IActionResult> ChangePassword([FromBody] ChangeProfilePasswordDTO changeDTO)
         {

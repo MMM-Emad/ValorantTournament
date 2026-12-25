@@ -156,6 +156,7 @@ variables, `:` becomes `__` (e.g. `JWT__Key`, `Cors__AllowedOrigins__0`).
 | `JWT:Audience` | Token audience, validated on every request |
 | `JWT:DurationInMinutes` | Access-token lifetime; must be a positive number |
 | `Cors:AllowedOrigins` | Array of exact client origins (scheme + host, no trailing slash). Unset falls back to localhost:5173 — wrong in production |
+| `ForwardedHeaders:ForwardLimit` | Proxy hops in front of the API. Default 2 (Cloudflare + App Service); set 1 with no CDN, or client IPs — and every per-IP limit — are wrong |
 | `Auth:CookieSameSite` | `None` (default, cross-site client/API) or `Lax`. Set `Lax` once client and API share one registrable domain — see the deploy checklist |
 | `BrevoSettings:ApiKey` | Brevo transactional email (OTP codes) |
 | `BrevoSettings:SenderEmail` | From address for OTP email |

@@ -22,6 +22,15 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
         // guess walks around. Five wrong tries burn the code.
         private const int MaxAttempts = 5;
 
+        // Send budget per address: one code a minute, five an hour. Without it
+        // one caller could drain the mail provider's daily quota through the
+        // forgot-password endpoint and keep replacing a victim's code before
+        // they could type it.
+        private static readonly TimeSpan ResendCooldown = TimeSpan.FromSeconds(60);
+        private const int MaxSendsPerHour = 5;
+
+        private sealed record SendBudget(List<DateTimeOffset> SentAt);
+
         private sealed record OtpEntry(string Code, int Attempts, DateTimeOffset ExpiresAt);
 
         public OTPService(IMemoryCache cache)
@@ -31,13 +40,57 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
 
         public string GenerateAndStoreOtp(string email)
         {
-            var otpCode = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
-            var entry = new OtpEntry(otpCode, 0, DateTimeOffset.UtcNow.Add(_expirationTime));
+            TryGenerateAndStoreOtp(email, out var otpCode);
+            return otpCode;
+        }
+
+        public bool TryGenerateAndStoreOtp(string email, out string otpCode)
+        {
             lock (_gate)
             {
+                var now = DateTimeOffset.UtcNow;
+                var budgetKey = BudgetKey(email);
+                _cache.TryGetValue(budgetKey, out SendBudget? budget);
+                var sentAt = budget?.SentAt
+                    .Where(t => t > now.AddHours(-1))
+                    .ToList() ?? new List<DateTimeOffset>();
+
+                if (sentAt.Count >= MaxSendsPerHour ||
+                    (sentAt.Count > 0 && sentAt[^1] > now - ResendCooldown))
+                {
+                    // Refused: the code already in the player's inbox stays
+                    // valid instead of being silently replaced.
+                    otpCode = string.Empty;
+                    return false;
+                }
+
+                otpCode = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+                var entry = new OtpEntry(otpCode, 0, now.Add(_expirationTime));
                 _cache.Set(CacheKey(email), entry, _expirationTime);
+
+                sentAt.Add(now);
+                _cache.Set(budgetKey, new SendBudget(sentAt), TimeSpan.FromHours(1));
+                return true;
             }
-            return otpCode;
+        }
+
+        public void ReleaseOtp(string email)
+        {
+            lock (_gate)
+            {
+                _cache.Remove(CacheKey(email));
+
+                // Drop the cooldown stamp so a failed send can be retried at
+                // once; the hourly count keeps the failed attempt.
+                var budgetKey = BudgetKey(email);
+                if (_cache.TryGetValue(budgetKey, out SendBudget? budget) && budget is not null
+                    && budget.SentAt.Count > 0)
+                {
+                    var sentAt = budget.SentAt.ToList();
+                    sentAt[^1] = DateTimeOffset.UtcNow - ResendCooldown;
+                    _cache.Set(budgetKey, new SendBudget(sentAt), TimeSpan.FromHours(1));
+                }
+            }
         }
 
         public bool ValidateOtp(string email, string providedOtp)
@@ -81,5 +134,7 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
         }
 
         private static string CacheKey(string email) => $"OTP_{email.ToLowerInvariant()}";
+
+        private static string BudgetKey(string email) => $"OTP_SENDS_{email.ToLowerInvariant()}";
     }
 }
