@@ -171,11 +171,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     atRisk.Add("result history");
 
                 if (atRisk.Count > 0)
+                {
+                    // A veto on its own is recoverable: resetting it clears the block.
+                    var hint = atRisk.Count == 1 && atRisk[0] == "map vetoes"
+                        ? " Reset the veto first if you still want to redraw."
+                        : string.Empty;
                     return new BracketResponseDTO
                     {
                         IsSuccess = false,
-                        Message = $"Redrawing would delete {string.Join(", ", atRisk)}, so the bracket can no longer be redrawn."
+                        Message = $"Redrawing would delete {string.Join(", ", atRisk)}, so the bracket can no longer be redrawn.{hint}"
                     };
+                }
 
                 // Matches point at their rounds with a Restrict FK, and at each other, so the
                 // links are cleared first, then the matches, then the rounds.

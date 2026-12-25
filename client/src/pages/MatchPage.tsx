@@ -414,12 +414,17 @@ export default function MatchPage() {
                 disabled={played}
                 className="min-w-0 flex-1 border border-line bg-ink px-3 py-2 text-sm outline-none placeholder:text-val-muted/60 focus:border-val-red"
               />
-              <label className="cursor-pointer border border-line px-3 py-2 text-[12px] uppercase tracking-[0.16em] text-val-muted hover:text-val-white">
+              <label
+                className={`border border-line px-3 py-2 text-[12px] uppercase tracking-[0.16em] text-val-muted ${
+                  played ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:text-val-white'
+                }`}
+              >
                 {chatFile ? chatFile.name.slice(0, 18) : 'Screenshot'}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   className="hidden"
+                  disabled={played}
                   onChange={(e) => setChatFile(e.target.files?.[0] ?? null)}
                 />
               </label>
