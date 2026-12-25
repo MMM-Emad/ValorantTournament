@@ -144,6 +144,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             });
 
             _context.Teams.Add(team);
+            await CancelOtherInvitesAsync(userId, tournament.Id);
 
             try
             {
@@ -463,6 +464,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .OrderByDescending(i => i.CreatedAt)
                 .ToListAsync();
 
+            // Only invites that can still be accepted: registration open and
+            // the team still in. The rest would only light the badge.
+            invites = invites
+                .Where(i => i.Team.Tournament is not null
+                    && IsRegistrationOpen(i.Team.Tournament)
+                    && i.Team.Status is not (TeamStatus.Withdrawn or TeamStatus.WithdrawalRequested))
+                .ToList();
+
             var users = await LoadInvitedUsersAsync(invites);
 
             return new InviteListResponseDTO
@@ -521,6 +530,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             invite.InvitedUserId = userId;
             invite.Status = InviteStatus.Accepted;
             invite.RespondedAt = DateTime.UtcNow;
+            await CancelOtherInvitesAsync(userId, team.TournamentId, invite.Id);
 
             // The member row and the team row go in one save. The team row carries the concurrency
             // token, so two players accepting the last seat at the same moment cannot both win, and
@@ -761,6 +771,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             team.Status = TeamStatus.Withdrawn;
             team.WithdrawalApprovedByUserId = adminUserId;
+            // Its pending invites die with it instead of holding seats and
+            // lighting badges for a team that is out.
+            foreach (var invite in team.Invites.Where(i => i.Status == InviteStatus.Pending))
+            {
+                invite.Status = InviteStatus.Cancelled;
+                invite.RespondedAt = DateTime.UtcNow;
+            }
             await _context.SaveChangesAsync();
 
             // A withdrawal counts as a loss once play has started: the bracket resolves
@@ -908,7 +925,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // A pending invite holds its seat: open slots are the roster cap minus
             // members minus pending invites, and a code must not take a seat an
             // invited player is waiting on. The captain frees one by cancelling it.
-            if (await InviteSlotsLeftAsync(team) <= 0)
+            // The player's own invite is their seat, though: joining by code
+            // with it pending used to be refused by the very seat held for them.
+            var ownInvite = await _context.TeamInvites.FirstOrDefaultAsync(i =>
+                i.TeamId == team.Id
+                && i.InvitedUserId == userId
+                && i.Status == InviteStatus.Pending
+                && i.ExpiresAt > DateTime.UtcNow);
+            if (ownInvite is null && await InviteSlotsLeftAsync(team) <= 0)
                 return new TeamResponseDTO { Message = "Every open seat is held by a pending invite. Ask the captain to cancel an invite to free one!" };
 
             var myRiotId = await _context.Users
@@ -941,6 +965,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // Five members flips the team to Registered, exactly like an accepted invite.
             RefreshStatus(team);
             TouchTeam(team);
+            if (ownInvite is not null)
+            {
+                ownInvite.Status = InviteStatus.Accepted;
+                ownInvite.RespondedAt = DateTime.UtcNow;
+            }
+            await CancelOtherInvitesAsync(userId, team.TournamentId, ownInvite?.Id);
 
             try
             {
@@ -1007,6 +1037,25 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 "This team has a withdrawal waiting for the admin, so it cannot be changed.",
             _ => null
         };
+
+        // Once a player is in a team (or runs the tournament) every other
+        // pending invite of theirs in it is dead weight: it holds a seat on
+        // another roster and keeps their invite badge lit. Cancel them in
+        // the same save as the join.
+        private async Task CancelOtherInvitesAsync(string userId, int tournamentId, int? exceptInviteId = null)
+        {
+            var others = await _context.TeamInvites
+                .Where(i => i.InvitedUserId == userId
+                    && i.Status == InviteStatus.Pending
+                    && i.Team.TournamentId == tournamentId
+                    && (exceptInviteId == null || i.Id != exceptInviteId.Value))
+                .ToListAsync();
+            foreach (var other in others)
+            {
+                other.Status = InviteStatus.Cancelled;
+                other.RespondedAt = DateTime.UtcNow;
+            }
+        }
 
         private void TouchTeam(Team team) =>
             _context.Entry(team).Property(t => t.Status).IsModified = true;

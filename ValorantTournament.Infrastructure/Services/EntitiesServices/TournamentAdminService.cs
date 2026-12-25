@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using ValorantTournament.Application.DTOs.TournamentDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
+using ValorantTournament.Domain.Enums;
 using ValorantTournament.Infrastructure.Persistence;
 
 namespace ValorantTournament.Infrastructure.Services.EntitiesServices
@@ -177,6 +178,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
 
             _context.TournamentAdmins.Add(row);
+
+            // Running the tournament and holding a player's seat in it are
+            // exclusive; their pending invites here are cancelled with it.
+            var invites = await _context.TeamInvites
+                .Where(i => i.InvitedUserId == user.Id
+                    && i.Status == InviteStatus.Pending
+                    && i.Team.TournamentId == tournamentId)
+                .ToListAsync();
+            foreach (var invite in invites)
+            {
+                invite.Status = InviteStatus.Cancelled;
+                invite.RespondedAt = DateTime.UtcNow;
+            }
+
             await _context.SaveChangesAsync();
 
             return new TournamentAdminResponseDTO
