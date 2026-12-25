@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Chip } from './ui'
 import { setRoundTime } from '../api/bracket'
@@ -162,11 +162,13 @@ function RoundColumn({
         setSpine(null)
         return
       }
-      const outer = box.getBoundingClientRect()
-      const first = cards[0].getBoundingClientRect()
-      const last = cards[cards.length - 1].getBoundingClientRect()
-      const top = first.top + first.height / 2 - outer.top
-      const bottom = last.top + last.height / 2 - outer.top
+      // offsetTop/offsetHeight are layout pixels, untouched by the viewport's
+      // zoom transform; getBoundingClientRect would return scaled values and
+      // the spine would drift at any zoom other than 100%.
+      const first = cards[0]
+      const last = cards[cards.length - 1]
+      const top = first.offsetTop + first.offsetHeight / 2
+      const bottom = last.offsetTop + last.offsetHeight / 2
       const height = Math.max(0, bottom - top)
       setSpine((prev) =>
         prev && Math.abs(prev.top - top) < 0.5 && Math.abs(prev.height - height) < 0.5
@@ -202,7 +204,7 @@ function RoundColumn({
   }
 
   return (
-    <div className="flex min-w-[15rem] flex-1 flex-col">
+    <div data-round-column className="flex w-64 shrink-0 flex-col">
       <div className="border-b border-white/10 pb-2.5">
         <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted/70">
           {round.name}
@@ -274,6 +276,237 @@ function RoundColumn({
   )
 }
 
+
+type View = { x: number; y: number; k: number }
+const MIN_ZOOM = 0.3
+const MAX_ZOOM = 1.5
+const PAN_MARGIN = 48
+
+// Fixed-height window the whole bracket lives in: drag the background to pan,
+// Ctrl+scroll / pinch / buttons to zoom. Cards keep their own clicks, links
+// and admin inputs — a pan only starts on empty space.
+function BracketViewport({ rounds, focusIndex, children }: {
+  rounds: BracketRound[]
+  focusIndex: number
+  children: React.ReactNode
+}) {
+  const windowRef = useRef<HTMLDivElement | null>(null)
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const [view, setView] = useState<View | null>(null)
+  const viewRef = useRef<View>({ x: 0, y: 0, k: 1 })
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
+  const drag = useRef<{ id: number; startX: number; startY: number; view: View; moved: boolean } | null>(null)
+  const pinch = useRef<{ dist: number; mid: { x: number; y: number }; view: View } | null>(null)
+  const [grabbing, setGrabbing] = useState(false)
+
+  const clamp = useCallback((v: View): View => {
+    const win = windowRef.current
+    const content = contentRef.current
+    if (!win || !content) return v
+    const k = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, v.k))
+    const w = content.offsetWidth * k
+    const h = content.offsetHeight * k
+    const x = w <= win.clientWidth ? (win.clientWidth - w) / 2
+      : Math.min(PAN_MARGIN, Math.max(win.clientWidth - w - PAN_MARGIN, v.x))
+    const y = h <= win.clientHeight ? (win.clientHeight - h) / 2
+      : Math.min(PAN_MARGIN, Math.max(win.clientHeight - h - PAN_MARGIN, v.y))
+    return { x, y, k }
+  }, [])
+
+  const apply = useCallback((v: View) => {
+    const next = clamp(v)
+    viewRef.current = next
+    setView(next)
+  }, [clamp])
+
+  const fit = useCallback(() => {
+    const win = windowRef.current
+    const content = contentRef.current
+    if (!win || !content) return
+    const k = Math.min((win.clientWidth - 32) / content.offsetWidth,
+      (win.clientHeight - 32) / content.offsetHeight, 1)
+    apply({ k, x: (win.clientWidth - content.offsetWidth * k) / 2,
+      y: (win.clientHeight - content.offsetHeight * k) / 2 })
+  }, [apply])
+
+  // 100%, scrolled so the current round is in view.
+  const focusCurrent = useCallback(() => {
+    const win = windowRef.current
+    const content = contentRef.current
+    if (!win || !content) return
+    if (content.offsetWidth <= win.clientWidth && content.offsetHeight <= win.clientHeight) {
+      apply({ k: 1, x: (win.clientWidth - content.offsetWidth) / 2,
+        y: (win.clientHeight - content.offsetHeight) / 2 })
+      return
+    }
+    const column = content.querySelectorAll<HTMLElement>('[data-round-column]')[focusIndex]
+    apply({ k: 1, x: column ? 24 - column.offsetLeft : 24, y: 24 })
+  }, [apply, focusIndex])
+
+  // Open on the current round; refit when the bracket side switches.
+  useLayoutEffect(() => { focusCurrent() }, [focusCurrent, rounds])
+
+  // Keep the bracket reachable when the window resizes.
+  useEffect(() => {
+    const win = windowRef.current
+    if (!win) return
+    const observer = new ResizeObserver(() => apply(viewRef.current))
+    observer.observe(win)
+    return () => observer.disconnect()
+  }, [apply])
+
+  const zoomAround = useCallback((cx: number, cy: number, factor: number) => {
+    const v = viewRef.current
+    const k = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, v.k * factor))
+    const ratio = k / v.k
+    apply({ k, x: cx - (cx - v.x) * ratio, y: cy - (cy - v.y) * ratio })
+  }, [apply])
+
+  // Wheel inside the window scrolls the bracket; outside it the page
+  // scrolls as usual. Once the bracket hits its pan limit in that
+  // direction the event is left alone, so the page takes over instead of
+  // the scroll dying inside the window. Ctrl+wheel zooms. Needs a
+  // non-passive listener to preventDefault.
+  useEffect(() => {
+    const win = windowRef.current
+    if (!win) return
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) {
+        event.preventDefault()
+        const rect = win.getBoundingClientRect()
+        zoomAround(event.clientX - rect.left, event.clientY - rect.top,
+          Math.exp(-event.deltaY * 0.002))
+        return
+      }
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? win.clientHeight : 1
+      const dx = (event.shiftKey ? event.deltaY : event.deltaX) * unit
+      const dy = (event.shiftKey ? 0 : event.deltaY) * unit
+      const v = viewRef.current
+      const next = clamp({ k: v.k, x: v.x - dx, y: v.y - dy })
+      if (next.x === v.x && next.y === v.y) return
+      event.preventDefault()
+      apply(next)
+    }
+    win.addEventListener('wheel', onWheel, { passive: false })
+    return () => win.removeEventListener('wheel', onWheel)
+  }, [apply, clamp, zoomAround])
+
+  const local = (event: React.PointerEvent) => {
+    const rect = windowRef.current!.getBoundingClientRect()
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+  }
+
+  const onPointerDown = (event: React.PointerEvent) => {
+    const point = local(event)
+    pointers.current.set(event.pointerId, point)
+    if (pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()]
+      pinch.current = {
+        dist: Math.hypot(a.x - b.x, a.y - b.y),
+        mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+        view: viewRef.current,
+      }
+      drag.current = null
+      return
+    }
+    // Pan starts on background only, so card links/inputs/buttons are untouched.
+    if ((event.target as HTMLElement).closest('a, button, input, select, textarea, [data-bracket-card]')) return
+    drag.current = { id: event.pointerId, startX: point.x, startY: point.y, view: viewRef.current, moved: false }
+    windowRef.current?.setPointerCapture(event.pointerId)
+    setGrabbing(true)
+  }
+
+  const onPointerMove = (event: React.PointerEvent) => {
+    if (!pointers.current.has(event.pointerId)) return
+    const point = local(event)
+    pointers.current.set(event.pointerId, point)
+    if (pinch.current && pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()]
+      const dist = Math.hypot(a.x - b.x, a.y - b.y)
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+      const start = pinch.current
+      const k = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, start.view.k * (dist / start.dist)))
+      const ratio = k / start.view.k
+      apply({ k, x: mid.x - (start.mid.x - start.view.x) * ratio,
+        y: mid.y - (start.mid.y - start.view.y) * ratio })
+      return
+    }
+    const d = drag.current
+    if (!d || d.id !== event.pointerId) return
+    const dx = point.x - d.startX
+    const dy = point.y - d.startY
+    if (Math.abs(dx) + Math.abs(dy) > 4) d.moved = true
+    if (d.moved) apply({ ...d.view, x: d.view.x + dx, y: d.view.y + dy })
+  }
+
+  const endPointer = (event: React.PointerEvent) => {
+    pointers.current.delete(event.pointerId)
+    if (pointers.current.size < 2) pinch.current = null
+    if (drag.current?.id === event.pointerId) {
+      // A real drag must not turn into a click on release.
+      if (drag.current.moved) {
+        const swallow = (click: MouseEvent) => { click.preventDefault(); click.stopPropagation() }
+        window.addEventListener('click', swallow, { capture: true, once: true })
+      }
+      drag.current = null
+      setGrabbing(false)
+    }
+  }
+
+  const zoomStep = (factor: number) => {
+    const win = windowRef.current
+    if (win) zoomAround(win.clientWidth / 2, win.clientHeight / 2, factor)
+  }
+
+  const control =
+    'border border-line bg-ink-deep/85 px-2.5 py-1.5 text-[12px] font-bold uppercase tracking-[0.1em] text-val-muted backdrop-blur transition-colors hover:border-val-red/60 hover:text-val-white'
+
+  return (
+    <div
+      ref={windowRef}
+      tabIndex={0}
+      aria-label="Bracket viewer. Drag to pan, control scroll to zoom."
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endPointer}
+      onPointerCancel={endPointer}
+      onKeyDown={(event) => {
+        const step = 64
+        const v = viewRef.current
+        if (event.key === 'ArrowLeft') apply({ ...v, x: v.x + step })
+        else if (event.key === 'ArrowRight') apply({ ...v, x: v.x - step })
+        else if (event.key === 'ArrowUp') apply({ ...v, y: v.y + step })
+        else if (event.key === 'ArrowDown') apply({ ...v, y: v.y - step })
+        else return
+        event.preventDefault()
+      }}
+      className={`relative h-[62svh] max-h-[760px] min-h-[400px] touch-none select-none overflow-hidden [&_input]:select-text [&_textarea]:select-text border border-line bg-ink-deep/40 outline-none focus-visible:border-val-red/60 sm:h-[70vh] ${grabbing ? 'cursor-grabbing' : 'cursor-grab'}`}
+    >
+      <div
+        ref={contentRef}
+        className="absolute left-0 top-0 w-max origin-top-left will-change-transform"
+        style={view ? { transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` } : { visibility: 'hidden' }}
+      >
+        {children}
+      </div>
+
+      <div className="absolute right-3 top-3 flex items-center gap-1.5">
+        <button type="button" aria-label="Zoom out" className={control} onClick={() => zoomStep(1 / 1.25)}>-</button>
+        <span className="min-w-12 text-center text-[12px] font-bold tabular text-val-muted">
+          {Math.round((view?.k ?? 1) * 100)}%
+        </span>
+        <button type="button" aria-label="Zoom in" className={control} onClick={() => zoomStep(1.25)}>+</button>
+        <button type="button" className={control} onClick={fit}>Fit</button>
+        <button type="button" className={control} onClick={focusCurrent}>Reset</button>
+      </div>
+
+      <p className="pointer-events-none absolute bottom-3 left-3 text-[11px] uppercase tracking-[0.14em] text-val-muted/60">
+        Drag or scroll to pan - Ctrl+scroll to zoom
+      </p>
+    </div>
+  )
+}
+
 export default function BracketView({ bracket, onSaved }: { bracket: Bracket; onSaved?: () => void }) {
   const afterSave = onSaved ?? (() => window.location.reload())
   const hasLower = bracket.hasLowerBracket && bracket.lowerBracket.length > 0
@@ -302,6 +535,19 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
     rounds.find((r) => r.id === roundId) ??
     rounds.find((r) => r.matches.some((m) => m.status === 'AwaitingResult')) ??
     rounds[0]
+
+  // The round to open on: first with a playable match, else first unfinished,
+  // else the last one.
+  const focusIndex = Math.max(
+    0,
+    (() => {
+      const ready = rounds.findIndex((r) => r.matches.some((m) => m.status === 'AwaitingResult'))
+      if (ready >= 0) return ready
+      const open = rounds.findIndex((r) =>
+        r.matches.some((m) => m.status !== 'Done' && m.status !== 'Forfeit' && m.status !== 'Bye'))
+      return open >= 0 ? open : rounds.length - 1
+    })(),
+  )
 
   const switchSide = (next: 'upper' | 'lower') => {
     setSide(next)
@@ -352,8 +598,8 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
       </div>
 
       {columns ? (
-        <div className="-mx-1 overflow-x-auto pb-2">
-          <div className="flex gap-12 px-1">
+        <BracketViewport key={side} rounds={rounds} focusIndex={focusIndex}>
+          <div className="flex gap-12 p-6">
             {rounds.map((round, index) => (
               <RoundColumn
                 key={round.id}
@@ -364,7 +610,7 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
               />
             ))}
           </div>
-        </div>
+        </BracketViewport>
       ) : (
         <>
           <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
