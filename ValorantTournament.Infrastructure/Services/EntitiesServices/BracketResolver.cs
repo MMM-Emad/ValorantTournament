@@ -178,6 +178,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         // the next match treats this side as empty, like a bye that never was.
                         abandoned.Status = MatchStatus.Forfeit;
                         abandoned.WinnerTeamId = null;
+                        await CancelOpenVetoAsync(context, abandoned.Id);
                         abandoned.ConfirmedAt = DateTime.UtcNow;
                         await ClearEnteredMapsAsync(context, abandoned.Id);
                         await context.SaveChangesAsync();
@@ -233,6 +234,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
                     match.Status = MatchStatus.Bye;
                     match.WinnerTeamId = teamWithdrew ? null : team;
+                    await CancelOpenVetoAsync(context, match.Id);
                     match.ConfirmedAt = DateTime.UtcNow;
                     changed = true;
 
@@ -259,6 +261,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // one by hand. Maps entered before a team withdrew would still show on the
         // match and inflate map difference, so they are cleared. Queried per match
         // here rather than included for every match in every resolve pass.
+        // A match the resolver ends (forfeit or bye) takes any running veto
+        // with it, so captains cannot keep acting on a decided match.
+        private static async Task CancelOpenVetoAsync(AppDbContext context, int matchId)
+        {
+            var open = await context.VetoSessions
+                .FirstOrDefaultAsync(s => s.MatchId == matchId && s.State == VetoState.InProgress);
+            if (open is not null)
+                open.State = VetoState.Cancelled;
+        }
+
         private static async Task ClearEnteredMapsAsync(AppDbContext context, int matchId)
         {
             foreach (var playedMap in await context.MatchMaps
@@ -281,6 +293,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             match.Status = MatchStatus.Forfeit;
             match.WinnerTeamId = winnerTeamId;
+            await CancelOpenVetoAsync(context, match.Id);
             match.ConfirmedAt = DateTime.UtcNow;
             match.ScoreEnteredByAdminId = actorUserId;
 

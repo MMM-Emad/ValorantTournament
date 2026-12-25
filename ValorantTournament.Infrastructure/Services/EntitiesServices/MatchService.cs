@@ -335,6 +335,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 playedMap.ResultEnteredAt = null;
             }
 
+            // A veto still running on this match is over with it: left open,
+            // the captains could keep acting on a decided match.
+            var openVeto = await _context.VetoSessions
+                .FirstOrDefaultAsync(s => s.MatchId == match.Id && s.State == VetoState.InProgress);
+            if (openVeto is not null)
+                openVeto.State = VetoState.Cancelled;
+
             match.Status = MatchStatus.Forfeit;
             match.WinnerTeamId = winnerId;
             match.ConfirmedAt = DateTime.UtcNow;

@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using ValorantTournament.Application.DTOs.VetoDTOs;
+using ValorantTournament.Application.Exceptions;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Domain.Enums;
@@ -220,11 +221,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (step.Action == VetoAction.SidePick)
             {
-                if (string.IsNullOrWhiteSpace(vetoActionDTO.Side) ||
-                    !Enum.TryParse<MapSide>(vetoActionDTO.Side, true, out var side))
+                // By name only: Enum.TryParse happily turns "999" into a
+                // MapSide that does not exist and would store it as the pick.
+                var side = vetoActionDTO.Side?.Trim() switch
+                {
+                    var name when string.Equals(name, nameof(MapSide.Attack), StringComparison.OrdinalIgnoreCase)
+                        => (MapSide?)MapSide.Attack,
+                    var name when string.Equals(name, nameof(MapSide.Defense), StringComparison.OrdinalIgnoreCase)
+                        => (MapSide?)MapSide.Defense,
+                    _ => null
+                };
+                if (side is null)
                     return new VetoResponseDTO { IsSuccess = false, Message = "Choose a side: Attack or Defense." };
 
-                step.Side = side;
+                step.Side = side.Value;
                 step.ActedAt = DateTime.UtcNow;
                 step.ActedByAdminId = isAdmin ? userId : null;
             }
@@ -304,7 +314,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 await _context.SaveChangesAsync();
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException exception) when (IsUniqueViolation(exception))
             {
                 // Two requests reached the last step at once and both tried to add the decider step,
                 // so the second hits the unique index on (session, step number). Its work is not
@@ -329,6 +339,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Veto = await BuildDTOAsync(current, match)
                 };
             }
+            // A concurrency clash or a real SQL failure is not "already
+            // advanced": it propagates, and the middleware answers the
+            // conflict (or 500 with a reference) it actually is.
 
             return new VetoResponseDTO
             {
@@ -383,6 +396,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private async Task BuildMatchMapsAsync(Match match, VetoSession session)
         {
             var existing = await _context.MatchMaps.Where(m => m.MatchId == match.Id).ToListAsync();
+            // Rebuilding the map list must never erase entered scores. The
+            // status and session checks should make this unreachable; if it
+            // is reached, refuse loudly instead of wiping results.
+            if (existing.Any(m => m.ResultEnteredAt is not null))
+                throw new ConflictException(
+                    "This match already has map results, so its maps cannot be rebuilt. Reload the match.");
             if (existing.Count > 0)
                 _context.MatchMaps.RemoveRange(existing);
 
@@ -582,5 +601,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 }).ToList()
             };
         }
+
+        private static bool IsUniqueViolation(DbUpdateException exception) =>
+            exception.InnerException is Microsoft.Data.SqlClient.SqlException sql
+            && sql.Number is 2601 or 2627;
     }
 }
