@@ -203,7 +203,13 @@ export default function TeamPage() {
       {teams.map((team) => {
         const isCaptain = team.captainUserId === user?.id
         // The API decides: registration has to be open right now, not just the status saying so.
-        const rosterOpen = team.tournamentStatus === 'Registration' && team.registrationOpen
+        // A team on its way out is frozen in the API; mirror that here so
+        // no control is offered that only answers with an error toast.
+        const rosterOpen =
+          team.tournamentStatus === 'Registration' &&
+          team.registrationOpen &&
+          team.status !== 'Withdrawn' &&
+          team.status !== 'WithdrawalRequested'
         const empty = team.maxMembers - team.memberCount
 
         return (

@@ -733,27 +733,29 @@ export default function TournamentDetailPage() {
                         )}
                       </div>
                     )}
-                    {isAdmin && tournament.status !== 'Finished' && team.status !== 'Withdrawn' && (
+                    {isAdmin && tournament.status !== 'Finished' && (
                       <div className="mt-3 flex flex-wrap gap-2">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={busy}
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                `Disqualify ${team.name}? The team is out and its open matches become forfeits.`,
-                              )
-                            ) {
-                              void adminTeamAction(
-                                () => disqualifyTeam(team.id),
-                                'Team disqualified.',
-                              )
-                            }
-                          }}
-                        >
-                          Disqualify
-                        </Button>
+                        {team.status !== 'Withdrawn' && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Disqualify ${team.name}? The team is out and its open matches become forfeits.`,
+                                )
+                              ) {
+                                void adminTeamAction(
+                                  () => disqualifyTeam(team.id),
+                                  'Team disqualified.',
+                                )
+                              }
+                            }}
+                          >
+                            Disqualify
+                          </Button>
+                        )}
                         {!tournament.bracketGeneratedAt && (
                           <Button
                             size="sm"

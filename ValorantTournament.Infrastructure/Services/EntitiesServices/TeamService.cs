@@ -175,8 +175,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.CaptainUserId != userId)
                 return new TeamResponseDTO { Message = "Only the captain can edit the team!" };
 
-            if (team.Status == TeamStatus.Withdrawn)
-                return new TeamResponseDTO { Message = "This team has withdrawn from the tournament!" };
+            if (LeavingMessage(team) is { } leaving)
+                return new TeamResponseDTO { Message = leaving };
 
             // Renaming follows the same gate as every other team write: only while
             // registration is open, so the name is settled before the bracket exists.
@@ -287,7 +287,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (!canManage && team.CaptainUserId != userId)
                 return new TeamResponseDTO { Message = "Only the captain or an admin can remove the team!" };
 
-            if (team.Status == TeamStatus.Withdrawn)
+            // A withdrawn team that never reached the bracket can still be
+            // deleted by an admin: otherwise its captain is trapped in it
+            // (cannot leave, cannot join another team) and its name is held
+            // forever, which bites when registration is reopened. The
+            // in-bracket check below still protects a drawn team.
+            if (team.Status == TeamStatus.Withdrawn && !canManage)
                 return new TeamResponseDTO { Message = "This team has already withdrawn!" };
 
             // Deleting a team whose withdrawal is waiting would bypass the admin's
@@ -330,8 +335,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.CaptainUserId != userId)
                 return new InviteResponseDTO { Message = "Only the captain can invite players!" };
 
-            if (team.Status == TeamStatus.Withdrawn)
-                return new InviteResponseDTO { Message = "This team has withdrawn from the tournament!" };
+            if (LeavingMessage(team) is { } leaving)
+                return new InviteResponseDTO { Message = leaving };
 
             if (!IsRegistrationOpen(team.Tournament))
                 return new InviteResponseDTO { Message = "Registration is closed for this tournament!" };
@@ -603,6 +608,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (memberUserId == actorUserId)
                 return new TeamResponseDTO { Message = "The captain cannot remove themselves, hand over the team instead!" };
 
+            if (LeavingMessage(team) is { } leaving)
+                return new TeamResponseDTO { Message = leaving };
+
             if (!IsRegistrationOpen(team.Tournament))
                 return new TeamResponseDTO { Message = RosterLockedMessage };
 
@@ -636,6 +644,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (team.CaptainUserId == userId)
                 return new TeamResponseDTO { Message = "The captain cannot leave the team, remove the team instead!" };
+
+            if (LeavingMessage(team) is { } leaving)
+                return new TeamResponseDTO { Message = leaving };
 
             if (!IsRegistrationOpen(team.Tournament))
                 return new TeamResponseDTO { Message = RosterLockedMessage };
@@ -962,8 +973,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.CaptainUserId != userId)
                 return new TeamResponseDTO { Message = "Only the captain can change the join code!" };
 
-            if (team.Status == TeamStatus.Withdrawn)
-                return new TeamResponseDTO { Message = "This team has withdrawn from the tournament!" };
+            if (LeavingMessage(team) is { } leaving)
+                return new TeamResponseDTO { Message = leaving };
 
             if (!IsRegistrationOpen(team.Tournament))
                 return new TeamResponseDTO { Message = RosterLockedMessage };
@@ -985,6 +996,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // even when no column value actually changed (a sixth member joining
         // a Registered team, an invite sent or cancelled). Roster-size races
         // then lose with a conflict instead of breaking the cap.
+        // A team on its way out is frozen: no roster or name changes while a
+        // withdrawal waits, and none after it lands. Without this, reopening
+        // registration let players leave a withdrawn team one by one while
+        // its captain stayed trapped in it forever.
+        private static string? LeavingMessage(Team team) => team.Status switch
+        {
+            TeamStatus.Withdrawn => "This team has withdrawn from the tournament!",
+            TeamStatus.WithdrawalRequested =>
+                "This team has a withdrawal waiting for the admin, so it cannot be changed.",
+            _ => null
+        };
+
         private void TouchTeam(Team team) =>
             _context.Entry(team).Property(t => t.Status).IsModified = true;
 
