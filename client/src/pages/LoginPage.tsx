@@ -3,17 +3,16 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { login } from '../api/auth'
 import AuthShell, { Alert } from '../components/AuthShell'
 import { Button, Field } from '../components/ui'
+import { safeReturnTo } from '../lib/returnTo'
 
 export default function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const prefill =
     (location.state as { email?: string; notice?: string; from?: string } | null) ?? null
-  // Where the user was headed before the session ended or a guard sent them here.
-  // Only an internal path is honoured, never an absolute or protocol-relative URL.
-  const fromParam = new URLSearchParams(location.search).get('from') ?? prefill?.from
-  const destination =
-    fromParam && fromParam.startsWith('/') && !fromParam.startsWith('//') ? fromParam : null
+  // Where the user was headed before the session ended or a guard sent them
+  // here. GuestOnly reads the same value for the redirect that actually fires.
+  const destination = safeReturnTo(location.search, location.state)
 
   const [email, setEmail] = useState(prefill?.email ?? '')
   const [password, setPassword] = useState('')
@@ -90,7 +89,9 @@ export default function LoginPage() {
 
       <p className="mt-6 text-xs text-val-muted">
         No account yet?{' '}
-        <Link to="/register" className="text-val-red underline-offset-4 hover:underline">
+        <Link
+          to={destination ? `/register?from=${encodeURIComponent(destination)}` : '/register'}
+          className="text-val-red underline-offset-4 hover:underline">
           Create an account
         </Link>
       </p>

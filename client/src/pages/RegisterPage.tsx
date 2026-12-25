@@ -1,13 +1,16 @@
 ﻿import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { AuthError, register } from '../api/auth'
 import AuthShell, { Alert, FieldHint, PasswordRules } from '../components/AuthShell'
 import { Button, Field } from '../components/ui'
+import { safeReturnTo } from '../lib/returnTo'
 
 const riotPattern = /^[^#\s]{3,}#[A-Za-z0-9]{3,}$/
 
 export default function RegisterPage() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const destination = safeReturnTo(location.search, location.state)
   const [form, setForm] = useState({
     userName: '',
     discordId: '',
@@ -44,7 +47,7 @@ export default function RegisterPage() {
         email: form.email.trim(),
         password: form.password,
       })
-      navigate(user.role === 'Admin' ? '/admin/maps' : '/', { replace: true })
+      navigate(destination ?? (user.role === 'Admin' ? '/admin/maps' : '/'), { replace: true })
     } catch (err) {
       setError(err instanceof AuthError || err instanceof Error ? err.message : 'Registration failed.')
     } finally {

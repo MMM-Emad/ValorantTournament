@@ -16,7 +16,10 @@ export default function ProtectedRoute({
   const user = useSession()
   const scope = useAdminScope()
 
-  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />
+  if (!user) {
+    const from = location.pathname + location.search + location.hash
+    return <Navigate to="/login" replace state={{ from }} />
+  }
 
   // adminOnly is the main-admin screens; staffOnly is the tournament admin area,
   // which a tournament admin reaches for the tournaments they were given.
