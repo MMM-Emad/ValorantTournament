@@ -393,10 +393,25 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // ---- seed the first upper round ----
             var firstUpper = upperRounds[0].Matches;
             int byes = size - shuffled.Count;
-            var byeSlots = Enumerable.Range(0, firstUpper.Count)
+            // Spread the byes over the pairs that feed one second-round
+            // match ({0,1}, {2,3}, ...) before doubling any pair up: two
+            // byes in one pair hand a team a second free pass in the lower
+            // bracket while another pair plays twice. Only when there are
+            // more byes than pairs does a pair take a second one.
+            var shuffledSlots = Enumerable.Range(0, firstUpper.Count)
                 .OrderBy(_ => random.Next())
-                .Take(byes)
-                .ToHashSet();
+                .ToList();
+            var byeSlots = new HashSet<int>();
+            foreach (var slot in shuffledSlots)
+            {
+                if (byeSlots.Count == byes) break;
+                if (!byeSlots.Contains(slot ^ 1)) byeSlots.Add(slot);
+            }
+            foreach (var slot in shuffledSlots)
+            {
+                if (byeSlots.Count == byes) break;
+                byeSlots.Add(slot);
+            }
 
             var pool = new Queue<int>(shuffled);
             for (int i = 0; i < firstUpper.Count; i++)
@@ -428,7 +443,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     else if (r + 1 < upperRounds.Count)
                     {
                         int targetIndex = lowerFedFromUpperRound.IndexOf(r + 1);
-                        match.LoserNextMatchId = lowerRounds[targetIndex].Matches[m].Id;
+                        var targetMatches = lowerRounds[targetIndex].Matches;
+                        // Cross-seed alternate mixed rounds: dropping loser
+                        // m straight into lower match m can pair it with the
+                        // team it just beat a round earlier (that team won
+                        // its lower match in the same slot). Reversing the
+                        // order on alternate drops keeps the halves apart
+                        // for as long as the bracket allows.
+                        int target = r % 2 == 1 ? targetMatches.Count - 1 - m : m;
+                        match.LoserNextMatchId = targetMatches[target].Id;
                     }
                     else
                     {
