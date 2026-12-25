@@ -140,7 +140,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public async Task<TournamentAdminResponseDTO> AddAsync(int tournamentId, string email, string addedByUserId)
         {
-            if (!await _context.Tournaments.AnyAsync(t => t.Id == tournamentId))
+            var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId);
+            if (tournament is null)
                 return new TournamentAdminResponseDTO { Message = "Tournament not found!" };
 
             var cleanEmail = (email ?? string.Empty).Trim();
@@ -178,6 +179,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
 
             _context.TournamentAdmins.Add(row);
+            // Serialise against a concurrent join/create by the same player:
+            // those writes touch the tournament row too, so one side loses
+            // with a conflict instead of producing a player-admin.
+            _context.Entry(tournament).Property(t => t.Status).IsModified = true;
 
             // Running the tournament and holding a player's seat in it are
             // exclusive; their pending invites here are cancelled with it.

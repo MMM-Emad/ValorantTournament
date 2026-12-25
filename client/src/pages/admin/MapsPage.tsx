@@ -82,7 +82,7 @@ export default function MapsPage() {
         setFormError(result.data.message ?? 'Could not add the map.')
         return
       }
-      toast.success('Map added.')
+      toast.success(result.data.message || 'Map added.')
       setName('')
       setImageUrl('')
       setFormError('')

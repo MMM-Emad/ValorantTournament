@@ -11,7 +11,7 @@ const steps = [
   {
     n: '01',
     title: 'Register',
-    body: 'Sign in with Discord, lock a Riot ID, and build your five before registration closes.',
+    body: 'Create an account, lock a Riot ID, and build your five before registration closes.',
   },
   {
     n: '02',
@@ -38,11 +38,22 @@ export default function HomePage() {
       .finally(() => setLoading(false))
   }, [])
 
-  const featured = tournaments.find((t) => t.status === 'Running') ?? tournaments[0] ?? null
+  const featured =
+    tournaments.find((t) => t.status === 'Running') ??
+    tournaments.find((t) => t.registrationOpen) ??
+    tournaments.find((t) => t.status !== 'Finished' && t.status !== 'Draft') ??
+    tournaments[0] ??
+    null
   const teamTotal = tournaments.reduce((sum, t) => sum + t.teamCount, 0)
   const openCount = tournaments.filter((t) => t.registrationOpen).length
   const liveCount = tournaments.filter((t) => t.status === 'Running').length
-  const shortlist = tournaments.slice(0, 3)
+  const shortlist = [...tournaments]
+    .sort((a, b) => {
+      const rank = (t: Tournament) =>
+        t.status === 'Running' ? 0 : t.registrationOpen ? 1 : t.status === 'Finished' ? 3 : 2
+      return rank(a) - rank(b)
+    })
+    .slice(0, 3)
 
   return (
     <div>

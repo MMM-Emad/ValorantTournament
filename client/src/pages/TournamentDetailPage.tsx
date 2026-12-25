@@ -57,6 +57,7 @@ export default function TournamentDetailPage() {
   const [rulesError, setRulesError] = useState('')
   const [rulesBusy, setRulesBusy] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+  const [sectionError, setSectionError] = useState('')
   // Hooks must run before the loading/not-found early returns below, in the
   // same order on every render (Rules of Hooks).
   const { canManage } = useAdminScope()
@@ -70,18 +71,37 @@ export default function TournamentDetailPage() {
         if (!alive) return
         setTournament(found)
         if (found) {
-          const list = await listTeams(found.id)
-          if (alive) setTeams(list)
+          // Each section fails on its own: one broken request must not
+          // dress the rest up as empty ("No teams yet", "Not drawn yet").
+          const failures: string[] = []
+          const list = await listTeams(found.id).catch(() => {
+            failures.push('teams')
+            return null
+          })
+          if (alive && list) setTeams(list)
 
-          const drawn = await getBracket(found.id).catch(() => null)
-          if (alive) {
-            setBracket(drawn?.bracket ?? null)
-            setBracketNote(drawn?.bracket ? '' : drawn?.message ?? '')
-            setBracketPublished(Boolean(drawn?.bracket?.bracketPublishedAt))
+          const drawn = await getBracket(found.id).catch(() => {
+            failures.push('bracket')
+            return null
+          })
+          if (alive && drawn) {
+            setBracket(drawn.bracket ?? null)
+            setBracketNote(drawn.bracket ? '' : drawn.message ?? '')
+            setBracketPublished(Boolean(drawn.bracket?.bracketPublishedAt))
           }
 
-          const played = await listMatches(found.id).catch(() => [] as Match[])
-          if (alive) setMatches(played)
+          const played = await listMatches(found.id).catch(() => {
+            failures.push('matches')
+            return null
+          })
+          if (alive && played) setMatches(played)
+          if (alive) {
+            setSectionError(
+              failures.length
+                ? `Could not load the ${failures.join(', ')}. What you see may be incomplete.`
+                : '',
+            )
+          }
         }
       })
       .catch((err) => {
@@ -321,6 +341,18 @@ export default function TournamentDetailPage() {
       </section>
 
       <div className="mx-auto max-w-6xl px-5 py-10">
+        {sectionError && (
+          <div className="mb-6 flex items-start justify-between gap-4 border border-val-red/50 bg-val-red/10 px-4 py-3">
+            <p className="text-sm text-val-red">{sectionError}</p>
+            <button
+              type="button"
+              onClick={() => setReloadKey((key) => key + 1)}
+              className="shrink-0 text-[12px] font-bold uppercase tracking-[0.14em] text-val-red hover:underline"
+            >
+              Retry
+            </button>
+          </div>
+        )}
         {championName && (
           <div className="panel cut-tl-br relative mb-10 overflow-hidden border border-val-red/50 px-6 py-6 shadow-[0_18px_44px_rgba(255,70,85,0.18)]">
             <div
@@ -472,26 +504,43 @@ export default function TournamentDetailPage() {
                     title={bracketNote ? 'Not published yet' : 'Not drawn yet'}
                     hint={bracketNote || 'The bracket is drawn at random once registration closes.'}
                   />
-                  {isAdmin && (
-                    <Button
-                      disabled={busy}
-                      onClick={async () => {
-                        setBusy(true)
-                        try {
-                          await generateBracket(tournament.id, false)
-                          const fresh = await getBracket(tournament.id)
-                          setBracket(fresh.bracket)
-                          toast.success('Bracket drawn.')
-                        } catch (e) {
-                          toast.error(e instanceof Error ? errorMessage(e) : 'Could not draw the bracket.')
-                        } finally {
-                          setBusy(false)
-                        }
-                      }}
-                    >
-                      Draw the bracket
-                    </Button>
-                  )}
+                  {isAdmin && !sectionError && (() => {
+                    const registered = teams.filter((t) => t.status === 'Registered').length
+                    const waiting = teams.some((t) => t.status === 'WithdrawalRequested')
+                    const reason =
+                      tournament.status === 'Finished'
+                        ? 'This tournament is finished.'
+                        : tournament.registrationOpen
+                          ? 'Registration is still open.'
+                          : registered < 2
+                            ? `Only ${registered} registered team${registered === 1 ? '' : 's'}; at least two are needed.`
+                            : waiting
+                              ? 'A withdrawal is waiting for a decision.'
+                              : ''
+                    return (
+                      <div className="flex flex-wrap items-center gap-3">
+                        <Button
+                          disabled={busy || Boolean(reason)}
+                          onClick={async () => {
+                            setBusy(true)
+                            try {
+                              await generateBracket(tournament.id, false)
+                              const fresh = await getBracket(tournament.id)
+                              setBracket(fresh.bracket)
+                              toast.success('Bracket drawn.')
+                            } catch (e) {
+                              toast.error(e instanceof Error ? errorMessage(e) : 'Could not draw the bracket.')
+                            } finally {
+                              setBusy(false)
+                            }
+                          }}
+                        >
+                          Draw the bracket
+                        </Button>
+                        {reason && <span className="text-xs text-val-muted">{reason}</span>}
+                      </div>
+                    )
+                  })()}
                 </div>
               ) : (
                 <>

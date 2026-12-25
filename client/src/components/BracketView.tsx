@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+﻿import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Chip } from './ui'
 import { setRoundTime } from '../api/bracket'
@@ -93,13 +93,13 @@ function MatchCard({ match, connector }: { match: Match; connector: boolean }) {
           name={match.teamAName}
           score={match.teamAScore}
           winner={played && match.winnerTeamId === match.teamAId}
-          played={played}
+          played={played || match.teamAScore > 0 || match.teamBScore > 0}
         />
         <Side
           name={match.teamBName}
           score={match.teamBScore}
           winner={played && match.winnerTeamId === match.teamBId}
-          played={played}
+          played={played || match.teamAScore > 0 || match.teamBScore > 0}
         />
       </div>
 
@@ -250,7 +250,10 @@ function RoundColumn({
               </div>
             ) : (
               <button
-                onClick={() => setEditing(true)}
+                onClick={() => {
+                  setValue(toLocalInput(round.scheduledAt))
+                  setEditing(true)
+                }}
                 className="text-[12px] uppercase text-val-muted/70 transition-colors hover:text-val-red"
               >
                 {round.scheduledAt ? 'Change round time' : 'Set round time'}
@@ -343,8 +346,16 @@ function BracketViewport({ rounds, focusIndex, children }: {
     apply({ k: 1, x: column ? 24 - column.offsetLeft : 24, y: 24 })
   }, [apply, focusIndex])
 
-  // Open on the current round; refit when the bracket side switches.
-  useLayoutEffect(() => { focusCurrent() }, [focusCurrent, rounds])
+  // Open on the current round; refit when the bracket side switches. A
+  // refetch hands us a fresh rounds array for the same side, and that must
+  // not yank the viewer back from wherever they panned.
+  const focusedFor = useRef<string | null>(null)
+  const sideKey = rounds.length ? `${rounds[0].isLowerBracket ? 'lower' : 'upper'}:${rounds.length}` : 'empty'
+  useLayoutEffect(() => {
+    if (focusedFor.current === sideKey) return
+    focusedFor.current = sideKey
+    focusCurrent()
+  }, [focusCurrent, sideKey])
 
   // Keep the bracket reachable when the window resizes.
   useEffect(() => {
@@ -444,9 +455,11 @@ function BracketViewport({ rounds, focusIndex, children }: {
     if (pointers.current.size < 2) pinch.current = null
     if (drag.current?.id === event.pointerId) {
       // A real drag must not turn into a click on release.
-      if (drag.current.moved) {
+      if (drag.current.moved && event.type === 'pointerup') {
         const swallow = (click: MouseEvent) => { click.preventDefault(); click.stopPropagation() }
         window.addEventListener('click', swallow, { capture: true, once: true })
+        // If no click follows (release outside), don't eat a later one.
+        window.setTimeout(() => window.removeEventListener('click', swallow, true), 350)
       }
       drag.current = null
       setGrabbing(false)
@@ -470,6 +483,15 @@ function BracketViewport({ rounds, focusIndex, children }: {
       onPointerMove={onPointerMove}
       onPointerUp={endPointer}
       onPointerCancel={endPointer}
+      onPointerLeave={(event) => {
+        if (event.buttons === 0) endPointer(event)
+      }}
+      onBlur={() => {
+        pointers.current.clear()
+        pinch.current = null
+        drag.current = null
+        setGrabbing(false)
+      }}
       onKeyDown={(event) => {
         // Only when the window itself has focus: arrows typed into a
         // round-time input (or any control inside) belong to that control.

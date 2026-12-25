@@ -72,7 +72,7 @@ export default function LoginPage() {
           />
           <div className="mt-2 text-right">
             <Link
-              to="/forgot-password"
+              to={destination ? `/forgot-password?from=${encodeURIComponent(destination)}` : '/forgot-password'}
               className="text-[12px] uppercase tracking-[0.18em] text-val-muted transition-colors hover:text-val-red"
             >
               Forgot password?

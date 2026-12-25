@@ -39,7 +39,9 @@ export default function InvitesPage() {
   const refresh = useCallback(async () => {
     try {
       const [mine, myInvites] = await Promise.all([listMyTeams(), listMyInvites()])
-      const pending = myInvites.filter((invite) => invite.status === 'Pending')
+      const pending = myInvites.filter(
+        (invite) => invite.status === 'Pending' && new Date(invite.expiresAt) > new Date(),
+      )
       const captainOf = mine.filter((team) => team.captainUserId === user?.id)
 
       // The invite payload does not carry the sender, so read it off the team captain.
@@ -61,12 +63,20 @@ export default function InvitesPage() {
         captainOf
           .map((team, index) => ({
             team,
-            invites: captainInvites[index].filter((invite) => invite.status === 'Pending'),
+            invites: captainInvites[index].filter(
+              (invite) => invite.status === 'Pending' && new Date(invite.expiresAt) > new Date(),
+            ),
           }))
           .filter((group) => group.invites.length > 0),
       )
+      setError('')
+      return true
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load your invites.')
+      setError(
+        (err instanceof Error ? err.message : 'Could not load your invites.') +
+          ' The list below may be out of date.',
+      )
+      return false
     } finally {
       setLoading(false)
     }
@@ -114,7 +124,7 @@ export default function InvitesPage() {
           <Alert>{error}</Alert>
         </div>
       )}
-      {nothing && (
+      {nothing && !error && (
         <div className="mt-10">
           <EmptyState
             title="No invites"

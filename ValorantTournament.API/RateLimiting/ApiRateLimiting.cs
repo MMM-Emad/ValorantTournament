@@ -73,7 +73,7 @@ namespace ValorantTournament.API.RateLimiting
                 // One bucket per endpoint: the request path is part of the key.
                 options.AddPolicy(RateLimitPolicies.Auth, context =>
                     RateLimitPartition.GetFixedWindowLimiter(
-                        "auth:" + ClientKey(context) + ":" + (context.Request.Path.Value ?? string.Empty).ToLowerInvariant(),
+                        "auth:" + AuthKey(context) + ":" + NormalizedPath(context),
                         _ => new FixedWindowRateLimiterOptions
                         {
                             PermitLimit = AuthPermitsPerMinute,
@@ -83,7 +83,7 @@ namespace ValorantTournament.API.RateLimiting
 
                 options.AddPolicy(RateLimitPolicies.Session, context =>
                     RateLimitPartition.GetFixedWindowLimiter(
-                        "session:" + ClientIp(context) + ":" + (context.Request.Path.Value ?? string.Empty).ToLowerInvariant(),
+                        "session:" + ClientIp(context) + ":" + NormalizedPath(context),
                         _ => new FixedWindowRateLimiterOptions
                         {
                             PermitLimit = SessionPermitsPerMinute,
@@ -155,6 +155,21 @@ namespace ValorantTournament.API.RateLimiting
                 _ => "Too many requests from this network. Wait a minute and try again."
             };
         }
+
+        // The anonymous auth endpoints count by IP no matter what token the
+        // caller attaches: keying them by account let a caller rotate spam
+        // accounts (or one JWT) and walk the per-IP budget up to the global
+        // one. The authenticated profile endpoints keep per-player keys.
+        private static string AuthKey(HttpContext context)
+        {
+            var path = NormalizedPath(context);
+            var anonymous = path.StartsWith("/api/auth/", StringComparison.Ordinal)
+                && !path.Equals("/api/auth/add-admin", StringComparison.Ordinal);
+            return anonymous ? "ip:" + ClientIp(context) : ClientKey(context);
+        }
+
+        private static string NormalizedPath(HttpContext context) =>
+            (context.Request.Path.Value ?? string.Empty).TrimEnd('/').ToLowerInvariant();
 
         private static string ClientKey(HttpContext context)
         {

@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Identity;
+﻿using System.Collections.Concurrent;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using System.Net.Mail;
@@ -18,6 +19,42 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         private readonly IOTPService _otpService;
         private readonly IEmailService _emailService;
         private readonly ILogger<ProfileService> _logger;
+
+        // Email-change codes across ALL target addresses for one account:
+        // the OTP budget is per address, so rotating addresses otherwise
+        // resets it and one account can mail-bomb strangers / drain the
+        // provider quota that password resets depend on.
+        private static readonly ConcurrentDictionary<string, List<DateTimeOffset>> EmailChangeSends = new();
+        private const int MaxEmailChangeSendsPerHour = 5;
+
+        // Wrong current-password guesses from a stolen session get the same
+        // progressive delay login uses, shared across both endpoints that
+        // check it, instead of the bare 30/minute rate limit.
+        private static readonly ConcurrentDictionary<string, int> CurrentPasswordFailures = new();
+
+        private static async Task DelayAfterWrongCurrentPasswordAsync(string userId)
+        {
+            var failures = CurrentPasswordFailures.AddOrUpdate(userId, 1, (_, n) => n + 1);
+            var seconds = Math.Min(8, 1 << Math.Min(failures - 1, 3));
+            await Task.Delay(TimeSpan.FromSeconds(seconds));
+        }
+
+        private static void CurrentPasswordAccepted(string userId) =>
+            CurrentPasswordFailures.TryRemove(userId, out _);
+
+        private static bool TryReserveEmailChangeSend(string userId)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var sends = EmailChangeSends.GetOrAdd(userId, _ => new List<DateTimeOffset>());
+            lock (sends)
+            {
+                sends.RemoveAll(t => t <= now.AddHours(-1));
+                if (sends.Count >= MaxEmailChangeSendsPerHour)
+                    return false;
+                sends.Add(now);
+                return true;
+            }
+        }
 
         public ProfileService(
             UserManager<AppUser> userManager,
@@ -121,7 +158,21 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             user.DiscordId = discordId;
             user.RiotId = riotId;
             _context.UserProfileChangeLogs.AddRange(changes);
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                // Someone took the Discord/Riot id between check and save.
+                await transaction.RollbackAsync();
+                _context.ChangeTracker.Clear();
+                if (await _userManager.Users.AnyAsync(u => u.Id != userId && u.DiscordId == discordId))
+                    return Fail("This Discord ID is already registered!");
+                if (await _userManager.Users.AnyAsync(u => u.Id != userId && u.RiotId == riotId))
+                    return Fail("This Riot ID is already registered!");
+                throw;
+            }
             await transaction.CommitAsync();
 
             return new ProfileResponseDTO
@@ -148,8 +199,11 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             if (!result.Succeeded)
             {
                 var wrongCurrent = result.Errors.Any(e => e.Code == "PasswordMismatch");
+                if (wrongCurrent)
+                    await DelayAfterWrongCurrentPasswordAsync(user.Id);
                 return Fail(wrongCurrent ? "Current password is incorrect." : IdentityErrors(result));
             }
+            CurrentPasswordAccepted(user.Id);
 
             user.Password = changeDTO.NewPassword;
 
@@ -197,12 +251,19 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // whoever holds it could move the account to their own inbox and
             // reset the password into it. The current password is.
             if (!await _userManager.CheckPasswordAsync(user, requestDTO.CurrentPassword))
+            {
+                await DelayAfterWrongCurrentPasswordAsync(user.Id);
                 return Fail("Current password is incorrect.");
+            }
+            CurrentPasswordAccepted(user.Id);
 
             var newEmail = requestDTO.NewEmail.Trim();
             var problem = await NewEmailProblemAsync(user, newEmail);
             if (problem is not null)
                 return Fail(problem);
+
+            if (!TryReserveEmailChangeSend(user.Id))
+                return Fail("Too many email-change codes requested. Try again later.");
 
             if (!_otpService.TryGenerateAndStoreOtp(OtpKey(user.Id, newEmail), out var otp))
                 return Fail("A code was sent recently. Wait a minute before asking for another.");

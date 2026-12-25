@@ -106,6 +106,10 @@ namespace ValorantTournament.API.Middleware
                     DbUpdateException update when IsUniqueViolation(update) =>
                         (HttpStatusCode.Conflict,
                          "Someone else just took that. Reload the page and try again."),
+                    // Kestrel's own refusals (oversized body, malformed
+                    // request) carry their real status; they are not 500s.
+                    BadHttpRequestException badHttp =>
+                        ((HttpStatusCode)badHttp.StatusCode, "The request could not be read."),
                     BadRequestException => (HttpStatusCode.BadRequest, ex.Message),
                     ForbiddenException => (HttpStatusCode.Forbidden, ex.Message),
                     UnauthorizedException => (HttpStatusCode.Unauthorized, ex.Message),

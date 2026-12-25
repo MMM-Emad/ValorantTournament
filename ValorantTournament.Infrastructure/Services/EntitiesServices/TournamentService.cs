@@ -33,7 +33,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (!string.IsNullOrWhiteSpace(status))
             {
-                if (!Enum.TryParse<TournamentStatus>(status.Trim(), true, out var parsed))
+                if (!TryParseStatus(status, out var parsed))
                     return new TournamentListResponseDTO { Message = "Unknown tournament status!" };
 
                 query = query.Where(t => t.Status == parsed);
@@ -125,6 +125,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (slug.Length == 0)
                 slug = "tournament-" + Guid.NewGuid().ToString("n")[..8];
 
+            // An all-numeric slug would shadow the numeric-id fallback in
+            // slug lookup and make another tournament unreachable by id.
+            if (slug.All(char.IsAsciiDigit))
+                slug = "tournament-" + slug;
+
             if ((createTournamentDTO.Rules?.Trim().Length ?? 0) > MaxRulesLength)
                 return new TournamentResponseDTO { Message = "The rules are too long!" };
 
@@ -208,10 +213,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // drawn or the tournament is running: moving it then only
             // misleads players about a door that will not open. The name
             // (and, before the start, the rules) can still be edited.
+            // Compared with a minute of slack: the edit form round-trips
+            // through datetime-local, which drops seconds, so a tournament
+            // created with seconds in its dates would otherwise look
+            // "moved" on every edit that never touched them.
+            static bool Moved(DateTime sent, DateTime stored) =>
+                Math.Abs((sent - stored).TotalSeconds) >= 60;
             if ((tournament.BracketGeneratedAt is not null
                     || tournament.Status == TournamentStatus.Running)
-                && (updateTournamentDTO.RegistrationOpenAt != tournament.RegistrationOpenAt
-                    || updateTournamentDTO.RegistrationCloseAt != tournament.RegistrationCloseAt))
+                && (Moved(updateTournamentDTO.RegistrationOpenAt, tournament.RegistrationOpenAt)
+                    || Moved(updateTournamentDTO.RegistrationCloseAt, tournament.RegistrationCloseAt)))
                 return new TournamentResponseDTO { Message = "Registration dates are locked once the bracket is drawn or the tournament starts!" };
 
             if ((updateTournamentDTO.Rules?.Trim().Length ?? 0) > MaxRulesLength)
@@ -228,8 +239,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (updateTournamentDTO.Rules is not null)
                 tournament.Rules = CleanRules(updateTournamentDTO.Rules);
             tournament.HasLowerBracket = updateTournamentDTO.HasLowerBracket;
-            tournament.RegistrationOpenAt = updateTournamentDTO.RegistrationOpenAt;
-            tournament.RegistrationCloseAt = updateTournamentDTO.RegistrationCloseAt;
+            // Locked window: keep the stored dates exactly. Writing the
+            // sent values would let repeated sub-minute edits walk the
+            // window forward 59 seconds at a time, and would silently
+            // truncate stored seconds on an innocent rename.
+            bool datesLocked = tournament.BracketGeneratedAt is not null
+                || tournament.Status == TournamentStatus.Running;
+            if (!datesLocked)
+            {
+                tournament.RegistrationOpenAt = updateTournamentDTO.RegistrationOpenAt;
+                tournament.RegistrationCloseAt = updateTournamentDTO.RegistrationCloseAt;
+            }
 
             await _context.SaveChangesAsync();
 
@@ -250,7 +270,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (tournament is null)
                 return new TournamentResponseDTO { Message = "Tournament not found!" };
 
-            if (!Enum.TryParse<TournamentStatus>(updateTournamentStatusDTO.Status.Trim(), true, out var status))
+            if (!TryParseStatus(updateTournamentStatusDTO.Status, out var status))
                 return new TournamentResponseDTO { Message = "Unknown tournament status!" };
 
             if (!IsAllowedStatusMove(tournament.Status, status))
@@ -485,6 +505,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 && tournament.BracketGeneratedAt is null
                 && now >= tournament.RegistrationOpenAt
                 && now <= tournament.RegistrationCloseAt;
+        }
+
+        // Exact enum name only: Enum.TryParse also accepts numbers and
+        // comma combinations ("Registration, Running" parses as Finished).
+        private static bool TryParseStatus(string? value, out TournamentStatus status)
+        {
+            status = default;
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            var name = Enum.GetNames<TournamentStatus>()
+                .FirstOrDefault(n => string.Equals(n, value.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (name is null) return false;
+            status = Enum.Parse<TournamentStatus>(name);
+            return true;
         }
 
         private static string BuildSlug(string value)

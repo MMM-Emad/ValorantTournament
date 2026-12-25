@@ -245,6 +245,9 @@ export type Match = {
   loserNextMatchId: number | null
   confirmedAt: string | null
   resultLocked: boolean
+  canRevert: boolean
+  ownScheduledAt: string | null
+  scheduledAtInherited: boolean
   isLocked: boolean
   maps: MatchMap[]
 }

@@ -22,6 +22,14 @@ import { toast } from '../lib/toast'
 import { useAdminScope } from '../lib/adminScope'
 import type { ChatMessage, Match, Veto } from '../types'
 
+// A real Valorant map score: 13 with the loser on 11 or fewer, or overtime
+// won by two after 12-12. Checked here so a typo is caught before sending.
+const validMapScore = (a: number, b: number) => {
+  const hi = Math.max(a, b)
+  const lo = Math.min(a, b)
+  return (hi === 13 && lo <= 11) || (lo >= 12 && hi - lo === 2)
+}
+
 const statusTone = (status: Match['status']) =>
   status === 'AwaitingResult' ? 'live' : status === 'Done' || status === 'Forfeit' ? 'soon' : 'done'
 
@@ -52,6 +60,9 @@ export default function MatchPage() {
   const [time, setTime] = useState('')
   const [busy, setBusy] = useState(false)
   const [loadError, setLoadError] = useState('')
+  const [vetoForbidden, setVetoForbidden] = useState(false)
+  const chatBox = useRef<HTMLDivElement | null>(null)
+  const chatNearBottom = useRef(true)
 
   const setMapScore = (mapNumber: number, side: 'a' | 'b', value: string) =>
     setMapScores((prev) => ({
@@ -60,19 +71,24 @@ export default function MatchPage() {
     }))
 
   const { canManage } = useAdminScope()
-  const signedIn = Boolean(useSession())
+  const user = useSession()
+  const signedIn = Boolean(user)
+  const userId = user?.id
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
       const result = await getMatch(matchId)
       setMatch(result.match)
-      setTime(toLocalInput(result.match?.scheduledAt ?? null))
+      setTime(toLocalInput(result.match?.ownScheduledAt ?? null))
       if (signedIn) {
         try {
           const vetoResult = await getVeto(matchId)
           setVeto(vetoResult.veto)
-        } catch {
+          setVetoForbidden(false)
+        } catch (err) {
+          const status = (err as { response?: { status?: number } })?.response?.status
+          setVetoForbidden(status === 403)
           setVeto(null)
         }
       }
@@ -92,6 +108,14 @@ export default function MatchPage() {
     try {
       const result = await getMatch(matchId)
       setMatch(result.match)
+      try {
+        const vetoResult = await getVeto(matchId)
+        setVeto(vetoResult.veto)
+        setVetoForbidden(false)
+      } catch (err) {
+        const status = (err as { response?: { status?: number } })?.response?.status
+        if (status === 403) setVetoForbidden(true)
+      }
     } catch {
       // A live refresh is best effort; the page keeps what it already shows.
     }
@@ -111,7 +135,7 @@ export default function MatchPage() {
   const loadedMatchId = match?.id ?? null
 
   useEffect(() => {
-    if (!loadedMatchId || !signedIn) {
+    if (!loadedMatchId || !userId) {
       setChat(null)
       return
     }
@@ -130,6 +154,20 @@ export default function MatchPage() {
             onMessage: addMessage,
             // The veto finishing creates the maps, so the page refetches when it moves.
             onVetoChanged: () => void refresh(),
+            // Anything posted during a disconnect gap is refetched and merged.
+            onRejoined: () => {
+              void refresh()
+              void getChat(loadedMatchId)
+                .then((messages) =>
+                  setChat((prev) => {
+                    if (!prev) return messages
+                    const known = new Set(prev.map((m) => m.id))
+                    return [...prev, ...messages.filter((m) => !known.has(m.id))]
+                      .sort((a, b) => a.id - b.id)
+                  }),
+                )
+                .catch(() => undefined)
+            },
           })
           if (cancelled) {
             await hub.stop()
@@ -150,10 +188,13 @@ export default function MatchPage() {
       cancelled = true
       void connection?.stop()
     }
-  }, [loadedMatchId, signedIn, addMessage, refresh])
+  }, [loadedMatchId, userId, addMessage, refresh])
 
   useEffect(() => {
-    chatEnd.current?.scrollIntoView({ block: 'nearest' })
+    // Scroll inside the chat box only, and only when the reader is already
+    // near the bottom: a new message must not yank the whole page down.
+    const box = chatBox.current
+    if (box && chatNearBottom.current) box.scrollTop = box.scrollHeight
   }, [chat])
 
   const submitChat = async () => {
@@ -251,7 +292,7 @@ export default function MatchPage() {
 
   const played = match.status === 'Done' || match.status === 'Forfeit'
   // A forfeit with no winner means both teams withdrew: there is no result to revert.
-  const canRevert = played && match.winnerTeamId !== null
+  const canRevert = match.canRevert
   const ready = match.teamAName && match.teamBName && !played
 
   return (
@@ -360,7 +401,7 @@ export default function MatchPage() {
             <Button to={`/matches/${match.id}/veto`} variant="ghost">
               {veto.state === 'Completed' ? 'Veto result' : 'Open veto'}
             </Button>
-          ) : (
+          ) : vetoForbidden ? null : (
             <Button
               variant="ghost"
               disabled={busy}
@@ -388,7 +429,15 @@ export default function MatchPage() {
                 Nothing here yet. The captain posts the result screenshot and the admin enters the score.
               </p>
             ) : (
-              <div className="max-h-[28rem] space-y-3 overflow-y-auto pr-1">
+              <div
+                ref={chatBox}
+                onScroll={(e) => {
+                  const box = e.currentTarget
+                  chatNearBottom.current =
+                    box.scrollHeight - box.scrollTop - box.clientHeight < 80
+                }}
+                className="max-h-[28rem] space-y-3 overflow-y-auto pr-1"
+              >
                 {chat.map((message) => (
                   <div key={message.id} className="border border-line-soft px-3 py-2">
                     <div className="flex items-baseline justify-between gap-3">
@@ -440,7 +489,11 @@ export default function MatchPage() {
                   accept="image/png,image/jpeg,image/webp"
                   className="hidden"
                   disabled={played}
-                  onChange={(e) => setChatFile(e.target.files?.[0] ?? null)}
+                  onChange={(e) => {
+                    setChatFile(e.target.files?.[0] ?? null)
+                    // Reset so the same file can be picked again after sending.
+                    e.target.value = ''
+                  }}
                 />
               </label>
               <Button size="sm" disabled={played || chatBusy || (!chatBody.trim() && !chatFile)} onClick={() => void submitChat()}>
@@ -458,6 +511,12 @@ export default function MatchPage() {
           <div className="mt-5 grid gap-6 md:grid-cols-2">
             <Panel className="p-5">
               <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Match time</p>
+              {match.scheduledAtInherited && match.scheduledAt && (
+                <p className="mt-1 text-xs text-val-muted">
+                  Following the round time ({new Date(match.scheduledAt).toLocaleString('en-GB')}).
+                  Set a time here only to override it for this match.
+                </p>
+              )}
               <div className="mt-3 space-y-3">
                 <Field
                   label="Scheduled at"
@@ -478,14 +537,18 @@ export default function MatchPage() {
                   >
                     Save time
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="quiet"
-                    disabled={busy}
-                    onClick={() => run(() => setMatchTime(match.id, null), 'Time cleared.')}
-                  >
-                    Clear
-                  </Button>
+                  {match.ownScheduledAt && (
+                    <Button
+                      size="sm"
+                      variant="quiet"
+                      disabled={busy}
+                      onClick={() =>
+                        run(() => setMatchTime(match.id, null), 'Override cleared; back to the round time.')
+                      }
+                    >
+                      Clear override
+                    </Button>
+                  )}
                 </div>
               </div>
             </Panel>
@@ -521,6 +584,15 @@ export default function MatchPage() {
                 {match.maps.map((map) => {
                   const entered = map.teamAScore !== null && map.teamBScore !== null
                   const draft = mapScores[map.mapNumber] ?? { a: '', b: '' }
+                  // Maps are entered in order; only the next one is editable.
+                  const isNext =
+                    !entered &&
+                    match.maps
+                      .filter((m) => m.teamAScore === null)
+                      .every((m) => m.mapNumber >= map.mapNumber)
+                  const draftValid =
+                    draft.a !== '' && draft.b !== '' &&
+                    validMapScore(Number(draft.a), Number(draft.b))
                   return (
                     <div key={map.mapNumber} className="border border-line-soft px-3 py-2.5">
                       <div className="flex items-center justify-between gap-3">
@@ -569,6 +641,7 @@ export default function MatchPage() {
                           <input
                             type="number"
                             min={0}
+                            disabled={!isNext}
                             value={draft.a}
                             onChange={(e) => setMapScore(map.mapNumber, 'a', e.target.value)}
                             className="w-20 border border-line bg-ink px-2 py-2 text-center text-sm tabular outline-none focus:border-val-red"
@@ -577,13 +650,14 @@ export default function MatchPage() {
                           <input
                             type="number"
                             min={0}
+                            disabled={!isNext}
                             value={draft.b}
                             onChange={(e) => setMapScore(map.mapNumber, 'b', e.target.value)}
                             className="w-20 border border-line bg-ink px-2 py-2 text-center text-sm tabular outline-none focus:border-val-red"
                           />
                           <Button
                             size="sm"
-                            disabled={busy || draft.a === '' || draft.b === '' || match.resultLocked}
+                            disabled={busy || !isNext || !draftValid || match.resultLocked}
                             onClick={() =>
                               run(
                                 () => enterMapResult(match.id, map.mapNumber, Number(draft.a), Number(draft.b)),
@@ -606,7 +680,10 @@ export default function MatchPage() {
                     size="sm"
                     variant="ghost"
                     disabled={busy || match.resultLocked}
-                    onClick={() => run(() => revertResult(match.id), 'Result reverted.')}
+                    onClick={() => {
+                      if (window.confirm('Revert this result? The bracket unwinds from here.'))
+                        run(() => revertResult(match.id), 'Result reverted.')
+                    }}
                   >
                     Revert
                   </Button>
@@ -625,12 +702,13 @@ export default function MatchPage() {
                   size="sm"
                   variant="quiet"
                   disabled={busy || played || match.resultLocked || !match.teamAId || !match.teamBId}
-                  onClick={() =>
-                    run(
-                      () => forfeitMatch(match.id, match.teamBId!),
-                      `${match.teamBName ?? 'Team B'} takes it by forfeit.`,
-                    )
-                  }
+                  onClick={() => {
+                    if (window.confirm(`${match.teamAName ?? 'Team A'} no-show? ${match.teamBName ?? 'Team B'} takes the match by forfeit and the bracket moves on.`))
+                      run(
+                        () => forfeitMatch(match.id, match.teamBId!),
+                        `${match.teamBName ?? 'Team B'} takes it by forfeit.`,
+                      )
+                  }}
                 >
                   {match.teamAName ?? 'Team A'} no-show
                 </Button>
@@ -638,12 +716,13 @@ export default function MatchPage() {
                   size="sm"
                   variant="quiet"
                   disabled={busy || played || match.resultLocked || !match.teamAId || !match.teamBId}
-                  onClick={() =>
-                    run(
-                      () => forfeitMatch(match.id, match.teamAId!),
-                      `${match.teamAName ?? 'Team A'} takes it by forfeit.`,
-                    )
-                  }
+                  onClick={() => {
+                    if (window.confirm(`${match.teamBName ?? 'Team B'} no-show? ${match.teamAName ?? 'Team A'} takes the match by forfeit and the bracket moves on.`))
+                      run(
+                        () => forfeitMatch(match.id, match.teamAId!),
+                        `${match.teamAName ?? 'Team A'} takes it by forfeit.`,
+                      )
+                  }}
                 >
                   {match.teamBName ?? 'Team B'} no-show
                 </Button>

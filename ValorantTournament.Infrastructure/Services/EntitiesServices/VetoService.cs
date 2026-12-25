@@ -95,9 +95,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // this match. Returning it as "already running" would stick the new
             // teams with a veto they cannot act in; it falls through and is
             // replaced below instead.
+            // Stale if ANY step names a team no longer in the match, not
+            // only the first picker: swapping the second team used to leave
+            // a session the new captain had no step in.
             bool existingIsStale = existing is not null
-                && existing.FirstPickTeamId != match.TeamAId
-                && existing.FirstPickTeamId != match.TeamBId;
+                && existing.Steps.Any(s => s.TeamId != match.TeamAId && s.TeamId != match.TeamBId);
 
             if (existing is not null && !existingIsStale
                 && existing.State is VetoState.InProgress or VetoState.Completed)
@@ -128,6 +130,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 _context.VetoSteps.RemoveRange(existing.Steps);
                 _context.VetoSessions.Remove(existing);
+                // Map rows from the stale session name its side picker too.
+                var staleMaps = await _context.MatchMaps
+                    .Where(m => m.MatchId == matchId)
+                    .ToListAsync();
+                _context.MatchMaps.RemoveRange(staleMaps);
                 await _context.SaveChangesAsync();
             }
 
@@ -155,7 +162,28 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             }
 
             _context.VetoSessions.Add(session);
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException exception) when (IsUniqueViolation(exception))
+            {
+                // Both captains started at once; the other session is the
+                // veto. Hand it back instead of a misleading conflict.
+                _context.ChangeTracker.Clear();
+                var winner = await _context.VetoSessions
+                    .AsNoTracking()
+                    .Include(s => s.Steps)
+                    .FirstOrDefaultAsync(s => s.MatchId == matchId);
+                if (winner is not null)
+                    return new VetoResponseDTO
+                    {
+                        IsSuccess = true,
+                        Message = "The veto is already running.",
+                        Veto = await BuildDTOAsync(winner, match)
+                    };
+                throw;
+            }
 
             var created = await _context.VetoSessions
                 .Include(s => s.Steps)
@@ -206,7 +234,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // revert has since taken one of them out, its steps must not act on a
             // match it no longer belongs in — starting the veto never touched the
             // match row, so nothing else would have caught the swap.
-            if (step.TeamId != match.TeamAId && step.TeamId != match.TeamBId)
+            if (match.TeamAId is null || match.TeamBId is null
+                || session.Steps.Any(s => s.TeamId != match.TeamAId && s.TeamId != match.TeamBId))
                 return new VetoResponseDTO
                 {
                     IsSuccess = false,
@@ -264,10 +293,23 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 var usedMapIds = session.Steps.Where(s => s.MapId is not null).Select(s => s.MapId!.Value).ToHashSet();
 
-                var decider = await _context.Maps
+                var unused = await _context.Maps
                     .AsNoTracking()
                     .Where(m => m.IsActive && !usedMapIds.Contains(m.Id))
-                    .FirstOrDefaultAsync();
+                    .OrderBy(m => m.Name)
+                    .ToListAsync();
+
+                // The pool grew mid-veto: more than one map is left, so
+                // there is no single decider to pick deterministically.
+                if (unused.Count > 1 && !session.Steps.Any(s => s.IsDeciderSide))
+                    return new VetoResponseDTO
+                    {
+                        IsSuccess = false,
+                        Message = "The map pool changed during this veto and more than one map is left. " +
+                                  "Set the pool back to exactly seven active maps, then repeat this step."
+                    };
+
+                var decider = unused.FirstOrDefault();
 
                 if (decider is not null && !session.Steps.Any(s => s.IsDeciderSide))
                 {

@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -22,6 +22,7 @@ namespace ValorantTournament.API.Controllers
         // Public: the contact page. Signed in or not, anyone can send one.
         [AllowAnonymous]
         [HttpPost]
+        [RequestSizeLimit(16_384)]
         public async Task<IActionResult> Create([FromBody] CreateFeedbackDTO createFeedbackDTO)
         {
             var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();

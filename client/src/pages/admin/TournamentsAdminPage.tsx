@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert } from '../../components/AuthShell'
 import { Button, EmptyState, Field, Panel, PanelSkeleton, SectionTitle, Skeleton, SkeletonRegion } from '../../components/ui'
 import { formatDate } from '../../components/TournamentCard'
@@ -17,6 +17,7 @@ import {
   removeTournamentAdmin,
 } from '../../api/tournamentAdmins'
 import { useAdminScope } from '../../lib/adminScope'
+import { useSession } from '../../lib/session'
 import { toast } from '../../lib/toast'
 import type { Tournament, TournamentAdmin, TournamentStatus } from '../../types'
 
@@ -121,6 +122,7 @@ export default function TournamentsAdminPage() {
   const [bannerPreview, setBannerPreview] = useState<string | null>(null)
 
   const { isMainAdmin } = useAdminScope()
+  const userId = useSession()?.id
   const [adminsFor, setAdminsFor] = useState<number | null>(null)
   const [admins, setAdmins] = useState<TournamentAdmin[] | null>(null)
   const [adminEmail, setAdminEmail] = useState('')
@@ -132,12 +134,16 @@ export default function TournamentsAdminPage() {
   const [editLower, setEditLower] = useState(false)
   const [editRules, setEditRules] = useState('')
 
+  const adminsSeq = useRef(0)
   const loadAdmins = useCallback(async (tournamentId: number) => {
+    const seq = ++adminsSeq.current
     setAdminsError('')
     try {
       const result = await listTournamentAdmins(tournamentId)
+      if (seq !== adminsSeq.current) return
       setAdmins(result?.admins ?? [])
     } catch (err) {
+      if (seq !== adminsSeq.current) return
       setAdmins(null)
       setAdminsError(err instanceof Error ? err.message : 'Could not load the admins.')
     }
@@ -206,9 +212,15 @@ export default function TournamentsAdminPage() {
     }
   }, [isMainAdmin])
 
+  const [loadedForUserId, setLoadedForUserId] = useState(userId)
+  if (loadedForUserId !== userId) {
+    setLoadedForUserId(userId)
+    setTournaments([])
+    setLoading(true)
+  }
   useEffect(() => {
     void refresh()
-  }, [refresh])
+  }, [refresh, userId])
 
   async function run(action: () => Promise<unknown>, done: string): Promise<boolean> {
     setError('')
@@ -287,6 +299,7 @@ export default function TournamentsAdminPage() {
         toast.success(picked ? 'Tournament created with its banner.' : 'Tournament created.')
       }
       setName('')
+      setLowerBracket(false)
       setRules('')
       setOpenAt('')
       setCloseAt('')
@@ -443,14 +456,16 @@ export default function TournamentsAdminPage() {
                         {s}
                       </Button>
                     ))}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => openEdit(t)}
-                  >
-                    Edit
-                  </Button>
+                  {t.status !== 'Finished' && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => openEdit(t)}
+                    >
+                      Edit
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="ghost"
@@ -459,7 +474,7 @@ export default function TournamentsAdminPage() {
                   >
                     Admins
                   </Button>
-                  {isMainAdmin && (
+                  {isMainAdmin && t.status !== 'Running' && (
                     <Button
                       size="sm"
                       variant="ghost"
@@ -561,14 +576,25 @@ export default function TournamentsAdminPage() {
                       Admins of this tournament
                     </p>
 
-                    {adminsError && <p className="mt-2 text-sm text-val-red">{adminsError}</p>}
+                    {adminsError && (
+                      <p className="mt-2 text-sm text-val-red">
+                        {adminsError}{' '}
+                        <button
+                          type="button"
+                          onClick={() => void loadAdmins(t.id)}
+                          className="font-bold uppercase tracking-[0.12em] hover:underline"
+                        >
+                          Retry
+                        </button>
+                      </p>
+                    )}
 
-                    {admins === null ? (
+                    {admins === null && !adminsError ? (
                       <SkeletonRegion label="Loading tournament admins" className="mt-3 space-y-2">
                         <Skeleton className="h-3.5 w-1/2" />
                         <Skeleton className="h-3.5 w-1/3" />
                       </SkeletonRegion>
-                    ) : admins.length === 0 ? (
+                    ) : admins === null || admins.length === 0 ? (
                       <p className="mt-2 text-sm text-val-muted">Nobody yet.</p>
                     ) : (
                       <ul className="mt-3 space-y-2">

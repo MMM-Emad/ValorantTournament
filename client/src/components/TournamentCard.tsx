@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+﻿import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { Tournament } from '../types'
 import { Chip, ShareIcon, TrophyIcon } from './ui'
@@ -11,8 +11,14 @@ const HUE_PALETTE = [352, 196, 268, 32]
 const toneFor = (status: Tournament['status']) =>
   status === 'Running' ? 'live' : status === 'Registration' ? 'soon' : 'done'
 
-const labelFor = (status: Tournament['status']) =>
-  status === 'Running' ? 'Live now' : status === 'Registration' ? 'Open' : status
+const labelFor = (tournament: Tournament) =>
+  tournament.status === 'Running'
+    ? 'Live now'
+    : tournament.registrationOpen
+      ? 'Open'
+      : tournament.status === 'Registration'
+        ? 'Closed'
+        : tournament.status
 
 export function formatOf(tournament: Tournament | null | undefined) {
   if (!tournament) return ''
@@ -105,7 +111,7 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
         </div>
 
         <div className="absolute left-4 top-4">
-          <Chip tone={toneFor(status)}>{labelFor(status)}</Chip>
+          <Chip tone={toneFor(status)}>{labelFor(tournament)}</Chip>
         </div>
 
         {/* The card itself is a link; the share button stops the click from
@@ -133,7 +139,7 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
 
         <div className="mt-5 flex items-center justify-between border-t border-line-soft pt-4 text-[12px] uppercase tracking-[0.2em]">
           <span className="text-val-muted">
-            {status === 'Registration' ? 'Closes' : 'Starts'}
+            {status === 'Registration' || status === 'Draft' ? 'Registration closes' : 'Started'}
           </span>
           <span className="tabular text-val-white/80">{formatDate(registrationCloseAt)}</span>
         </div>

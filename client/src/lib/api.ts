@@ -55,7 +55,7 @@ let refreshInFlight: Promise<string | null> | null = null
 // 429 or 5xx, where signing the player out would punish a blip.
 let lastRefreshFailure: 'ended' | 'transient' | null = null
 
-async function requestRefresh(): Promise<string | null> {
+async function requestRefresh(startedForId: string | undefined): Promise<string | null> {
   try {
     const { data } = await axios.post(
       `${API_URL}/api/auth/refresh-token`,
@@ -65,6 +65,19 @@ async function requestRefresh(): Promise<string | null> {
       { withCredentials: true, headers: { 'X-Requested-With': 'XMLHttpRequest' } },
     )
     const token = data?.data?.token as string | undefined
+    // The account changed in another tab while this refresh was in flight:
+    // the response just wrote the old account's cookie over the new one's,
+    // so neither identity can be trusted here. Drop the session and make
+    // the player sign in again instead of running as A while showing B.
+    if (session.get()?.id !== startedForId || data?.data?.id !== startedForId) {
+      lastRefreshFailure = 'ended'
+      session.clear()
+      if (!window.location.pathname.startsWith('/login')) {
+        const from = window.location.pathname + window.location.search
+        window.location.href = `/login?from=${encodeURIComponent(from)}`
+      }
+      return null
+    }
     if (!token) {
       lastRefreshFailure = 'ended'
       return null
@@ -80,16 +93,18 @@ async function requestRefresh(): Promise<string | null> {
 }
 
 export function refreshAccessToken(): Promise<string | null> {
+  const startedForId = session.get()?.id
   refreshInFlight ??= (async () => {
     try {
-      const token = await requestRefresh()
+      const token = await requestRefresh(startedForId)
       if (token) return token
 
       // Another tab may have rotated the shared cookie a moment ago: this tab
       // presented the old token and was refused, but the new cookie has landed
       // by now, so one retry signs this tab back in instead of out.
       await new Promise((resolve) => setTimeout(resolve, 500))
-      return await requestRefresh()
+      if (session.get()?.id !== startedForId) return null
+      return await requestRefresh(startedForId)
     } finally {
       refreshInFlight = null
     }
@@ -130,7 +145,12 @@ api.interceptors.response.use(
       (lastRefreshFailure === 'ended' || original?._refreshed)
     ) {
       session.clear()
-      if (!window.location.pathname.startsWith('/login')) {
+      // Only bounce from pages that need an account. Landing on a public
+      // page with a long-dead session just continues as a guest.
+      const protectedPath = ['/my-team', '/invites', '/profile', '/admin'].some((p) =>
+        window.location.pathname.startsWith(p),
+      )
+      if (protectedPath && !window.location.pathname.startsWith('/login')) {
         const from = window.location.pathname + window.location.search
         window.location.href = `/login?from=${encodeURIComponent(from)}`
       }

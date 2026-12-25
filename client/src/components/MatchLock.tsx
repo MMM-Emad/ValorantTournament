@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+﻿import { useEffect } from 'react'
 import { Panel } from './ui'
 import { Countdown } from './Countdown'
 
@@ -6,10 +6,14 @@ import { Countdown } from './Countdown'
 // the match opens, so nobody has to sit on refresh.
 export default function MatchLock({ scheduledAt }: { scheduledAt: string | null }) {
   useEffect(() => {
-    if (!scheduledAt) return
+    // No time set yet, a time that moved, or a client clock ahead of the
+    // server: poll so the room opens when it should instead of never.
+    if (!scheduledAt || new Date(scheduledAt).getTime() <= Date.now()) {
+      const poll = window.setInterval(() => window.location.reload(), 60_000)
+      return () => window.clearInterval(poll)
+    }
 
     const opensIn = new Date(scheduledAt).getTime() - Date.now()
-    if (opensIn <= 0) return
 
     // setTimeout overflows past about 24.8 days and fires immediately, which
     // would reload-loop a match scheduled further out. Cap the wait at a day;

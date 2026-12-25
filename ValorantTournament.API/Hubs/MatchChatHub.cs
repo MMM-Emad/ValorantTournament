@@ -103,7 +103,21 @@ namespace ValorantTournament.API.Hubs
                     {
                         await Task.Delay(RecheckInterval, token);
 
-                        if (TokenExpired(claims) || !await StillAllowedAsync(matchId, userId, claims))
+                        bool allowed;
+                        try
+                        {
+                            allowed = !TokenExpired(claims)
+                                && await StillAllowedAsync(matchId, userId, claims);
+                        }
+                        catch (Exception) when (!token.IsCancellationRequested)
+                        {
+                            // A transient failure (DB hiccup) must not kill
+                            // the watcher and leave this connection receiving
+                            // forever with no revocation check. Retry next tick.
+                            continue;
+                        }
+
+                        if (!allowed)
                         {
                             await _hubContext.Groups.RemoveFromGroupAsync(connectionId, GroupName(matchId));
                             caller.Abort();
@@ -117,7 +131,10 @@ namespace ValorantTournament.API.Hubs
                 }
                 finally
                 {
-                    Watchers.TryRemove(key, out _);
+                    // Only remove our own entry: a leave+rejoin may have
+                    // registered a newer watcher under the same key.
+                    ((ICollection<KeyValuePair<string, CancellationTokenSource>>)Watchers)
+                        .Remove(new KeyValuePair<string, CancellationTokenSource>(key, watcher));
                 }
             }, token);
         }

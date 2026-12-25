@@ -58,13 +58,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .ToListAsync();
 
             var scores = MatchMapper.LatestScores(logs);
-            var locked = MatchMapper.LockedMatches(matches, await WithdrawnTeamIdsAsync(tournamentId));
+            var withdrawnTeamIds = await WithdrawnTeamIdsAsync(tournamentId);
+            var locked = MatchMapper.LockedMatches(matches, withdrawnTeamIds);
 
             return new MatchListResponseDTO
             {
                 IsSuccess = true,
                 Message = "Matches loaded.",
-                Matches = matches.Select(m => MatchMapper.ToDTO(m, teamNames, scores, locked)).ToList()
+                Matches = matches.Select(m => MatchMapper.ToDTO(m, teamNames, scores, locked, withdrawnTeamIds)).ToList()
             };
         }
 
@@ -103,9 +104,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Match loaded.",
-                Match = MatchMapper.ToDTO(match, teamNames, MatchMapper.LatestScores(logs),
-                    MatchMapper.LockedMatches(siblings, await WithdrawnTeamIdsAsync(match.TournamentId)))
+                Match = await ToDTOWithWithdrawnAsync(match, teamNames, logs, siblings)
             };
+        }
+
+        private async Task<MatchDTO> ToDTOWithWithdrawnAsync(
+            Match match,
+            Dictionary<int, string> teamNames,
+            List<MatchResultLog> logs,
+            List<Match> siblings)
+        {
+            var withdrawnTeamIds = await WithdrawnTeamIdsAsync(match.TournamentId);
+            return MatchMapper.ToDTO(match, teamNames, MatchMapper.LatestScores(logs),
+                MatchMapper.LockedMatches(siblings, withdrawnTeamIds), withdrawnTeamIds);
         }
 
         public async Task<MatchResponseDTO> SetTimeAsync(int matchId, SetMatchTimeDTO setMatchTimeDTO)
@@ -416,7 +427,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // an earlier result still works: that pulls the survivor back out of
             // this match and the bracket recomputes. A played result (Done) with a
             // withdrawn team in it can be reverted normally.
-            if (BracketResolver.IsWithdrawalForfeit(match, await WithdrawnTeamIdsAsync(match.TournamentId)))
+            var withdrawnIds = await WithdrawnTeamIdsAsync(match.TournamentId);
+            // A played result involving a team that has since withdrawn
+            // cannot be reverted either: reopening it hands it straight to
+            // the resolver, which forfeits it on the spot and destroys the
+            // entered scores the admin meant to correct.
+            if (match.Status == MatchStatus.Done
+                && ((match.TeamAId is not null && withdrawnIds.Contains(match.TeamAId.Value))
+                    || (match.TeamBId is not null && withdrawnIds.Contains(match.TeamBId.Value))))
+                return new MatchResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "A team in this match has withdrawn, so its played result can no longer be reverted."
+                };
+
+            if (BracketResolver.IsWithdrawalForfeit(match, withdrawnIds))
                 return new MatchResponseDTO
                 {
                     IsSuccess = false,
@@ -427,8 +452,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // The lock check, the downstream veto cleanup and the unwind itself are
             // one transaction. They used to run before it began, so a veto started
             // (or a result entered) downstream in between survived a revert that
-            // then committed over it.
-            await using var transaction = await _context.Database.BeginTransactionAsync();
+            // then committed over it. Serializable, because under READ COMMITTED
+            // a downstream map result entered between the lock check and the
+            // cleanup was read by the cleanup and deleted with the veto.
+            await using var transaction = await _context.Database
+                .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
 
             var lockMessage = await LockMessageAsync(match);
             if (lockMessage is not null)
@@ -494,6 +522,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 TeamBScore = 0,
                 WinnerTeamId = null,
                 ScreenshotUrl = null,
+                Note = string.IsNullOrWhiteSpace(revertMatchDTO.Reason)
+                    ? null
+                    : revertMatchDTO.Reason.Trim()[..Math.Min(300, revertMatchDTO.Reason.Trim().Length)],
                 CreatedAt = DateTime.UtcNow
             });
 
@@ -641,6 +672,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (maps.Count > 0)
                 _context.MatchMaps.RemoveRange(maps);
+
+            // The room belongs to the pairing, not the match slot: leaving
+            // it would show the incoming captain the old teams' conversation
+            // (lobby codes included) and could attach their screenshot to
+            // the new series' result log.
+            var rooms = await _context.MatchRooms
+                .Include(r => r.Messages)
+                .Where(r => matchIds.Contains(r.MatchId))
+                .ToListAsync();
+
+            if (rooms.Count > 0)
+            {
+                _context.MatchMessages.RemoveRange(rooms.SelectMany(r => r.Messages));
+                _context.MatchRooms.RemoveRange(rooms);
+            }
         }
 
         // Locked once a match fed by this one has been played: no silent cascade. The

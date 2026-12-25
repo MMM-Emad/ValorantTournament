@@ -105,7 +105,7 @@ export default function RegisterPage() {
           label="Email"
           type="email"
           required
-          maxLength={50}
+          maxLength={256}
           autoComplete="email"
           placeholder="you@example.com"
           value={form.email}
@@ -144,7 +144,10 @@ export default function RegisterPage() {
 
       <p className="mt-6 text-xs text-val-muted">
         Already registered?{' '}
-        <Link to="/login" className="text-val-red underline-offset-4 hover:underline">
+        <Link
+          to={destination ? `/login?from=${encodeURIComponent(destination)}` : '/login'}
+          className="text-val-red underline-offset-4 hover:underline"
+        >
           Sign in
         </Link>
       </p>

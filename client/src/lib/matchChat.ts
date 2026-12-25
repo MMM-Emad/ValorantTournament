@@ -1,7 +1,7 @@
 ﻿import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr'
 import type { HubConnection } from '@microsoft/signalr'
 import { CHAT_HUB_URL } from '../api/chat'
-import { tokenStore } from './session'
+import { onIdentityChange, tokenStore } from './session'
 import { refreshAccessToken } from './api'
 import type { ChatMessage } from '../types'
 
@@ -11,6 +11,9 @@ export type MatchRoomHandlers = {
   onMessage?: (message: ChatMessage) => void
   onVetoChanged?: () => void
   onStatus?: (status: MatchRoomStatus) => void
+  // Fired after every successful (re)join so the page can refetch what it
+  // missed while the socket was down; pushes alone lose that window.
+  onRejoined?: () => void
 }
 
 // One connection per open match room. The hub only pushes: every change still goes through
@@ -46,6 +49,7 @@ export async function connectMatchRoom(
     try {
       await join()
       handlers.onStatus?.('live')
+      handlers.onRejoined?.()
     } catch (e) {
       // Refused on rejoin means the room is no longer ours (admin removed,
       // team taken out, session killed). Stop instead of holding an open
@@ -61,6 +65,7 @@ export async function connectMatchRoom(
   try {
     await connection.start()
     await join()
+    handlers.onRejoined?.()
   } catch (e) {
     // A refused join used to leak the open socket and leave the page stuck on
     // "connecting" forever: nothing stopped the connection and no status ever
@@ -70,6 +75,15 @@ export async function connectMatchRoom(
     throw e
   }
   handlers.onStatus?.('live')
+
+  // The connection carries the identity it joined with. If the account
+  // changes in another tab, stop receiving as the old one; the page effect
+  // keyed by user id opens a fresh connection for the new account.
+  const offIdentity = onIdentityChange(() => {
+    handlers.onStatus?.('offline')
+    void connection.stop().catch(() => undefined)
+  })
+  connection.onclose(() => offIdentity())
 
   return connection
 }

@@ -28,7 +28,8 @@ export default function TournamentsPage() {
   const search = query.trim().toLowerCase()
   const list = tournaments.filter(
     (t) =>
-      (filter === 'all' || t.status === filter) &&
+      (filter === 'all' ||
+        (filter === 'Registration' ? t.registrationOpen : t.status === filter)) &&
       (search === '' || t.name.toLowerCase().includes(search)),
   )
 

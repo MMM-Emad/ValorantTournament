@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
 using ValorantTournament.Application.DTOs.FeedbackDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
@@ -77,6 +77,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         public async Task<FeedbackListResponseDTO> ListAsync(int page, int pageSize)
         {
             if (page < 1) page = 1;
+            if (page > 100_000) page = 100_000;
             if (pageSize < 1) pageSize = 20;
             if (pageSize > MaxPageSize) pageSize = MaxPageSize;
 
@@ -87,7 +88,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var items = await query
                 .OrderByDescending(f => f.CreatedAt)
                 .ThenByDescending(f => f.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip((int)Math.Min(int.MaxValue, (long)(page - 1) * pageSize))
                 .Take(pageSize)
                 .Select(f => new FeedbackDTO
                 {

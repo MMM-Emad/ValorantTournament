@@ -12,7 +12,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             Match match,
             Dictionary<int, string> teamNames,
             Dictionary<int, (int TeamAScore, int TeamBScore)> scores,
-            HashSet<int> lockedMatches)
+            HashSet<int> lockedMatches,
+            IReadOnlySet<int>? withdrawnTeamIds = null)
         {
             var score = scores.TryGetValue(match.Id, out var s) ? s : (TeamAScore: 0, TeamBScore: 0);
 
@@ -33,6 +34,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 TeamBId = match.TeamBId,
                 TeamBName = NameOf(teamNames, match.TeamBId),
                 ScheduledAt = match.ScheduledAt ?? match.Round?.ScheduledAt,
+                OwnScheduledAt = match.ScheduledAt,
+                ScheduledAtInherited = match.ScheduledAt is null && match.Round?.ScheduledAt is not null,
                 IsLocked = MatchSchedule.IsLocked(match, DateTime.UtcNow),
                 Status = match.Status.ToString(),
                 WinnerTeamId = match.WinnerTeamId,
@@ -45,6 +48,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 LoserNextMatchId = match.LoserNextMatchId,
                 ConfirmedAt = match.ConfirmedAt,
                 ResultLocked = lockedMatches.Contains(match.Id),
+                // Mirrors RevertResultAsync's refusals so the UI never offers
+                // a revert the server always rejects (withdrawal forfeit, or
+                // a played result with a since-withdrawn team).
+                CanRevert = match.WinnerTeamId is not null
+                    && match.Status is MatchStatus.Done or MatchStatus.Forfeit
+                    && !lockedMatches.Contains(match.Id)
+                    && !(withdrawnTeamIds is not null
+                        && ((match.TeamAId is not null && withdrawnTeamIds.Contains(match.TeamAId.Value))
+                            || (match.TeamBId is not null && withdrawnTeamIds.Contains(match.TeamBId.Value)))),
                 Maps = match.Maps
                     .OrderBy(m => m.MapNumber)
                     .Select(m => new MatchMapDTO

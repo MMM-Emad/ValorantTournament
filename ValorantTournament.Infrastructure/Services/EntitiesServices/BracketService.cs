@@ -131,6 +131,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Where(r => r.TournamentId == tournamentId)
                 .ToListAsync();
 
+            // A redraw rebuilds every round/match; carry the schedule over
+            // by side + round + position instead of silently erasing it.
+            var carriedRoundTimes = existingRounds
+                .Where(r => r.ScheduledAt is not null)
+                .ToDictionary(r => (r.IsLowerBracket, r.RoundNumber), r => r.ScheduledAt);
+            var carriedMatchTimes = new Dictionary<(bool, int, int), DateTime?>();
+
             // Everything below writes: the old bracket is torn down and the new one built over about
             // ten saves. In one transaction, a failure halfway leaves the old bracket in place
             // instead of half a new one. An early return from here on disposes it uncommitted.
@@ -187,8 +194,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 // Matches point at their rounds with a Restrict FK, and at each other, so the
                 // links are cleared first, then the matches, then the rounds.
                 var existingMatches = await _context.Matches
+                    .Include(m => m.Round)
                     .Where(m => m.TournamentId == tournamentId)
                     .ToListAsync();
+
+                foreach (var old in existingMatches.Where(m => m.ScheduledAt is not null && m.Round is not null))
+                    carriedMatchTimes[(old.Round!.IsLowerBracket, old.Round.RoundNumber, old.PositionInRound)] =
+                        old.ScheduledAt;
 
                 foreach (var match in existingMatches)
                 {
@@ -202,6 +214,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 _context.Rounds.RemoveRange(existingRounds);
                 await _context.SaveChangesAsync();
             }
+
+            DateTime? CarriedRound(bool lower, int number) =>
+                carriedRoundTimes.TryGetValue((lower, number), out var t) ? t : null;
+            DateTime? CarriedMatch(bool lower, int number, int position) =>
+                carriedMatchTimes.TryGetValue((lower, number, position), out var t) ? t : null;
 
             var random = Random.Shared;
             var shuffled = teamIds.OrderBy(_ => random.Next()).ToList();
@@ -229,7 +246,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     RoundNumber = number,
                     IsLowerBracket = false,
                     Name = UpperRoundName(teamsLeft, isFinal, hasLower),
-                    BestOf = BestOfFor(teamsLeft, isFinal, hasLower, false)
+                    BestOf = BestOfFor(teamsLeft, isFinal, hasLower, false),
+                    ScheduledAt = CarriedRound(false, number)
                 };
 
                 _context.Rounds.Add(round);
@@ -245,7 +263,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         RoundId = round.Id,
                         PositionInRound = position,
                         BestOf = round.BestOf,
-                        Status = MatchStatus.Scheduled
+                        Status = MatchStatus.Scheduled,
+                        ScheduledAt = CarriedMatch(false, number, position)
                     };
                     _context.Matches.Add(match);
                     roundMatches.Add(match);
@@ -268,7 +287,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     RoundNumber = lowerNumber,
                     IsLowerBracket = true,
                     Name = "Lower Round 1",
-                    BestOf = 1
+                    BestOf = 1,
+                    ScheduledAt = CarriedRound(true, lowerNumber)
                 };
                 _context.Rounds.Add(firstRound);
                 await _context.SaveChangesAsync();
@@ -282,7 +302,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         RoundId = firstRound.Id,
                         PositionInRound = position,
                         BestOf = 1,
-                        Status = MatchStatus.Scheduled
+                        Status = MatchStatus.Scheduled,
+                        ScheduledAt = CarriedMatch(true, lowerNumber, position)
                     };
                     _context.Matches.Add(match);
                     firstMatches.Add(match);
@@ -306,7 +327,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         RoundNumber = lowerNumber,
                         IsLowerBracket = true,
                         Name = isLowerFinal ? "Lower Final" : $"Lower Round {lowerNumber}",
-                        BestOf = isLowerFinal ? 3 : 1
+                        BestOf = isLowerFinal ? 3 : 1,
+                        ScheduledAt = CarriedRound(true, lowerNumber)
                     };
                     _context.Rounds.Add(round);
                     await _context.SaveChangesAsync();
@@ -320,7 +342,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                             RoundId = round.Id,
                             PositionInRound = position,
                             BestOf = round.BestOf,
-                            Status = MatchStatus.Scheduled
+                            Status = MatchStatus.Scheduled,
+                            ScheduledAt = CarriedMatch(true, lowerNumber, position)
                         };
                         _context.Matches.Add(match);
                         roundMatches.Add(match);
@@ -348,7 +371,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     RoundNumber = upperRoundCount + 1,
                     IsLowerBracket = false,
                     Name = "Grand Final",
-                    BestOf = 5
+                    BestOf = 5,
+                    ScheduledAt = CarriedRound(false, upperRoundCount + 1)
                 };
                 _context.Rounds.Add(finalRound);
                 await _context.SaveChangesAsync();
@@ -359,7 +383,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     RoundId = finalRound.Id,
                     PositionInRound = 1,
                     BestOf = 5,
-                    Status = MatchStatus.Scheduled
+                    Status = MatchStatus.Scheduled,
+                    ScheduledAt = CarriedMatch(false, upperRoundCount + 1, 1)
                 };
                 _context.Matches.Add(grandFinal);
                 await _context.SaveChangesAsync();
@@ -475,12 +500,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<BracketResponseDTO> PublishAsync(int tournamentId)
+        public async Task<BracketResponseDTO> PublishAsync(int tournamentId, string? actorUserId = null)
         {
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId);
 
             if (tournament is null)
                 return new BracketResponseDTO { IsSuccess = false, Message = "Tournament not found." };
+
+            if (tournament.Status == TournamentStatus.Finished)
+                return new BracketResponseDTO { IsSuccess = false, Message = "This tournament is already finished." };
 
             if (tournament.BracketPublishedAt is not null)
                 return new BracketResponseDTO { IsSuccess = false, Message = "The bracket is already published." };
@@ -495,7 +523,34 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // matches: approving the withdrawal deliberately resolved nothing then,
             // so the admin could still redraw without it. One transaction, so a
             // failure cannot leave a published bracket with the withdrawal unplayed.
-            await using var transaction = await _context.Database.BeginTransactionAsync();
+            // Serializable against a withdrawal approval racing the publish:
+            // one of them must see the other's committed state.
+            await using var transaction = await _context.Database
+                .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+
+            // Completeness safety net: a team that became Registered while
+            // the draw was being made must not be published out of existence.
+            var bracketMatches = await _context.Matches
+                .AsNoTracking()
+                .Where(m => m.TournamentId == tournamentId)
+                .Select(m => new { m.TeamAId, m.TeamBId })
+                .ToListAsync();
+            var inBracket = bracketMatches
+                .SelectMany(m => new[] { m.TeamAId, m.TeamBId })
+                .ToList();
+            var missing = await _context.Teams
+                .Where(t => t.TournamentId == tournamentId
+                    && t.Status == TeamStatus.Registered
+                    && !inBracket.Contains(t.Id))
+                .Select(t => t.Name)
+                .ToListAsync();
+            if (missing.Count > 0)
+                return new BracketResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "These registered teams are not in the bracket: " +
+                              string.Join(", ", missing) + ". Redraw before publishing."
+                };
 
             tournament.BracketPublishedAt = DateTime.UtcNow;
 
@@ -505,7 +560,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 tournament.Status = TournamentStatus.Running;
 
             await _context.SaveChangesAsync();
-            await BracketResolver.ResolveAsync(_context, tournamentId);
+            // With the actor, a withdrawal forfeit resolved here writes its
+            // result log and shows as a sweep instead of 0-0.
+            await BracketResolver.ResolveAsync(_context, tournamentId, actorUserId);
 
             // A two-team bracket whose one side withdrew is over the moment it is
             // published; say so instead of leaving it Running with no matches left.
@@ -676,7 +733,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 Matches = matches
                     .Where(m => m.RoundId == r.Id)
                     .OrderBy(m => m.PositionInRound)
-                    .Select(m => MatchMapper.ToDTO(m, teamNames, scores, locked))
+                    .Select(m => MatchMapper.ToDTO(m, teamNames, scores, locked, withdrawnTeamIds))
                     .ToList()
             }).ToList();
 
@@ -694,7 +751,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 HasLowerBracket = hasLower,
                 BracketGeneratedAt = tournament.BracketGeneratedAt,
                 BracketPublishedAt = tournament.BracketPublishedAt,
-                TeamCount = teamNames.Count,
+                TeamCount = matches
+                    .SelectMany(m => new[] { m.TeamAId, m.TeamBId })
+                    .Where(id => id is not null)
+                    .Distinct()
+                    .Count(),
                 UpperBracket = roundDtos
                     .Where(r => !r.IsLowerBracket && (grandFinalRound is null || r.Id != grandFinalRound.Id))
                     .ToList(),

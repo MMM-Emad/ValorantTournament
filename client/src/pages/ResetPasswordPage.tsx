@@ -3,11 +3,13 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { AuthError, resetPassword } from '../api/auth'
 import AuthShell, { Alert, PasswordRules } from '../components/AuthShell'
 import { Button, Field } from '../components/ui'
+import { session } from '../lib/session'
 
 export default function ResetPasswordPage() {
   const navigate = useNavigate()
   const location = useLocation()
-  const state = (location.state as { email?: string; notice?: string } | null) ?? null
+  const state =
+    (location.state as { email?: string; notice?: string; from?: string } | null) ?? null
 
   const [email, setEmail] = useState(state?.email ?? '')
   const [code, setCode] = useState('')
@@ -26,7 +28,10 @@ export default function ResetPasswordPage() {
     setBusy(true)
     try {
       await resetPassword(email.trim(), code.trim(), password)
-      navigate('/login', { state: { email: email.trim(), notice: 'Password changed. Sign in with the new one.' } })
+      session.clear()
+      navigate(state?.from ? `/login?from=${encodeURIComponent(state.from)}` : '/login', {
+        state: { email: email.trim(), notice: 'Password changed. Sign in with the new one.' },
+      })
     } catch (err) {
       setError(err instanceof AuthError || err instanceof Error ? err.message : 'Could not reset the password.')
     } finally {
@@ -98,13 +103,25 @@ export default function ResetPasswordPage() {
 
         {error && <Alert>{error}</Alert>}
 
-        <Button type="submit" size="lg" disabled={busy || code.length !== 6} className="w-full">
+        <Button type="submit" size="lg" disabled={
+            busy ||
+            code.length !== 6 ||
+            password.length < 8 ||
+            !/[a-z]/.test(password) ||
+            !/[A-Z]/.test(password) ||
+            !/\d/.test(password) ||
+            !/[^A-Za-z0-9]/.test(password) ||
+            password !== confirm
+          } className="w-full">
           {busy ? 'Saving...' : 'Change password'}
         </Button>
       </form>
 
       <p className="mt-6 text-xs text-val-muted">
-        <Link to="/login" className="text-val-red underline-offset-4 hover:underline">
+        <Link
+          to={state?.from ? `/login?from=${encodeURIComponent(state.from)}` : '/login'}
+          className="text-val-red underline-offset-4 hover:underline"
+        >
           Back to sign in
         </Link>
       </p>

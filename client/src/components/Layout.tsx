@@ -2,7 +2,7 @@
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { logout } from '../api/auth'
 import { listMyInvites } from '../api/teams'
-import { useSession } from '../lib/session'
+import { session, useSession } from '../lib/session'
 import { useAdminScope } from '../lib/adminScope'
 import { Button } from './ui'
 import Toasts from './Toasts'
@@ -289,12 +289,15 @@ export default function Layout() {
   const signOut = async () => {
     setOpenMenu(null)
     setOpen(false)
+    const startedForId = user?.id
     await logout()
-    navigate('/login')
+    // If another tab signed someone else in meanwhile, stay where we are.
+    if (!session.get() || session.get()?.id === startedForId) navigate('/login')
   }
 
+  const userId = user?.id
   useEffect(() => {
-    if (!signedIn) {
+    if (!userId) {
       setInviteCount(0)
       return
     }
@@ -302,7 +305,13 @@ export default function Layout() {
     const load = () => {
       listMyInvites()
         .then((list) => {
-          if (alive) setInviteCount(list.filter((invite) => invite.status === 'Pending').length)
+          if (alive && session.get()?.id === userId)
+            setInviteCount(
+              list.filter(
+                (invite) =>
+                  invite.status === 'Pending' && new Date(invite.expiresAt) > new Date(),
+              ).length,
+            )
         })
         .catch(() => {
           if (alive) setInviteCount(0)
@@ -314,7 +323,7 @@ export default function Layout() {
       alive = false
       window.removeEventListener(INVITES_CHANGED, load)
     }
-  }, [signedIn])
+  }, [userId])
 
   const closeSherlock = () => {
     setSherlockOpen(false)

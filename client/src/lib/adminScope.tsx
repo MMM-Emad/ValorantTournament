@@ -58,8 +58,11 @@ export function AdminScopeProvider({ children }: { children: ReactNode }) {
         setResult({ forUserId: userId, tournamentIds: [], loadError: true })
       })
 
+    const onFocus = () => setVersion((v) => v + 1)
+    window.addEventListener('focus', onFocus)
     return () => {
       alive = false
+      window.removeEventListener('focus', onFocus)
     }
   }, [userId, isMainAdmin, version])
 

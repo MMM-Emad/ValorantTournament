@@ -112,7 +112,24 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 Password = registerDTO.Password
             };
 
-            var result = await _userManager.CreateAsync(user, registerDTO.Password);
+            Microsoft.AspNetCore.Identity.IdentityResult result;
+            try
+            {
+                result = await _userManager.CreateAsync(user, registerDTO.Password);
+            }
+            catch (DbUpdateException)
+            {
+                // A duplicate Discord/Riot/email landed between the checks
+                // above and this insert; name it instead of a 500.
+                _context.ChangeTracker.Clear();
+                if (await _userManager.Users.AnyAsync(u => u.DiscordId == registerDTO.DiscordId))
+                    return new RegisterResponseDTO { Message = "This Discord ID is already registered!" };
+                if (await _userManager.Users.AnyAsync(u => u.RiotId == registerDTO.RiotId))
+                    return new RegisterResponseDTO { Message = "This Riot ID is already registered!" };
+                if (await _userManager.FindByEmailAsync(registerDTO.Email) is not null)
+                    return new RegisterResponseDTO { Message = "Email is already registered!" };
+                throw;
+            }
             if (!result.Succeeded)
             {
                 var errors = string.Join(", ", result.Errors.Select(e => e.Description));
@@ -236,8 +253,25 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 }
             }
 
-            var role = await _userManager.GetRolesAsync(user);
-            var session = await CreateSessionAsync(user);
+            // Session creation writes the user row; two correct logins at
+            // once used to collide on the concurrency stamp and one got a
+            // 409 for typing the right password. Same gate as refresh.
+            var sessionGate = RefreshGates.GetOrAdd(user.Id, _ => new SemaphoreSlim(1, 1));
+            await sessionGate.WaitAsync(cancellationToken);
+            (string Token, DateTime ExpiresOn, string RefreshToken, DateTime RefreshTokenExpiration) session;
+            List<string> role;
+            try
+            {
+                _context.ChangeTracker.Clear();
+                user = await _userManager.FindByEmailAsync(loginDto.Email.Trim())
+                    ?? throw new UnauthorizedException("Email or Password is incorrect!");
+                role = (await _userManager.GetRolesAsync(user)).ToList();
+                session = await CreateSessionAsync(user);
+            }
+            finally
+            {
+                sessionGate.Release();
+            }
 
             loginResponse.Message = "Logged successfully!";
             loginResponse.Id = user.Id;
@@ -395,6 +429,22 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         {
             var response = new ResetPasswordResponseDTO();
 
+            resetPasswordDto.Email = resetPasswordDto.Email.Trim();
+            var user = await _userManager.FindByEmailAsync(resetPasswordDto.Email);
+
+            // Policy first, code second: a weak new password must not burn
+            // the one code in the player's inbox.
+            foreach (var validator in _userManager.PasswordValidators)
+            {
+                var policy = await validator.ValidateAsync(_userManager, user!, resetPasswordDto.NewPassword);
+                if (!policy.Succeeded)
+                {
+                    response.Message = "Failed to reset password: " +
+                        string.Join(", ", policy.Errors.Select(e => e.Description));
+                    return response;
+                }
+            }
+
             var isValid = _OTPService.ValidateOtp(resetPasswordDto.Email, resetPasswordDto.OtpCode);
             if (!isValid)
             {
@@ -402,14 +452,17 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 return response;
             }
 
-            resetPasswordDto.Email = resetPasswordDto.Email.Trim();
-            var user = await _userManager.FindByEmailAsync(resetPasswordDto.Email);
             if (user == null)
             {
                 response.Message = "User not found.";
                 return response;
             }
-            
+
+            // One transaction: a refresh racing the reset used to rotate the
+            // stamp between the two saves, so the password changed, the old
+            // sessions stayed alive, and the player was told it failed.
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
             var resetToken = await _userManager.GeneratePasswordResetTokenAsync(user);
             var result = await _userManager.ResetPasswordAsync(user, resetToken, resetPasswordDto.NewPassword);
 
@@ -447,6 +500,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             user.Password = resetPasswordDto.NewPassword;
             EnsureSucceeded(await _userManager.UpdateAsync(user), "finish the password reset");
             await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
 
             return response;
         }
@@ -503,7 +557,26 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 Password = addAdminDTO.Password
             };
 
-            var result = await _userManager.CreateAsync(user, addAdminDTO.Password);
+            IdentityResult result;
+            try
+            {
+                result = await _userManager.CreateAsync(user, addAdminDTO.Password);
+            }
+            catch (DbUpdateException)
+            {
+                _context.ChangeTracker.Clear();
+                if (await _userManager.Users.AnyAsync(u => u.DiscordId == addAdminDTO.DiscordId))
+                {
+                    response.Message = "This Discord ID is already registered!";
+                    return response;
+                }
+                if (await _userManager.Users.AnyAsync(u => u.RiotId == addAdminDTO.RiotId))
+                {
+                    response.Message = "This Riot ID is already registered!";
+                    return response;
+                }
+                throw;
+            }
             if (!result.Succeeded)
             {
                 response.Message = "User creation failed! Errors: "

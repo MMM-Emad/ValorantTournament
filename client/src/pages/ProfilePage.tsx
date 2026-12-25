@@ -8,8 +8,9 @@ import {
   requestEmailChange,
   updateProfile,
 } from '../api/profile'
-import { session } from '../lib/session'
+import { session, useSession } from '../lib/session'
 import { toast } from '../lib/toast'
+import { useNow } from '../lib/countdown'
 import type { Profile, ProfileChange } from '../types'
 
 const fieldLabels: Record<string, string> = {
@@ -40,6 +41,8 @@ function ChangeRow({ change }: { change: ProfileChange }) {
 }
 
 export default function ProfilePage() {
+  const userId = useSession()?.id
+  const [loadedForUserId, setLoadedForUserId] = useState(userId)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -54,6 +57,8 @@ export default function ProfilePage() {
   const [emailCode, setEmailCode] = useState('')
   const [emailPassword, setEmailPassword] = useState('')
   const [codeSent, setCodeSent] = useState(false)
+  const [resendAt, setResendAt] = useState(0)
+  const now = useNow()
   const [emailError, setEmailError] = useState('')
   const [emailNotice, setEmailNotice] = useState('')
   const [emailBusy, setEmailBusy] = useState(false)
@@ -64,11 +69,33 @@ export default function ProfilePage() {
   const [passwordError, setPasswordError] = useState('')
   const [passwordBusy, setPasswordBusy] = useState(false)
 
-  const applyProfile = useCallback((fresh: Profile) => {
-    setProfile(fresh)
-    setUserName(fresh.userName)
-    setDiscordId(fresh.discordId)
-    setRiotId(fresh.riotId)
+  if (loadedForUserId !== userId) {
+    // Account switched in another tab: never show (or save) the previous
+    // player's details under the new session.
+    setLoadedForUserId(userId)
+    setProfile(null)
+    setUserName('')
+    setDiscordId('')
+    setRiotId('')
+    setCodeSent(false)
+    setLoading(true)
+  }
+
+  const applyProfile = useCallback((fresh: Profile, force = false) => {
+    // A background refresh (after a password/email change) must not wipe
+    // unsaved edits in the details form.
+    setProfile((prev) => {
+      if (force || !prev) {
+        setUserName(fresh.userName)
+        setDiscordId(fresh.discordId)
+        setRiotId(fresh.riotId)
+      } else {
+        setUserName((v) => (v === prev.userName ? fresh.userName : v))
+        setDiscordId((v) => (v === prev.discordId ? fresh.discordId : v))
+        setRiotId((v) => (v === prev.riotId ? fresh.riotId : v))
+      }
+      return fresh
+    })
     // The nav reads the session store, so a rename shows there straight away.
     session.updateIdentity({ userName: fresh.userName, email: fresh.email })
   }, [])
@@ -99,7 +126,7 @@ export default function ProfilePage() {
     return () => {
       alive = false
     }
-  }, [applyProfile])
+  }, [applyProfile, userId])
 
   async function onSaveDetails(event: React.FormEvent) {
     event.preventDefault()
@@ -107,7 +134,7 @@ export default function ProfilePage() {
     setDetailsBusy(true)
     try {
       const result = await updateProfile(userName.trim(), discordId.trim(), riotId.trim())
-      if (result.profile) applyProfile(result.profile)
+      if (result.profile) applyProfile(result.profile, true)
       toast.success(result.message)
     } catch (err) {
       setDetailsError(err instanceof Error ? err.message : 'Could not save your profile.')
@@ -124,6 +151,7 @@ export default function ProfilePage() {
     try {
       const result = await requestEmailChange(newEmail.trim(), emailPassword)
       setCodeSent(true)
+      setResendAt(Date.now() + 60_000)
       setEmailNotice(result.message)
     } catch (err) {
       setEmailError(err instanceof Error ? err.message : 'Could not send the code.')
@@ -300,6 +328,24 @@ export default function ProfilePage() {
                   className="mt-2 w-full border border-line bg-ink px-4 py-3 text-center font-display text-2xl tracking-[0.5em] outline-none transition-all duration-200 placeholder:text-val-muted/40 focus:border-val-red focus:shadow-[inset_3px_0_0_0_var(--color-val-red)]"
                 />
               </label>
+            )}
+            {codeSent && (
+              <button
+                type="button"
+                disabled={emailBusy || now < resendAt}
+                onClick={() => {
+                  if (now >= resendAt) {
+                    setCodeSent(false)
+                    setEmailCode('')
+                    setEmailNotice('Enter your current password to send a new code.')
+                  }
+                }}
+                className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-red disabled:text-val-muted"
+              >
+                {now < resendAt
+                  ? `Resend code in ${Math.ceil((resendAt - now) / 1000)}s`
+                  : 'Resend code'}
+              </button>
             )}
             {emailError && <Alert>{emailError}</Alert>}
             {emailNotice && <Alert tone="success">{emailNotice}</Alert>}

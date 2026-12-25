@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Button, Chip, Panel, SectionTitle, Skeleton, SkeletonRegion } from '../components/ui'
 import { getMatch } from '../api/matches'
@@ -28,28 +28,44 @@ export default function VetoPage() {
   const [busy, setBusy] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [live, setLive] = useState<MatchRoomStatus>('offline')
+  const [vetoForbidden, setVetoForbidden] = useState(false)
+  const loadSeq = useRef(0)
 
   const load = useCallback(async (silent = false) => {
+    const seq = ++loadSeq.current
     if (!silent) setLoading(true)
     try {
       const result = await getMatch(matchId)
+      if (seq !== loadSeq.current) return
       setMatch(result.match)
 
       if (result.match && userId) {
         const teams = await listTeams(result.match.tournamentId)
+        if (seq !== loadSeq.current) return
         const mine = teams.find((t: Team) => t.captainUserId === userId)
         setMyTeamId(mine?.id ?? null)
       }
 
       try {
         const vetoResult = await getVeto(matchId)
+        if (seq !== loadSeq.current) return
         setVeto(vetoResult.veto)
-      } catch {
-        setVeto(null)
+        setVetoForbidden(false)
+      } catch (err) {
+        if (seq !== loadSeq.current) return
+        // 403 is "not your veto", not "no veto yet": keep them apart so
+        // the Start button is not offered to people the server refuses.
+        const status = (err as { response?: { status?: number } })?.response?.status
+        setVetoForbidden(status === 403)
+        if (!silent) setVeto(null)
       }
     } catch (err) {
-      setMatch(null)
-      if (!isNotFound(err)) setLoadError(errorMessage(err))
+      // A silent refresh failing must not tear the page (and its live
+      // connection) down; only the first load reports not-found/error.
+      if (!silent && seq === loadSeq.current) {
+        setMatch(null)
+        if (!isNotFound(err)) setLoadError(errorMessage(err))
+      }
     } finally {
       if (!silent) setLoading(false)
     }
@@ -76,7 +92,7 @@ export default function VetoPage() {
 
     const open = async () => {
       try {
-        const hub = await connectMatchRoom(matchId, { onVetoChanged: () => void load(true), onStatus: setLive })
+        const hub = await connectMatchRoom(matchId, { onVetoChanged: () => void load(true), onStatus: setLive, onRejoined: () => void load(true) })
         if (cancelled) {
           await hub.stop()
           return
@@ -130,6 +146,7 @@ export default function VetoPage() {
       await load()
     } catch (e) {
       toast.error(e instanceof Error ? errorMessage(e) : 'That action was refused.')
+      void load(true)
     } finally {
       setBusy(false)
     }
@@ -245,7 +262,15 @@ export default function VetoPage() {
         </div>
       )}
 
-      {!veto && (
+      {!veto && vetoForbidden && (
+        <Panel className="mt-8 p-6">
+          <p className="text-sm text-val-muted">
+            Only the two captains and the admin can see and run this veto.
+          </p>
+        </Panel>
+      )}
+
+      {!veto && !vetoForbidden && match.status !== 'Done' && match.status !== 'Forfeit' && match.status !== 'Bye' && (
         <Panel className="mt-8 p-6">
           <p className="text-sm text-val-muted">
             The veto needs exactly seven active maps. Both captains can start it, or the admin can.

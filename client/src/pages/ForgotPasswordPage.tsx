@@ -1,11 +1,14 @@
 ﻿import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { AuthError, forgotPassword } from '../api/auth'
 import AuthShell, { Alert } from '../components/AuthShell'
 import { Button, Field } from '../components/ui'
+import { safeReturnTo } from '../lib/returnTo'
 
 export default function ForgotPasswordPage() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const destination = safeReturnTo(location.search, location.state)
   const [email, setEmail] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -17,7 +20,11 @@ export default function ForgotPasswordPage() {
     try {
       await forgotPassword(email.trim())
       navigate('/reset-password', {
-        state: { email: email.trim(), notice: 'If that email exists, a reset code is on its way.' },
+        state: {
+          email: email.trim(),
+          notice: 'If that email exists, a reset code is on its way.',
+          from: destination ?? undefined,
+        },
       })
     } catch (err) {
       setError(err instanceof AuthError || err instanceof Error ? err.message : 'Could not send the code.')
@@ -59,7 +66,10 @@ export default function ForgotPasswordPage() {
 
       <p className="mt-6 text-xs text-val-muted">
         Remembered it?{' '}
-        <Link to="/login" className="text-val-red underline-offset-4 hover:underline">
+        <Link
+          to={destination ? `/login?from=${encodeURIComponent(destination)}` : '/login'}
+          className="text-val-red underline-offset-4 hover:underline"
+        >
           Back to sign in
         </Link>
       </p>

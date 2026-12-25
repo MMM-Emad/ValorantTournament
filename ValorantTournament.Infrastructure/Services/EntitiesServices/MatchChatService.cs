@@ -90,28 +90,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             string? body,
             IFormFile? image)
         {
-            if (!await CanAccessAsync(matchId, userId, isAdmin))
-                return new MatchMessageResponseDTO
-                {
-                    IsSuccess = false,
-                    Message = "Only the two captains and the admin can post in this chat."
-                };
-
-            // Reading stays open, writing does not: the room is for talking through the game, and the
-            // design has it read-only once the result is in.
-            var status = await _context.Matches
-                .AsNoTracking()
-                .Where(m => m.Id == matchId)
-                .Select(m => (MatchStatus?)m.Status)
-                .FirstOrDefaultAsync();
-
-            if (status is MatchStatus.Done or MatchStatus.Forfeit)
-                return new MatchMessageResponseDTO
-                {
-                    IsSuccess = false,
-                    Message = "This match is over, so the room is read-only."
-                };
-
+            var refusal = await WriteRefusalAsync(matchId, userId, isAdmin);
+            if (refusal is not null)
+                return new MatchMessageResponseDTO { IsSuccess = false, Message = refusal };
 
             var text = string.IsNullOrWhiteSpace(body) ? null : body.Trim();
 
@@ -121,7 +102,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (text is not null && text.Length > 2000)
                 return new MatchMessageResponseDTO { IsSuccess = false, Message = "A message is at most 2000 characters." };
 
+            // Room first: two first messages racing used to split across two
+            // rooms (or lose one to the unique index) after the upload.
+            var room = await GetOrCreateRoomAsync(matchId);
+
             string? imageUrl = null;
+            string? publicId = null;
 
             if (image is not null)
             {
@@ -131,15 +117,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     return new MatchMessageResponseDTO { IsSuccess = false, Message = saved.Error };
 
                 imageUrl = saved.Url;
-            }
+                publicId = saved.PublicId;
 
-            var room = await _context.MatchRooms.FirstOrDefaultAsync(r => r.MatchId == matchId);
-
-            if (room is null)
-            {
-                room = new MatchRoom { MatchId = matchId, CreatedAt = DateTime.UtcNow };
-                _context.MatchRooms.Add(room);
-                await _context.SaveChangesAsync();
+                // The upload can take a while; the match may have ended (or
+                // the captain changed) meanwhile. Re-check before posting,
+                // and do not leave the image orphaned on Cloudinary.
+                refusal = await WriteRefusalAsync(matchId, userId, isAdmin);
+                if (refusal is not null)
+                {
+                    await DeleteQuietlyAsync(publicId);
+                    return new MatchMessageResponseDTO { IsSuccess = false, Message = refusal };
+                }
             }
 
             var message = new MatchMessage
@@ -153,7 +141,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
 
             _context.MatchMessages.Add(message);
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch
+            {
+                await DeleteQuietlyAsync(publicId);
+                throw;
+            }
 
             var names = await NamesAsync(new List<string> { userId });
 
@@ -163,6 +159,52 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 Message = "Message sent.",
                 Sent = ToDTO(message, names)
             };
+        }
+
+        private async Task<string?> WriteRefusalAsync(int matchId, string userId, bool isAdmin)
+        {
+            if (!await CanAccessAsync(matchId, userId, isAdmin))
+                return "Only the two captains and the admin can post in this chat.";
+
+            // Reading stays open, writing does not: the room is for talking
+            // through the game, and it is read-only once the result is in.
+            // A bye never opens at all.
+            var status = await _context.Matches
+                .AsNoTracking()
+                .Where(m => m.Id == matchId)
+                .Select(m => (MatchStatus?)m.Status)
+                .FirstOrDefaultAsync();
+
+            return status is MatchStatus.Done or MatchStatus.Forfeit or MatchStatus.Bye
+                ? "This match is over, so the room is read-only."
+                : null;
+        }
+
+        private async Task<MatchRoom> GetOrCreateRoomAsync(int matchId)
+        {
+            var room = await _context.MatchRooms.FirstOrDefaultAsync(r => r.MatchId == matchId);
+            if (room is not null) return room;
+
+            room = new MatchRoom { MatchId = matchId, CreatedAt = DateTime.UtcNow };
+            _context.MatchRooms.Add(room);
+            try
+            {
+                await _context.SaveChangesAsync();
+                return room;
+            }
+            catch (DbUpdateException)
+            {
+                // The other first message won the unique index; use its room.
+                _context.Entry(room).State = EntityState.Detached;
+                return await _context.MatchRooms.FirstAsync(r => r.MatchId == matchId);
+            }
+        }
+
+        private async Task DeleteQuietlyAsync(string? publicId)
+        {
+            if (string.IsNullOrWhiteSpace(publicId)) return;
+            try { await _files.DeleteFileAsync(publicId, "image"); }
+            catch { /* best effort: the refusal matters more than the orphan */ }
         }
 
         private async Task<Dictionary<string, string>> NamesAsync(List<string> userIds)
@@ -187,32 +229,32 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             SentAt = message.SentAt
         };
 
-        private async Task<(string? Url, string? Error)> SaveImageAsync(IFormFile image)
+        private async Task<(string? Url, string? PublicId, string? Error)> SaveImageAsync(IFormFile image)
         {
             if (image.Length == 0)
-                return (null, "The screenshot is empty.");
+                return (null, null, "The screenshot is empty.");
 
             if (image.Length > MaxImageSize)
-                return (null, "A screenshot is at most 5 MB.");
+                return (null, null, "A screenshot is at most 5 MB.");
 
             var extension = Path.GetExtension(image.FileName).ToLowerInvariant();
 
             if (!AllowedExtensions.Contains(extension))
-                return (null, "A screenshot has to be png, jpg or webp.");
+                return (null, null, "A screenshot has to be png, jpg or webp.");
 
             try
             {
                 var uploaded = await _files.UploadImageAsync(image);
 
                 if (string.IsNullOrWhiteSpace(uploaded.URL))
-                    return (null, "The screenshot could not be uploaded. Try again.");
+                    return (null, null, "The screenshot could not be uploaded. Try again.");
 
-                return (uploaded.URL, null);
+                return (uploaded.URL, uploaded.PublicId, null);
             }
             catch (Exception)
             {
                 // Cloudinary unreachable or misconfigured: the message is simply not sent.
-                return (null, "The screenshot could not be uploaded. Try again.");
+                return (null, null, "The screenshot could not be uploaded. Try again.");
             }
         }
     }

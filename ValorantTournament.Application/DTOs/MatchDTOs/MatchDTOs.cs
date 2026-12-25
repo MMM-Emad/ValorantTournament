@@ -36,6 +36,12 @@
         public string? TeamBName { get; set; }
 
         public DateTime? ScheduledAt { get; set; }
+        // The match's own override, separate from the effective time above
+        // (which falls back to the round). Editing shows this one, so a
+        // save-without-change cannot pin the round time onto the match and
+        // Clear actually clears something.
+        public DateTime? OwnScheduledAt { get; set; }
+        public bool ScheduledAtInherited { get; set; }
 
         // Closed until the match (or its round) has a time that has arrived.
         public bool IsLocked { get; set; }
@@ -56,6 +62,7 @@
 
         public DateTime? ConfirmedAt { get; set; }
         public bool ResultLocked { get; set; }
+        public bool CanRevert { get; set; }
 
         public List<MatchMapDTO> Maps { get; set; } = new();
     }

@@ -144,6 +144,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             });
 
             _context.Teams.Add(team);
+            TouchTournament(tournament);
             await CancelOtherInvitesAsync(userId, tournament.Id);
 
             try
@@ -320,6 +321,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 && !(canManage && team.Tournament.BracketGeneratedAt is null))
                 return new TeamResponseDTO { Message = RosterLockedMessage };
 
+            TouchTournament(team.Tournament);
             _context.Teams.Remove(team);
             await _context.SaveChangesAsync();
 
@@ -369,6 +371,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (await _context.TeamMembers.AnyAsync(m => m.TournamentId == team.TournamentId && m.UserId == invited.Id))
                 return new InviteResponseDTO { Message = "This player is already in a team for this tournament!" };
+
+            if (await _context.TournamentAdmins.AnyAsync(a => a.TournamentId == team.TournamentId && a.UserId == invited.Id))
+                return new InviteResponseDTO { Message = "This player runs this tournament, so they cannot play in it!" };
 
             var now = DateTime.UtcNow;
 
@@ -537,6 +542,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // the one that loses leaves no half-joined member behind.
             RefreshStatus(team);
             TouchTeam(team);
+            TouchTournament(team.Tournament);
 
             await _context.SaveChangesAsync();
 
@@ -632,7 +638,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             _context.TeamMembers.Remove(member);
             team.Members.Remove(member);
 
+            // The removed player knows the join code; rotate it in the same
+            // save or they can walk straight back in.
+            team.JoinCode = await GenerateJoinCodeAsync();
             RefreshStatus(team);
+            TouchTournament(team.Tournament);
             await _context.SaveChangesAsync();
 
             var users = await LoadUsersAsync(new List<Team> { team });
@@ -640,8 +650,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return new TeamResponseDTO
             {
                 IsSuccess = true,
-                Message = "Player removed from the team",
-                Team = ToDTO(team, users)
+                Message = "Player removed from the team. A new join code was generated.",
+                Team = ToDTO(team, users, actorUserId)
             };
         }
 
@@ -670,6 +680,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             team.Members.Remove(member);
 
             RefreshStatus(team);
+            TouchTournament(team.Tournament);
             await _context.SaveChangesAsync();
 
             var users = await LoadUsersAsync(new List<Team> { team });
@@ -740,6 +751,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.Status != TeamStatus.WithdrawalRequested)
                 return new TeamResponseDTO { Message = "This team has no withdrawal waiting." };
 
+            if (team.Tournament.Status == TournamentStatus.Finished)
+                return new TeamResponseDTO { Message = "This tournament is already finished." };
+
             return await WithdrawTeamAsync(team, adminUserId, forced: false);
         }
 
@@ -767,7 +781,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         {
             // The status, the approval row and the bracket recompute are one change: a failure
             // between them left a team marked Withdrawn with its open matches never forfeited.
-            await using var transaction = await _context.Database.BeginTransactionAsync();
+            await using var transaction = await _context.Database
+                .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
 
             team.Status = TeamStatus.Withdrawn;
             team.WithdrawalApprovedByUserId = adminUserId;
@@ -787,7 +802,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // blocked redrawing it without the withdrawn team forever (and could even
             // finish an unpublished two-team tournament). Publishing resolves it then,
             // if the admin publishes this draw instead of redrawing.
-            bool published = team.Tournament.BracketPublishedAt is not null;
+            // Re-read from the database, not the entity loaded before the
+            // transaction: a publish that committed meanwhile must resolve.
+            bool published = await _context.Tournaments
+                .AsNoTracking()
+                .Where(t => t.Id == team.TournamentId)
+                .Select(t => t.BracketPublishedAt)
+                .FirstOrDefaultAsync() is not null;
             if (published)
             {
                 await BracketResolver.ResolveAsync(_context, team.TournamentId, adminUserId);
@@ -845,6 +866,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     ? TeamMemberRole.Captain
                     : TeamMemberRole.Player;
             team.CaptainUserId = dto.NewCaptainUserId;
+            // The old captain knows the join code; rotate it with the handover.
+            team.JoinCode = await GenerateJoinCodeAsync();
             await _context.SaveChangesAsync();
 
             var users = await LoadUsersAsync(new List<Team> { team });
@@ -852,8 +875,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return new TeamResponseDTO
             {
                 IsSuccess = true,
-                Message = "Captaincy handed over.",
-                Team = ToDTO(team, users)
+                Message = "Captaincy handed over. A new join code was generated.",
+                Team = ToDTO(team, users, dto.NewCaptainUserId)
             };
         }
 
@@ -866,6 +889,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (team.Status != TeamStatus.WithdrawalRequested)
                 return new TeamResponseDTO { Message = "This team has no withdrawal waiting." };
+
+            if (team.Tournament.Status == TournamentStatus.Finished)
+                return new TeamResponseDTO { Message = "This tournament is already finished." };
 
             // Back to whatever the roster actually supports, not blindly to Registered:
             // a team that dropped below five while the request was waiting is incomplete,
@@ -965,6 +991,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // Five members flips the team to Registered, exactly like an accepted invite.
             RefreshStatus(team);
             TouchTeam(team);
+            TouchTournament(team.Tournament);
             if (ownInvite is not null)
             {
                 ownInvite.Status = InviteStatus.Accepted;
@@ -1059,6 +1086,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         private void TouchTeam(Team team) =>
             _context.Entry(team).Property(t => t.Status).IsModified = true;
+
+        // Registration writes serialise against closing/drawing through the
+        // tournament row's token: the draw and status changes write that
+        // row, so a join/create/leave that read "registration open" just
+        // before the close loses with a conflict instead of landing after
+        // the bracket exists.
+        private void TouchTournament(Tournament tournament) =>
+            _context.Entry(tournament).Property(t => t.Status).IsModified = true;
 
         private async Task SyncTournamentStatusAsync(int tournamentId)
         {

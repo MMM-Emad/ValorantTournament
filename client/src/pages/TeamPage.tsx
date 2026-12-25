@@ -33,7 +33,7 @@ export default function TeamPage() {
 
   const [tournamentId, setTournamentId] = useState(params.get('tournament') ?? '')
   const [name, setName] = useState('')
-  const [inviteTarget, setInviteTarget] = useState('')
+  const [inviteTargets, setInviteTargets] = useState<Record<number, string>>({})
   const [joinCode, setJoinCode] = useState('')
   // Which team's name is being edited, and the draft for it. Keyed by team
   // id so several teams on the page never share one editing state.
@@ -43,7 +43,7 @@ export default function TeamPage() {
   // One team per tournament, not one team ever: creating and joining by code
   // stay available for any open tournament the player is not in yet.
   const joinableTournaments = openTournaments.filter(
-    (t) => !teams.some((mine) => mine.tournamentId === t.id),
+    (t) => t.registrationOpen && !teams.some((mine) => mine.tournamentId === t.id),
   )
   const canJoinWithCode = teams.length === 0 || joinableTournaments.length > 0
 
@@ -57,16 +57,42 @@ export default function TeamPage() {
       const [mine, open] = await Promise.all([listMyTeams(), listTournaments('Registration')])
       setTeams(mine)
       setOpenTournaments(open)
+      // A stale ?tournament= (closed, drawn, or already joined) must not
+      // sit invisibly in the select and submit against the wrong event.
+      setTournamentId((current) =>
+        open.some(
+          (t) =>
+            String(t.id) === current &&
+            t.registrationOpen &&
+            !mine.some((team) => team.tournamentId === t.id),
+        )
+          ? current
+          : '',
+      )
+      setError('')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load your team.')
+      setError(
+        (err instanceof Error ? err.message : 'Could not load your team.') +
+          ' What you see may be out of date; refresh before acting.',
+      )
     } finally {
       setLoading(false)
     }
   }, [])
 
+  const userId = user?.id
+  const [loadedForUserId, setLoadedForUserId] = useState(userId)
+  if (loadedForUserId !== userId) {
+    // A different account in another tab: drop the previous player's teams
+    // before fetching this one's.
+    setLoadedForUserId(userId)
+    setTeams([])
+    setOpenTournaments([])
+    setLoading(true)
+  }
   useEffect(() => {
     void refresh()
-  }, [refresh])
+  }, [refresh, userId])
 
   async function copyCode(team: Team) {
     if (!team.joinCode) return
@@ -134,6 +160,7 @@ export default function TeamPage() {
     }
     if (await run(() => createTeam(Number(tournamentId), name.trim()), 'Team created.')) {
       setName('')
+      setTournamentId('')
     }
   }
 
@@ -382,11 +409,11 @@ export default function TeamPage() {
                   className="mt-6 flex flex-wrap items-end gap-3 border-t border-line-soft pt-5"
                   onSubmit={(e) => {
                     e.preventDefault()
-                    const riotId = inviteTarget.trim()
+                    const riotId = (inviteTargets[team.id] ?? '').trim()
                     if (!riotId) return
                     void run(async () => {
                       await invitePlayer(team.id, { riotId })
-                      setInviteTarget('')
+                      setInviteTargets((prev) => ({ ...prev, [team.id]: '' }))
                     }, 'Invite sent.')
                   }}
                 >
@@ -396,8 +423,8 @@ export default function TeamPage() {
                       required
                       maxLength={50}
                       placeholder="Player#1234"
-                      value={inviteTarget}
-                      onChange={(e) => setInviteTarget(e.target.value)}
+                      value={inviteTargets[team.id] ?? ''}
+                      onChange={(e) => setInviteTargets((prev) => ({ ...prev, [team.id]: e.target.value }))}
                     />
                   </div>
                   <Button type="submit" size="sm" disabled={busy}>
@@ -426,7 +453,15 @@ export default function TeamPage() {
               <div className="mt-6 flex flex-wrap gap-2 border-t border-line-soft pt-5">
                 {!rosterOpen && (
                   <p className="w-full text-xs text-val-muted">
-                    The roster is locked because the tournament has started. No adding, removing or leaving.
+                    {team.status === 'Withdrawn'
+                      ? 'This team has withdrawn, so its roster is frozen.'
+                      : team.status === 'WithdrawalRequested'
+                        ? 'A withdrawal is waiting for the admin, so the roster is frozen until it is decided.'
+                        : team.tournamentStatus === 'Finished'
+                          ? 'This tournament is finished, so the roster is locked.'
+                          : team.tournamentStatus === 'Running'
+                            ? 'The tournament has started, so the roster is locked. No adding, removing or leaving.'
+                            : 'Registration is closed, so the roster is locked. No adding, removing or leaving.'}
                   </p>
                 )}
                 {isCaptain && rosterOpen && (

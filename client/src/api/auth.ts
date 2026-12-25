@@ -89,6 +89,7 @@ export async function addAdmin(payload: AddAdminRequest): Promise<OtpResult> {
 }
 
 export async function logout() {
+  const startedForId = session.get()?.id
   try {
     await api.post('/api/auth/revoke-token', null, {
       headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -96,7 +97,9 @@ export async function logout() {
   } catch {
     // the cookie may already be gone; clearing the local session is what matters
   }
-  session.clear()
+  // Another tab may have signed a different account in while the revoke
+  // was in flight; clearing now would sign that account out everywhere.
+  if (session.get()?.id === startedForId) session.clear()
 }
 
 export function isLoggedIn() {

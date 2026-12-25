@@ -92,7 +92,7 @@ namespace ValorantTournament.API.Controllers
         [HttpPost("{tournamentId:int}/publish")]
         public async Task<IActionResult> Publish(int tournamentId)
         {
-            var result = await _bracketService.PublishAsync(tournamentId);
+            var result = await _bracketService.PublishAsync(tournamentId, CurrentUserId);
 
             if (!result.IsSuccess)
             {
