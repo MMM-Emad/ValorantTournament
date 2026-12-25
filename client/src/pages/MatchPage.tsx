@@ -290,7 +290,7 @@ export default function MatchPage() {
     )
   }
 
-  const played = match.status === 'Done' || match.status === 'Forfeit'
+  const played = match.status === 'Done' || match.status === 'Forfeit' || match.status === 'Bye'
   // A forfeit with no winner means both teams withdrew: there is no result to revert.
   const canRevert = match.canRevert
   const ready = match.teamAName && match.teamBName && !played

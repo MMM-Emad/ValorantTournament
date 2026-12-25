@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, PasswordRules } from '../components/AuthShell'
 import { Button, EmptyState, Field, Panel, PanelSkeleton, SectionTitle, Skeleton, SkeletonRegion } from '../components/ui'
 import {
@@ -81,21 +81,28 @@ export default function ProfilePage() {
     setLoading(true)
   }
 
+  // Latest values for applyProfile, so it can compute the next form state
+  // up front instead of calling setState inside another updater (which
+  // StrictMode may invoke twice).
+  const latest = useRef({ profile, userName, discordId, riotId })
+  useEffect(() => {
+    latest.current = { profile, userName, discordId, riotId }
+  })
+
   const applyProfile = useCallback((fresh: Profile, force = false) => {
     // A background refresh (after a password/email change) must not wipe
     // unsaved edits in the details form.
-    setProfile((prev) => {
-      if (force || !prev) {
-        setUserName(fresh.userName)
-        setDiscordId(fresh.discordId)
-        setRiotId(fresh.riotId)
-      } else {
-        setUserName((v) => (v === prev.userName ? fresh.userName : v))
-        setDiscordId((v) => (v === prev.discordId ? fresh.discordId : v))
-        setRiotId((v) => (v === prev.riotId ? fresh.riotId : v))
-      }
-      return fresh
-    })
+    const prev = latest.current
+    if (force || !prev.profile) {
+      setUserName(fresh.userName)
+      setDiscordId(fresh.discordId)
+      setRiotId(fresh.riotId)
+    } else {
+      if (prev.userName === prev.profile.userName) setUserName(fresh.userName)
+      if (prev.discordId === prev.profile.discordId) setDiscordId(fresh.discordId)
+      if (prev.riotId === prev.profile.riotId) setRiotId(fresh.riotId)
+    }
+    setProfile(fresh)
     // The nav reads the session store, so a rename shows there straight away.
     session.updateIdentity({ userName: fresh.userName, email: fresh.email })
   }, [])

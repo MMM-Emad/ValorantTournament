@@ -51,6 +51,21 @@ namespace ValorantTournament.API.Middleware
             exception.InnerException is Microsoft.Data.SqlClient.SqlException sql
             && sql.Number is 2601 or 2627;
 
+        // The Serializable transactions (revert, withdrawal, publish) can
+        // deadlock under contention; SQL Server picks a victim (1205) and
+        // rolls it back whole, so nothing was saved and a plain retry is
+        // the right answer, not a 500. It can surface bare or wrapped in a
+        // DbUpdateException depending on where it struck.
+        private static bool IsDeadlock(Exception exception)
+        {
+            for (Exception? current = exception; current is not null; current = current.InnerException)
+            {
+                if (current is Microsoft.Data.SqlClient.SqlException sql && sql.Number == 1205)
+                    return true;
+            }
+            return false;
+        }
+
         // Only a plain token is accepted from the caller: letters, digits and
         // a few separators. Anything else (spaces, control characters, a very
         // long value) is replaced with a fresh id rather than echoed into a
@@ -106,6 +121,10 @@ namespace ValorantTournament.API.Middleware
                     DbUpdateException update when IsUniqueViolation(update) =>
                         (HttpStatusCode.Conflict,
                          "Someone else just took that. Reload the page and try again."),
+
+                    Exception deadlock when IsDeadlock(deadlock) =>
+                        (HttpStatusCode.Conflict,
+                         "That ran into another change at the same moment and nothing was saved. Try again."),
                     // Kestrel's own refusals (oversized body, malformed
                     // request) carry their real status; they are not 500s.
                     BadHttpRequestException badHttp =>
