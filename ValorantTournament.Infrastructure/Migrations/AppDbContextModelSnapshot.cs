@@ -595,6 +595,12 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.Property<DateTime?>("RespondedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
                     b.Property<int>("Status")
                         .HasColumnType("int");
 
@@ -615,7 +621,9 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     b.HasIndex("TeamId", "InvitedEmail");
 
-                    b.HasIndex("TeamId", "InvitedUserId");
+                    b.HasIndex("TeamId", "InvitedUserId")
+                        .IsUnique()
+                        .HasFilter("[Status] = 0 AND [InvitedUserId] IS NOT NULL");
 
                     b.ToTable("TeamInvites");
                 });
@@ -695,6 +703,12 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     b.Property<DateTime>("RegistrationOpenAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
 
                     b.Property<string>("Rules")
                         .HasMaxLength(10000)

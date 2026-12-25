@@ -40,6 +40,12 @@ namespace ValorantTournament.Domain.Entites
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
+        // Draw, publish, status changes and delete all race each other on
+        // this row; the token makes the loser fail with a conflict instead
+        // of redrawing a published bracket or deleting a live tournament.
+        [Timestamp]
+        public byte[] RowVersion { get; set; } = Array.Empty<byte>();
+
         public List<Team> Teams { get; set; } = new List<Team>();
 
         public List<Round> Rounds { get; set; } = new List<Round>();

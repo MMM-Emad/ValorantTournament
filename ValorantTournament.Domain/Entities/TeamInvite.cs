@@ -34,6 +34,11 @@ namespace ValorantTournament.Domain.Entites
         public DateTime ExpiresAt { get; set; }
 
         public DateTime? RespondedAt { get; set; }
+
+        // Accept racing cancel: without a token the second write silently
+        // won and a cancelled invite could still be accepted.
+        [Timestamp]
+        public byte[] RowVersion { get; set; } = Array.Empty<byte>();
     }
 
 }

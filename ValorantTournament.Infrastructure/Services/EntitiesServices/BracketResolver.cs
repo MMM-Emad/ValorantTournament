@@ -1,4 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using ValorantTournament.Application.Exceptions;
 using ValorantTournament.Domain.Enums;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Infrastructure.Persistence;
@@ -238,8 +239,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     match.ConfirmedAt = DateTime.UtcNow;
                     changed = true;
 
-                    if (!teamWithdrew && team is not null && match.NextMatchId is not null)
-                        await PlaceTeamAsync(context, match.NextMatchId.Value, team.Value);
+                    if (!teamWithdrew && team is not null && match.NextMatchId is not null
+                        && !await PlaceTeamAsync(context, match.NextMatchId.Value, team.Value))
+                        throw new ConflictException(
+                            "A bye winner could not be placed in the next match — it is full or already over. " +
+                            "Nothing was saved; reload the bracket and check that match first.");
 
                     await context.SaveChangesAsync();
                     break;
@@ -312,8 +316,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 });
             }
 
-            if (match.NextMatchId is not null)
-                await PlaceTeamAsync(context, match.NextMatchId.Value, winnerTeamId);
+            if (match.NextMatchId is not null
+                && !await PlaceTeamAsync(context, match.NextMatchId.Value, winnerTeamId))
+                throw new ConflictException(
+                    "The surviving team could not be placed in the next match — it is full or already over. " +
+                    "Nothing was saved; reload the bracket and check that match first.");
 
             await context.SaveChangesAsync();
         }

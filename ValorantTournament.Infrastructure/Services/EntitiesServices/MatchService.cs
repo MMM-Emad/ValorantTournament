@@ -264,15 +264,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             await _context.SaveChangesAsync();
 
+            // A team that cannot be placed must not vanish behind a 200 OK:
+            // refusing rolls the whole result back, so the admin sees the
+            // conflict and the bracket stays as it was.
             if (match.NextMatchId is not null
                 && !await BracketResolver.PlaceTeamAsync(_context, match.NextMatchId.Value, winnerId))
-                _logger.LogWarning("Match {MatchId}: the winner {TeamId} could not be placed in match {NextMatchId}.",
-                    match.Id, winnerId, match.NextMatchId);
+                throw new ConflictException(
+                    "The winner could not be placed in the next match — it is full or already over. " +
+                    "Nothing was saved; reload the bracket and check that match first.");
 
             if (match.LoserNextMatchId is not null
                 && !await BracketResolver.PlaceTeamAsync(_context, match.LoserNextMatchId.Value, loserId))
-                _logger.LogWarning("Match {MatchId}: the loser {TeamId} could not be placed in match {NextMatchId}.",
-                    match.Id, loserId, match.LoserNextMatchId);
+                throw new ConflictException(
+                    "The loser could not be placed in the lower bracket — that match is full or already over. " +
+                    "Nothing was saved; reload the bracket and check that match first.");
 
             await _context.SaveChangesAsync();
             await BracketResolver.ResolveAsync(_context, match.TournamentId, adminUserId);
@@ -360,15 +365,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             await _context.SaveChangesAsync();
 
+            // A team that cannot be placed must not vanish behind a 200 OK:
+            // refusing rolls the whole result back, so the admin sees the
+            // conflict and the bracket stays as it was.
             if (match.NextMatchId is not null
                 && !await BracketResolver.PlaceTeamAsync(_context, match.NextMatchId.Value, winnerId))
-                _logger.LogWarning("Match {MatchId}: the winner {TeamId} could not be placed in match {NextMatchId}.",
-                    match.Id, winnerId, match.NextMatchId);
+                throw new ConflictException(
+                    "The winner could not be placed in the next match — it is full or already over. " +
+                    "Nothing was saved; reload the bracket and check that match first.");
 
             if (match.LoserNextMatchId is not null
                 && !await BracketResolver.PlaceTeamAsync(_context, match.LoserNextMatchId.Value, loserId))
-                _logger.LogWarning("Match {MatchId}: the loser {TeamId} could not be placed in match {NextMatchId}.",
-                    match.Id, loserId, match.LoserNextMatchId);
+                throw new ConflictException(
+                    "The loser could not be placed in the lower bracket — that match is full or already over. " +
+                    "Nothing was saved; reload the bracket and check that match first.");
 
             await _context.SaveChangesAsync();
             await BracketResolver.ResolveAsync(_context, match.TournamentId, adminUserId);

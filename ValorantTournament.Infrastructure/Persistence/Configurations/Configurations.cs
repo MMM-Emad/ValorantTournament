@@ -105,7 +105,11 @@ namespace ValorantTournament.Infrastructure.Persistence
         public void Configure(EntityTypeBuilder<TeamInvite> b)
         {
             b.HasIndex(x => x.Token).IsUnique();
-            b.HasIndex(x => new { x.TeamId, x.InvitedUserId });
+            // One pending invite per player per team, enforced by the
+            // database: two parallel invites used to both pass the check.
+            b.HasIndex(x => new { x.TeamId, x.InvitedUserId })
+             .IsUnique()
+             .HasFilter("[Status] = 0 AND [InvitedUserId] IS NOT NULL");
             b.HasIndex(x => new { x.TeamId, x.InvitedEmail });
 
             b.HasOne(x => x.Team)

@@ -386,6 +386,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
 
             _context.TeamInvites.Add(invite);
+            // The invite holds a seat, so it serialises against joins and
+            // other invites through the team row's token.
+            TouchTeam(team);
             await _context.SaveChangesAsync();
 
             return new InviteResponseDTO
@@ -501,6 +504,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // token, so two players accepting the last seat at the same moment cannot both win, and
             // the one that loses leaves no half-joined member behind.
             RefreshStatus(team);
+            TouchTeam(team);
 
             await _context.SaveChangesAsync();
 
@@ -556,6 +560,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             invite.Status = InviteStatus.Cancelled;
             invite.RespondedAt = DateTime.UtcNow;
+            TouchTeam(invite.Team);
             await _context.SaveChangesAsync();
 
             var users = await LoadInvitedUsersAsync(new List<TeamInvite> { invite });
@@ -670,6 +675,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             team.Status = TeamStatus.WithdrawalRequested;
             team.WithdrawalRequestedAt = DateTime.UtcNow;
+            // Serialise against the draw: generating reads the team list and
+            // writes the tournament row, so touching it here means one of
+            // the two fails with a conflict instead of the draw quietly
+            // including a team that is leaving.
+            _context.Entry(team.Tournament).Property(t => t.Status).IsModified = true;
             await _context.SaveChangesAsync();
 
             var users = await LoadUsersAsync(new List<Team> { team });
@@ -902,6 +912,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             // Five members flips the team to Registered, exactly like an accepted invite.
             RefreshStatus(team);
+            TouchTeam(team);
 
             try
             {
@@ -952,6 +963,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 Team = ToDTO(team, users, userId)
             };
         }
+
+        // Force the team row into the UPDATE so its RowVersion is checked
+        // even when no column value actually changed (a sixth member joining
+        // a Registered team, an invite sent or cancelled). Roster-size races
+        // then lose with a conflict instead of breaking the cap.
+        private void TouchTeam(Team team) =>
+            _context.Entry(team).Property(t => t.Status).IsModified = true;
 
         private async Task SyncTournamentStatusAsync(int tournamentId)
         {
