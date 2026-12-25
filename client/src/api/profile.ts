@@ -13,8 +13,8 @@ export async function changeProfilePassword(currentPassword: string, newPassword
   return post<ProfileResult>('/api/profile/change-password', { currentPassword, newPassword })
 }
 
-export async function requestEmailChange(newEmail: string) {
-  return post<ProfileResult>('/api/profile/email/request-change', { newEmail })
+export async function requestEmailChange(newEmail: string, currentPassword: string) {
+  return post<ProfileResult>('/api/profile/email/request-change', { newEmail, currentPassword })
 }
 
 export async function confirmEmailChange(newEmail: string, otpCode: string) {

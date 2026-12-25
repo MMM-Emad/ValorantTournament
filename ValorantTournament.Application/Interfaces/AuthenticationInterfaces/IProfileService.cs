@@ -1,4 +1,4 @@
-using ValorantTournament.Application.DTOs.ProfileDTOs;
+﻿using ValorantTournament.Application.DTOs.ProfileDTOs;
 
 namespace ValorantTournament.Application.Interfaces.AuthenticationInterfaces
 {
@@ -15,7 +15,7 @@ namespace ValorantTournament.Application.Interfaces.AuthenticationInterfaces
         Task<ProfileResponseDTO> ChangePasswordAsync(string userId, ChangeProfilePasswordDTO changeDTO, string? currentRefreshToken);
 
         Task<ProfileResponseDTO> RequestEmailChangeAsync(string userId, RequestEmailChangeDTO requestDTO);
-        Task<ProfileResponseDTO> ConfirmEmailChangeAsync(string userId, ConfirmEmailChangeDTO confirmDTO);
+        Task<ProfileResponseDTO> ConfirmEmailChangeAsync(string userId, ConfirmEmailChangeDTO confirmDTO, string? currentRefreshToken);
 
         // Null when no such user exists, so the admin endpoint can answer 404.
         Task<List<ProfileChangeDTO>?> GetChangesAsync(string userId, int take = 50);

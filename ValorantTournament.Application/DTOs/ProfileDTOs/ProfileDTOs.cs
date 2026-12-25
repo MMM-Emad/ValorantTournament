@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 
 namespace ValorantTournament.Application.DTOs.ProfileDTOs
 {
@@ -54,6 +54,11 @@ namespace ValorantTournament.Application.DTOs.ProfileDTOs
         [EmailAddress]
         [MaxLength(256)]
         public string NewEmail { get; set; } = null!;
+
+        // Changing the email is changing who can reset the password, so an open
+        // session alone must not be enough to start it.
+        [Required]
+        public string CurrentPassword { get; set; } = null!;
     }
 
     public class ConfirmEmailChangeDTO

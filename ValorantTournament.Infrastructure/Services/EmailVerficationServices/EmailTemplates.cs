@@ -22,6 +22,40 @@
                 otp,
                 expiresInMinutes);
 
+        // Sent to the OLD address after a confirmed change: if the owner did not
+        // make it, this is the message that tells them their account moved.
+        public static (string Subject, string Html) EmailChangedNotice(string newEmail)
+        {
+            var safeNewEmail = System.Net.WebUtility.HtmlEncode(newEmail);
+            var html = $$"""
+            <!doctype html>
+            <html>
+            <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+            <body style="margin:0;padding:0;background:#0b131b;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#0b131b;padding:32px 12px;">
+            <tr><td align="center">
+            <table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0" style="width:560px;max-width:560px;background:#16212b;border:1px solid #2a3641;border-radius:6px;">
+            <tr><td style="height:4px;background:#ff4655;font-size:0;line-height:0;">&nbsp;</td></tr>
+            <tr><td style="padding:28px 32px 0 32px;">
+            <div style="font-family:Impact,'Arial Black',sans-serif;font-size:20px;letter-spacing:2px;color:#ece8e1;text-transform:uppercase;">Clutched</div>
+            <div style="font-family:Arial,sans-serif;font-size:11px;letter-spacing:3px;color:#8494a0;text-transform:uppercase;margin-top:4px;">Tournaments</div>
+            </td></tr>
+            <tr><td style="padding:24px 32px 0 32px;">
+            <h1 style="margin:0;font-family:Impact,'Arial Black',sans-serif;font-size:26px;letter-spacing:1px;color:#ece8e1;text-transform:uppercase;">Your email was changed</h1>
+            <p style="margin:14px 0 0 0;font-family:Arial,sans-serif;font-size:15px;line-height:23px;color:#c7d0d8;">The email address on your Clutched account was just changed to {{safeNewEmail}}, and every other signed-in session was signed out.</p>
+            </td></tr>
+            <tr><td style="padding:22px 32px 28px 32px;">
+            <div style="height:1px;background:#2a3641;font-size:0;line-height:0;">&nbsp;</div>
+            <p style="margin:16px 0 0 0;font-family:Arial,sans-serif;font-size:12px;line-height:19px;color:#6f7d88;">If you made this change, nothing else is needed. If you did not, contact the tournament admins right away — somebody else may be in your account.</p>
+            </td></tr>
+            </table>
+            <div style="font-family:Arial,sans-serif;font-size:11px;color:#4d5a64;margin-top:16px;">Clutched Tournaments</div>
+            </td></tr></table>
+            </body></html>
+            """;
+            return ("Your Clutched email was changed", html);
+        }
+
         private static (string Subject, string Html) CodeEmail(
             string subject, string heading, string intro, string outro, string otp, int expiresInMinutes)
         {

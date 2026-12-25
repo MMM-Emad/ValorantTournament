@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Identity;
+﻿using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using System.Net.Mail;
@@ -193,6 +193,12 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             if (user is null)
                 return Fail("Account not found.");
 
+            // An open session on a shared machine is not proof of ownership:
+            // whoever holds it could move the account to their own inbox and
+            // reset the password into it. The current password is.
+            if (!await _userManager.CheckPasswordAsync(user, requestDTO.CurrentPassword))
+                return Fail("Current password is incorrect.");
+
             var newEmail = requestDTO.NewEmail.Trim();
             var problem = await NewEmailProblemAsync(user, newEmail);
             if (problem is not null)
@@ -217,7 +223,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             };
         }
 
-        public async Task<ProfileResponseDTO> ConfirmEmailChangeAsync(string userId, ConfirmEmailChangeDTO confirmDTO)
+        public async Task<ProfileResponseDTO> ConfirmEmailChangeAsync(string userId, ConfirmEmailChangeDTO confirmDTO, string? currentRefreshToken)
         {
             var user = await _userManager.FindByIdAsync(userId);
             if (user is null)
@@ -245,6 +251,16 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // SetEmailAsync marks the address unconfirmed; the code sent to it is
             // exactly the confirmation, so it goes back to confirmed.
             user.EmailConfirmed = true;
+
+            // Every other session goes, exactly as on a password change: the
+            // address that can reset the password just changed hands, and a
+            // session opened before that must not ride along. Removed, not
+            // revoked, so a signed-out device refreshing later does not read
+            // as a stolen cookie. This session survives by its cookie.
+            var currentHash = string.IsNullOrEmpty(currentRefreshToken)
+                ? null
+                : AuthService.HashToken(currentRefreshToken);
+            user.RefreshTokens?.RemoveAll(t => currentHash is null || t.Token != currentHash);
             _context.UserProfileChangeLogs.Add(new UserProfileChangeLog
             {
                 UserId = user.Id,
@@ -256,10 +272,26 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
 
+            // Tell the old address. If this change was not the owner's, that
+            // inbox is the one place they will hear about it. Best effort: the
+            // change is already committed and must not fail on the notice.
+            if (!string.IsNullOrEmpty(oldEmail))
+            {
+                try
+                {
+                    var (noticeSubject, noticeHtml) = EmailTemplates.EmailChangedNotice(newEmail);
+                    await _emailService.SendEmailAsync(oldEmail, noticeSubject, noticeHtml);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Sending the email-change notice for user {UserId} failed.", user.Id);
+                }
+            }
+
             return new ProfileResponseDTO
             {
                 IsSuccess = true,
-                Message = "Email updated.",
+                Message = "Email updated. Other sessions have been signed out.",
                 Profile = await GetAsync(user.Id)
             };
         }

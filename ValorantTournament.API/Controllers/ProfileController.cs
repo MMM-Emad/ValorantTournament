@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -65,7 +65,8 @@ namespace ValorantTournament.API.Controllers
         [HttpPost("email/confirm")]
         public async Task<IActionResult> ConfirmEmailChange([FromBody] ConfirmEmailChangeDTO confirmDTO)
         {
-            var result = await _profileService.ConfirmEmailChangeAsync(CurrentUserId!, confirmDTO);
+            var result = await _profileService.ConfirmEmailChangeAsync(
+                CurrentUserId!, confirmDTO, Request.Cookies["refreshToken"]);
             return Respond(result);
         }
 

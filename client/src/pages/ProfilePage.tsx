@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useState } from 'react'
 import { Alert, PasswordRules } from '../components/AuthShell'
 import { Button, EmptyState, Field, Panel, PanelSkeleton, SectionTitle, Skeleton, SkeletonRegion } from '../components/ui'
 import {
@@ -52,6 +52,7 @@ export default function ProfilePage() {
 
   const [newEmail, setNewEmail] = useState('')
   const [emailCode, setEmailCode] = useState('')
+  const [emailPassword, setEmailPassword] = useState('')
   const [codeSent, setCodeSent] = useState(false)
   const [emailError, setEmailError] = useState('')
   const [emailNotice, setEmailNotice] = useState('')
@@ -121,7 +122,7 @@ export default function ProfilePage() {
     setEmailNotice('')
     setEmailBusy(true)
     try {
-      const result = await requestEmailChange(newEmail.trim())
+      const result = await requestEmailChange(newEmail.trim(), emailPassword)
       setCodeSent(true)
       setEmailNotice(result.message)
     } catch (err) {
@@ -141,6 +142,7 @@ export default function ProfilePage() {
       if (result.profile) applyProfile(result.profile)
       setNewEmail('')
       setEmailCode('')
+      setEmailPassword('')
       setCodeSent(false)
       setEmailNotice('')
       toast.success(result.message)
@@ -272,6 +274,16 @@ export default function ProfilePage() {
                 setEmailCode('')
               }}
             />
+            {!codeSent && (
+              <Field
+                label="Current password"
+                type="password"
+                required
+                autoComplete="current-password"
+                value={emailPassword}
+                onChange={(e) => setEmailPassword(e.target.value)}
+              />
+            )}
             {codeSent && (
               <label className="block">
                 <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
@@ -293,7 +305,11 @@ export default function ProfilePage() {
             {emailNotice && <Alert tone="success">{emailNotice}</Alert>}
             <Button
               type="submit"
-              disabled={emailBusy || !newEmail.trim() || (codeSent && emailCode.length !== 6)}
+              disabled={
+                emailBusy ||
+                !newEmail.trim() ||
+                (codeSent ? emailCode.length !== 6 : !emailPassword)
+              }
             >
               {emailBusy ? 'Working...' : codeSent ? 'Confirm new email' : 'Send confirmation code'}
             </Button>
