@@ -28,6 +28,7 @@ export default function VetoPage() {
   const [busy, setBusy] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [live, setLive] = useState<MatchRoomStatus>('offline')
+  const [reconnectNonce, setReconnectNonce] = useState(0)
   const [vetoForbidden, setVetoForbidden] = useState(false)
   const loadSeq = useRef(0)
 
@@ -109,7 +110,7 @@ export default function VetoPage() {
       cancelled = true
       void connection?.stop()
     }
-  }, [matchId, userId, load, inRoom])
+  }, [matchId, userId, load, inRoom, reconnectNonce])
 
   async function start() {
     setBusy(true)
@@ -242,11 +243,21 @@ export default function VetoPage() {
         {match.teamAName ?? 'TBD'} <span className="text-val-muted">vs</span> {match.teamBName ?? 'TBD'}
       </h1>
 
-      {live !== 'live' && (
-        <p className="mt-3 text-xs uppercase tracking-[0.2em] text-val-muted">
-          {live === 'offline'
-            ? 'Live updates are off, refresh to see the other captain.'
-            : 'Connecting live updates...'}
+      {inRoom && live !== 'live' && (
+        <p className="mt-3 flex items-center gap-3 text-xs uppercase tracking-[0.2em] text-val-muted">
+          {live === 'offline' ? (
+            <>
+              Live updates are off.
+              <button
+                onClick={() => setReconnectNonce((n) => n + 1)}
+                className="cursor-pointer text-val-red transition-colors hover:text-val-white"
+              >
+                Reconnect
+              </button>
+            </>
+          ) : (
+            'Connecting live updates...'
+          )}
         </p>
       )}
 

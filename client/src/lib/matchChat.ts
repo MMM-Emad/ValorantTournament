@@ -18,17 +18,38 @@ export type MatchRoomHandlers = {
 
 // One connection per open match room. The hub only pushes: every change still goes through
 // the API, so the captain/admin checks stay in one place.
+// SignalR asks the factory twice per connect (negotiate, then the socket
+// upgrade), so refreshing unconditionally rotated the refresh cookie twice
+// per page open — four parallel rotations with match + veto tabs open,
+// which is exactly the pattern token-theft detection watches for. Reuse the
+// in-memory token while it still has a minute of life; refresh only when it
+// is missing or about to expire.
+function tokenStillFresh(token: string | null): token is string {
+  if (!token) return false
+  try {
+    const payload = JSON.parse(
+      atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')),
+    ) as { exp?: number }
+    return typeof payload.exp === 'number' && payload.exp * 1000 - Date.now() > 60_000
+  } catch {
+    return false
+  }
+}
+
 export async function connectMatchRoom(
   matchId: number,
   handlers: MatchRoomHandlers,
 ): Promise<HubConnection> {
   const connection = new HubConnectionBuilder()
     .withUrl(CHAT_HUB_URL, {
-      // Refresh before every (re)connect: a page open past the access token's
-      // ten minutes would otherwise reconnect with an expired token, fail all
-      // four automatic retries, and stay offline until a reload.
-      accessTokenFactory: async () =>
-        (await refreshAccessToken()) ?? tokenStore.get() ?? '',
+      // A page open past the access token's ten minutes would otherwise
+      // reconnect with an expired token and stay offline until a reload,
+      // so refresh when the token is stale — but not on every ask.
+      accessTokenFactory: async () => {
+        const current = tokenStore.get()
+        if (tokenStillFresh(current)) return current
+        return (await refreshAccessToken()) ?? current ?? ''
+      },
     })
     .withAutomaticReconnect()
     .configureLogging(LogLevel.Warning)

@@ -14,6 +14,7 @@ import { isNotFound } from '../api/http'
 import { errorMessage } from '../lib/api'
 import { API_URL } from '../lib/api'
 import { connectMatchRoom } from '../lib/matchChat'
+import type { MatchRoomStatus } from '../lib/matchChat'
 import { getChat, sendChat } from '../api/chat'
 import { getVeto, startVeto } from '../api/veto'
 import { useSession } from '../lib/session'
@@ -56,6 +57,8 @@ export default function MatchPage() {
   const [chatBody, setChatBody] = useState('')
   const [chatFile, setChatFile] = useState<File | null>(null)
   const [chatBusy, setChatBusy] = useState(false)
+  const [roomStatus, setRoomStatus] = useState<MatchRoomStatus>('connecting')
+  const [reconnectNonce, setReconnectNonce] = useState(0)
   const chatEnd = useRef<HTMLDivElement | null>(null)
   const [time, setTime] = useState('')
   const [busy, setBusy] = useState(false)
@@ -152,6 +155,7 @@ export default function MatchPage() {
         try {
           const hub = await connectMatchRoom(loadedMatchId, {
             onMessage: addMessage,
+            onStatus: setRoomStatus,
             // The veto finishing creates the maps, so the page refetches when it moves.
             onVetoChanged: () => void refresh(),
             // Anything posted during a disconnect gap is refetched and merged.
@@ -188,7 +192,7 @@ export default function MatchPage() {
       cancelled = true
       void connection?.stop()
     }
-  }, [loadedMatchId, userId, addMessage, refresh])
+  }, [loadedMatchId, userId, addMessage, refresh, reconnectNonce])
 
   useEffect(() => {
     // Scroll inside the chat box only, and only when the reader is already
@@ -422,6 +426,17 @@ export default function MatchPage() {
       {chat !== null && (
         <div className="mt-10 border-t border-line-soft pt-8">
           <SectionTitle label="Match room" title="Chat and screenshots" />
+          {roomStatus === 'offline' && (
+            <p className="mt-2 flex items-center gap-3 text-xs uppercase tracking-[0.2em] text-val-muted">
+              Live updates are off.
+              <button
+                onClick={() => setReconnectNonce((n) => n + 1)}
+                className="cursor-pointer text-val-red transition-colors hover:text-val-white"
+              >
+                Reconnect
+              </button>
+            </p>
+          )}
 
           <Panel className="mt-4 p-4">
             {chat.length === 0 ? (
