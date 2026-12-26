@@ -1,13 +1,10 @@
 ﻿import { useCallback, useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { Alert } from '../components/AuthShell'
-import { Button, Field, Panel, PanelSkeleton, SectionTitle, Skeleton, SkeletonRegion } from '../components/ui'
-import { listTournaments } from '../api/tournaments'
+import { Button, EmptyState, Field, Panel, PanelSkeleton, SectionTitle, Skeleton, SkeletonRegion } from '../components/ui'
 import {
-  createTeam,
   deleteTeam,
   invitePlayer,
-  joinTeamByCode,
   leaveTeam,
   rotateJoinCode,
   updateTeam,
@@ -18,34 +15,29 @@ import {
 } from '../api/teams'
 import { session, useSession } from '../lib/session'
 import { toast } from '../lib/toast'
-import type { Team, Tournament } from '../types'
+import type { Team } from '../types'
 
 export default function TeamPage() {
-  const [params] = useSearchParams()
   const user = useSession()
   const signedIn = Boolean(user)
 
   const [teams, setTeams] = useState<Team[]>([])
-  const [openTournaments, setOpenTournaments] = useState<Tournament[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [tab, setTab] = useState<'current' | 'previous'>('current')
 
-  const [tournamentId, setTournamentId] = useState(params.get('tournament') ?? '')
-  const [name, setName] = useState('')
   const [inviteTargets, setInviteTargets] = useState<Record<number, string>>({})
-  const [joinCode, setJoinCode] = useState('')
   // Which team's name is being edited, and the draft for it. Keyed by team
   // id so several teams on the page never share one editing state.
   const [editingTeamId, setEditingTeamId] = useState<number | null>(null)
   const [nameDraft, setNameDraft] = useState('')
 
-  // One team per tournament, not one team ever: creating and joining by code
-  // stay available for any open tournament the player is not in yet.
-  const joinableTournaments = openTournaments.filter(
-    (t) => t.registrationOpen && !teams.some((mine) => mine.tournamentId === t.id),
-  )
-  const canJoinWithCode = teams.length === 0 || joinableTournaments.length > 0
+  // Registration lives on each tournament's page now; this page only
+  // manages rosters, split into live tournaments and finished ones.
+  const currentTeams = teams.filter((t) => t.tournamentStatus !== 'Finished')
+  const previousTeams = teams.filter((t) => t.tournamentStatus === 'Finished')
+  const shownTeams = tab === 'current' ? currentTeams : previousTeams
 
   const refresh = useCallback(async () => {
     // Signed out there is nothing to fetch: the page shows the sign in panel.
@@ -54,21 +46,7 @@ export default function TeamPage() {
       return
     }
     try {
-      const [mine, open] = await Promise.all([listMyTeams(), listTournaments('Registration')])
-      setTeams(mine)
-      setOpenTournaments(open)
-      // A stale ?tournament= (closed, drawn, or already joined) must not
-      // sit invisibly in the select and submit against the wrong event.
-      setTournamentId((current) =>
-        open.some(
-          (t) =>
-            String(t.id) === current &&
-            t.registrationOpen &&
-            !mine.some((team) => team.tournamentId === t.id),
-        )
-          ? current
-          : '',
-      )
+      setTeams(await listMyTeams())
       setError('')
     } catch (err) {
       setError(
@@ -87,7 +65,7 @@ export default function TeamPage() {
     // before fetching this one's.
     setLoadedForUserId(userId)
     setTeams([])
-    setOpenTournaments([])
+    setTab('current')
     setLoading(true)
   }
   useEffect(() => {
@@ -112,31 +90,6 @@ export default function TeamPage() {
     toast.success('Join code copied.')
   }
 
-  function onJoin(event: React.FormEvent) {
-    event.preventDefault()
-    if (busy) return
-    const code = joinCode.trim()
-    if (!code) {
-      setError('Enter the join code your captain gave you.')
-      return
-    }
-    void (async () => {
-      const joined = await run(async () => {
-        await joinTeamByCode(code)
-        setJoinCode('')
-      }, 'You joined the team.')
-      if (joined) {
-        // The join form sits below the team list, so bring the team the
-        // player just joined into view to show it worked.
-        requestAnimationFrame(() => {
-          document
-            .getElementById('my-teams')
-            ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-        })
-      }
-    })()
-  }
-
   async function run(action: () => Promise<unknown>, done: string) {
     if (busy) return false
     setError('')
@@ -151,19 +104,6 @@ export default function TeamPage() {
       return false
     } finally {
       setBusy(false)
-    }
-  }
-
-  async function onCreate(event: React.FormEvent) {
-    event.preventDefault()
-    if (busy) return
-    if (!tournamentId) {
-      setError('Pick a tournament first.')
-      return
-    }
-    if (await run(() => createTeam(Number(tournamentId), name.trim()), 'Team created.')) {
-      setName('')
-      setTournamentId('')
     }
   }
 
@@ -195,8 +135,8 @@ export default function TeamPage() {
           <SectionTitle label="Sign in" title="Sign in to see your team" />
           <Panel className="mt-4 p-6">
             <p className="max-w-[540px] text-sm leading-relaxed text-val-muted">
-              Teams, rosters and join codes belong to an account. Sign in to see the team you are on,
-              or create an account and join one with a code.
+              Teams, rosters and join codes belong to an account. Sign in to see the team you are
+              on, or create an account and register from a tournament's page.
             </p>
             <div className="mt-6 flex flex-wrap gap-3">
               <Button to="/login" size="sm">
@@ -230,8 +170,52 @@ export default function TeamPage() {
           <Alert>{error}</Alert>
         </div>
       )}
+      <div className="mt-8 flex gap-2 border-b border-line-soft">
+        {(
+          [
+            ['current', `Current teams (${currentTeams.length})`],
+            ['previous', `Previous teams (${previousTeams.length})`],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            onClick={() => setTab(key)}
+            className={[
+              'relative -mb-px px-4 py-3 font-display text-sm uppercase tracking-[0.18em] transition-colors',
+              tab === key ? 'text-val-white' : 'text-val-muted hover:text-val-white',
+            ].join(' ')}
+          >
+            {label}
+            {tab === key && <span className="absolute inset-x-0 bottom-0 h-0.5 bg-val-red" />}
+          </button>
+        ))}
+      </div>
+
+      {shownTeams.length === 0 && (
+        <div className="mt-10">
+          {tab === 'current' ? (
+            <EmptyState
+              title="No current team"
+              hint="Registration happens on the tournament's page: open a tournament with registration open and create a team or join with a code."
+            />
+          ) : (
+            <EmptyState
+              title="No previous teams"
+              hint="Teams from finished tournaments will show up here."
+            />
+          )}
+          {tab === 'current' && (
+            <div className="mt-4">
+              <Button to="/tournaments" size="sm">
+                Browse tournaments
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
       <div id="my-teams" className="scroll-mt-24">
-      {teams.map((team) => {
+      {shownTeams.map((team) => {
         const isCaptain = team.captainUserId === user?.id
         // The API decides: registration has to be open right now, not just the status saying so.
         // A team on its way out is frozen in the API; mirror that here so
@@ -307,7 +291,7 @@ export default function TeamPage() {
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-soft pb-4">
                 <p className="text-xs uppercase tracking-[0.2em] text-val-muted">
                   {team.memberCount} / {team.maxMembers} players
-                  {team.memberCount < team.minMembers && (
+                  {team.tournamentStatus !== 'Finished' && team.memberCount < team.minMembers && (
                     <span className="ml-2 text-val-muted/70">
                       {team.minMembers - team.memberCount} more to register
                     </span>
@@ -369,7 +353,8 @@ export default function TeamPage() {
                     </span>
                   </li>
                 ))}
-                {Array.from({ length: Math.max(0, empty) }).map((_, i) => (
+                {team.tournamentStatus !== 'Finished' &&
+                  Array.from({ length: Math.max(0, empty) }).map((_, i) => (
                   <li key={`slot-${i}`} className="text-sm text-val-muted/50">
                     Empty slot
                   </li>
@@ -532,87 +517,6 @@ export default function TeamPage() {
       })}
       </div>
 
-      {(teams.length === 0 || joinableTournaments.length > 0) && (
-        <section className="mt-10">
-          <SectionTitle label="New team" title="Start a team" />
-          <Panel className="mt-4 p-6">
-            {joinableTournaments.length === 0 ? (
-              <p className="text-sm text-val-muted">
-                No tournament has registration open right now.{' '}
-                <Link to="/tournaments" className="text-val-red hover:underline">
-                  See the schedule
-                </Link>
-              </p>
-            ) : (
-              <form onSubmit={onCreate} className="grid gap-5 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label className="block">
-                    <span className="text-[12px] uppercase tracking-[0.22em] text-val-muted">
-                      Tournament
-                    </span>
-                    <select
-                      value={tournamentId}
-                      onChange={(e) => setTournamentId(e.target.value)}
-                      className="mt-2 w-full border border-line bg-ink px-4 py-3 text-sm outline-none focus:border-val-red"
-                    >
-                      <option value="">Pick one</option>
-                      {joinableTournaments.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-
-                <Field
-                  label="Team name"
-                  required
-                  maxLength={50}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Team name"
-                />
-
-                <div className="sm:col-span-2">
-                  <Button type="submit" size="lg" disabled={busy}>
-                    Create team
-                  </Button>
-                </div>
-              </form>
-            )}
-          </Panel>
-        </section>
-      )}
-
-      {signedIn && canJoinWithCode && (
-        <section className="mt-10">
-          <SectionTitle label="Have a code" title="Join with a code" />
-          <Panel className="mt-4 p-6">
-            <p className="max-w-[560px] text-sm leading-relaxed text-val-muted">
-              Your captain gives you an eight character code. Enter it here and you are on their team
-              for that tournament, the same as accepting an invite.
-            </p>
-            <form className="mt-5 flex flex-wrap items-end gap-3" onSubmit={onJoin}>
-              <div className="min-w-56 flex-1">
-                <Field
-                  label="Join code"
-                  required
-                  maxLength={20}
-                  placeholder="ABCD2345"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={joinCode}
-                  onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                />
-              </div>
-              <Button type="submit" size="sm" disabled={busy}>
-                Join
-              </Button>
-            </form>
-          </Panel>
-        </section>
-      )}
     </div>
   )
 }

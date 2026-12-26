@@ -3,8 +3,10 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Field, Panel, PanelSkeleton, SectionTitle, ShareIcon, Skeleton, SkeletonRegion, TrophyIcon, matchStatusLabel } from '../components/ui'
 import {
   approveWithdrawal,
+  createTeam,
   deleteTeam,
   disqualifyTeam,
+  joinTeamByCode,
   rejectWithdrawal,
   renameTeam,
   transferCaptain,
@@ -61,6 +63,11 @@ export default function TournamentDetailPage() {
   const [discordError, setDiscordError] = useState('')
   const [discordBusy, setDiscordBusy] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+  const [registerOpen, setRegisterOpen] = useState(false)
+  const [newTeamName, setNewTeamName] = useState('')
+  const [joinCode, setJoinCode] = useState('')
+  const [registerError, setRegisterError] = useState('')
+  const [registerBusy, setRegisterBusy] = useState(false)
   const [sectionError, setSectionError] = useState('')
   // Hooks must run before the loading/not-found early returns below, in the
   // same order on every render (Rules of Hooks).
@@ -228,9 +235,33 @@ export default function TournamentDetailPage() {
   // of this tournament.
   const isAdmin = canManage(tournament.id)
 
-  const myTeamIds = me
-    ? teams.filter((t) => t.members.some((m) => m.userId === me.id)).map((t) => t.id)
-    : []
+  const myTeam = me
+    ? (teams.find((t) => t.members.some((m) => m.userId === me.id)) ?? null)
+    : null
+  const myTeamIds = myTeam ? [myTeam.id] : []
+
+  // Registration happens here, on the tournament's own page: create a team
+  // in this tournament, or join one with its captain's code. My teams is
+  // only for managing a roster you already have.
+  const register = async (action: () => Promise<Team | null>, done: (team: Team | null) => string) => {
+    if (registerBusy) return
+    setRegisterBusy(true)
+    setRegisterError('')
+    try {
+      const team = await action()
+      toast.success(done(team))
+      setRegisterOpen(false)
+      setNewTeamName('')
+      setJoinCode('')
+      setReloadKey((key) => key + 1)
+    } catch (e) {
+      // Includes registration closing while the panel sat open: the
+      // server's refusal shows inline, the panel stays put.
+      setRegisterError(e instanceof Error ? errorMessage(e) : 'That did not work.')
+    } finally {
+      setRegisterBusy(false)
+    }
+  }
 
   const shownMatches =
     onlyMine && myTeamIds.length > 0
@@ -331,7 +362,17 @@ export default function TournamentDetailPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              <RegisterTeamButton tournament={tournament} signedIn={signedIn} />
+              {myTeam ? (
+                <Button to="/team" variant="ghost" size="md">
+                  You are in {myTeam.name} — My team
+                </Button>
+              ) : (
+                <RegisterTeamButton
+                  tournament={tournament}
+                  signedIn={signedIn}
+                  onRegister={() => setRegisterOpen((open) => !open)}
+                />
+              )}
               {tournament.discordInviteUrl && (
                 <Button variant="ghost" size="md" href={tournament.discordInviteUrl}>
                   Join the Discord
@@ -347,6 +388,89 @@ export default function TournamentDetailPage() {
               </Button>
             </div>
           </div>
+
+          {registerOpen && signedIn && !myTeam && (
+            <Panel className="mt-6 p-6">
+              <div className="grid gap-8 md:grid-cols-2">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    if (!newTeamName.trim()) {
+                      setRegisterError('Give your team a name first.')
+                      return
+                    }
+                    void register(
+                      () => createTeam(tournament.id, newTeamName.trim()),
+                      (team) =>
+                        `Team ${team?.name ?? newTeamName.trim()} created. Invite your players from My team.`,
+                    )
+                  }}
+                >
+                  <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted">
+                    Create a team
+                  </p>
+                  <div className="mt-3">
+                    <Field
+                      label="Team name"
+                      required
+                      maxLength={50}
+                      value={newTeamName}
+                      onChange={(e) => setNewTeamName(e.target.value)}
+                      placeholder="Team name"
+                    />
+                  </div>
+                  <Button type="submit" size="sm" className="mt-4" disabled={registerBusy}>
+                    Create team
+                  </Button>
+                  <p className="mt-3 text-xs text-val-muted">
+                    You are the captain. Invite players or share the join code from My team.
+                  </p>
+                </form>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    const code = joinCode.trim()
+                    if (!code) {
+                      setRegisterError('Enter the join code your captain gave you.')
+                      return
+                    }
+                    void register(
+                      () => joinTeamByCode(code),
+                      (team) =>
+                        team && team.tournamentId !== tournament.id
+                          ? `You joined ${team.name} in ${team.tournamentName}.`
+                          : `You joined ${team?.name ?? 'the team'}.`,
+                    )
+                  }}
+                >
+                  <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted">
+                    Join with a code
+                  </p>
+                  <div className="mt-3">
+                    <Field
+                      label="Join code"
+                      required
+                      maxLength={20}
+                      placeholder="ABCD2345"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={joinCode}
+                      onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                    />
+                  </div>
+                  <Button type="submit" size="sm" variant="ghost" className="mt-4" disabled={registerBusy}>
+                    Join team
+                  </Button>
+                  <p className="mt-3 text-xs text-val-muted">
+                    Your captain gives you an eight character code for their team in this
+                    tournament.
+                  </p>
+                </form>
+              </div>
+              {registerError && <p className="mt-4 text-sm text-val-red">{registerError}</p>}
+            </Panel>
+          )}
         </div>
       </section>
 
@@ -1033,9 +1157,11 @@ function RulesEditControl({
 function RegisterTeamButton({
   tournament,
   signedIn,
+  onRegister,
 }: {
   tournament: Tournament
   signedIn: boolean
+  onRegister: () => void
 }) {
   const now = useNow()
   const open =
@@ -1044,8 +1170,18 @@ function RegisterTeamButton({
     new Date(tournament.registrationOpenAt).getTime() <= now &&
     now < new Date(tournament.registrationCloseAt).getTime()
   if (!open) return null
+  if (!signedIn) {
+    return (
+      <Button
+        to={`/login?from=${encodeURIComponent(`/tournaments/${tournament.slug}`)}`}
+        size="md"
+      >
+        Register team
+      </Button>
+    )
+  }
   return (
-    <Button to={signedIn ? `/team?tournament=${tournament.id}` : '/login'} size="md">
+    <Button size="md" onClick={onRegister}>
       Register team
     </Button>
   )
