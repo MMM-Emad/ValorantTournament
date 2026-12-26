@@ -16,6 +16,6 @@ namespace ValorantTournament.Infrastructure.Persistence
 
         public DateTime CreatedAt { get; set; }
 
-        public List<RefreshTokenModel>? RefreshTokens { get; set; }
+        public List<RefreshTokenModel> RefreshTokens { get; set; } = new();
     }
 }

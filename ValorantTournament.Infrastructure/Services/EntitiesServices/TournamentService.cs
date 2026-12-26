@@ -45,7 +45,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var rows = await query
                 .OrderByDescending(t => t.RegistrationOpenAt)
-                .Select(t => new { Tournament = t, TeamCount = t.Teams.Count })
+                .Select(t => new { Tournament = t, TeamCount = t.Teams.Count(team => team.Status == TeamStatus.Registered || team.Status == TeamStatus.WithdrawalRequested) })
                 .ToListAsync();
 
             var champions = await ChampionNamesAsync(rows
@@ -68,7 +68,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var row = await _context.Tournaments
                 .AsNoTracking()
                 .Where(t => t.Id == id)
-                .Select(t => new { Tournament = t, TeamCount = t.Teams.Count })
+                .Select(t => new { Tournament = t, TeamCount = t.Teams.Count(team => team.Status == TeamStatus.Registered || team.Status == TeamStatus.WithdrawalRequested) })
                 .FirstOrDefaultAsync();
 
             if (row is null)
@@ -89,7 +89,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var row = await _context.Tournaments
                 .AsNoTracking()
                 .Where(t => t.Slug == clean)
-                .Select(t => new { Tournament = t, TeamCount = t.Teams.Count })
+                .Select(t => new { Tournament = t, TeamCount = t.Teams.Count(team => team.Status == TeamStatus.Registered || team.Status == TeamStatus.WithdrawalRequested) })
                 .FirstOrDefaultAsync();
 
             // Links built before a slug was available fall back to the
@@ -100,7 +100,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 row = await _context.Tournaments
                     .AsNoTracking()
                     .Where(t => t.Id == id)
-                    .Select(t => new { Tournament = t, TeamCount = t.Teams.Count })
+                    .Select(t => new { Tournament = t, TeamCount = t.Teams.Count(team => team.Status == TeamStatus.Registered || team.Status == TeamStatus.WithdrawalRequested) })
                     .FirstOrDefaultAsync();
             }
 
@@ -257,7 +257,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             await _context.SaveChangesAsync();
 
-            var teamCount = await _context.Teams.CountAsync(t => t.TournamentId == tournament.Id);
+            var teamCount = await _context.Teams.CountAsync(t => t.TournamentId == tournament.Id && (t.Status == TeamStatus.Registered || t.Status == TeamStatus.WithdrawalRequested));
 
             return new TournamentResponseDTO
             {
@@ -285,12 +285,27 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (status == TournamentStatus.Registration && tournament.BracketGeneratedAt is not null)
                 return new TournamentResponseDTO { Message = "The bracket is already drawn, so registration cannot reopen!" };
 
+            // Finishing by hand while matches are still open strands them:
+            // results, veto and withdrawals all lock on Finished. The
+            // automatic finish (last result entered) never hits this.
+            if (status == TournamentStatus.Finished && tournament.Status != TournamentStatus.Finished)
+            {
+                var open = await _context.Matches.CountAsync(m =>
+                    m.TournamentId == id &&
+                    m.Status != MatchStatus.Done && m.Status != MatchStatus.Bye && m.Status != MatchStatus.Forfeit);
+                if (open > 0)
+                    return new TournamentResponseDTO
+                    {
+                        Message = $"This tournament still has {open} open match{(open == 1 ? "" : "es")}. Finish or forfeit them before marking it Finished!"
+                    };
+            }
+
             // Going back to Registration from Running is the undo for closing it too early, and
             // it stays available until the draw. Finished -> Running is the correction path.
             tournament.Status = status;
             await _context.SaveChangesAsync();
 
-            var teamCount = await _context.Teams.CountAsync(t => t.TournamentId == tournament.Id);
+            var teamCount = await _context.Teams.CountAsync(t => t.TournamentId == tournament.Id && (t.Status == TeamStatus.Registered || t.Status == TeamStatus.WithdrawalRequested));
 
             return new TournamentResponseDTO
             {
@@ -308,6 +323,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (tournament is null)
                 return new TournamentResponseDTO { Message = "Tournament not found!" };
+
+            if (tournament.Status == TournamentStatus.Finished)
+                return new TournamentResponseDTO { Message = "This tournament is finished, so its banner is locked!" };
 
             if (banner is null || banner.Length == 0)
                 return new TournamentResponseDTO { Message = "Choose an image for the banner!" };
@@ -354,7 +372,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (oldPublicId is not null && oldPublicId != uploaded.PublicId)
                 await DeleteBannerQuietlyAsync(oldPublicId);
 
-            var teamCount = await _context.Teams.CountAsync(t => t.TournamentId == tournament.Id);
+            var teamCount = await _context.Teams.CountAsync(t => t.TournamentId == tournament.Id && (t.Status == TeamStatus.Registered || t.Status == TeamStatus.WithdrawalRequested));
 
             return new TournamentResponseDTO
             {
@@ -387,7 +405,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             tournament.Rules = CleanRules(dto.Rules);
             await _context.SaveChangesAsync();
 
-            var teamCount = await _context.Teams.CountAsync(t => t.TournamentId == tournament.Id);
+            var teamCount = await _context.Teams.CountAsync(t => t.TournamentId == tournament.Id && (t.Status == TeamStatus.Registered || t.Status == TeamStatus.WithdrawalRequested));
 
             return new TournamentResponseDTO
             {
@@ -454,7 +472,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var rows = await query
                 .OrderByDescending(t => t.RegistrationOpenAt)
-                .Select(t => new { Tournament = t, TeamCount = t.Teams.Count })
+                .Select(t => new { Tournament = t, TeamCount = t.Teams.Count(team => team.Status == TeamStatus.Registered || team.Status == TeamStatus.WithdrawalRequested) })
                 .ToListAsync();
 
             var champions = await ChampionNamesAsync(rows

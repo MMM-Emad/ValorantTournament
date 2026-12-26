@@ -56,7 +56,7 @@ export async function listMyInvites(): Promise<{ invites: Invite[]; sentInvites:
 }
 
 export async function invitePlayer(teamId: number, target: { riotId: string }) {
-  return post<InviteResult>(`/api/team/${teamId}/invites`, target)
+  return post<InviteResult | null>(`/api/team/${teamId}/invites`, target)
 }
 
 export async function acceptInvite(inviteId: number) {

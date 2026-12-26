@@ -11,7 +11,7 @@ import {
 } from '../api/teams'
 import BracketView from '../components/BracketView'
 import { RegistrationCountdown, formatDate, formatOf } from '../components/TournamentCard'
-import { RegistrationState } from '../components/Countdown'
+import { useNow } from '../lib/countdown'
 import { shareTournament } from '../lib/share'
 import { getTournamentBySlug, updateTournamentRules } from '../api/tournaments'
 import { listTeams } from '../api/teams'
@@ -74,27 +74,28 @@ export default function TournamentDetailPage() {
           // Each section fails on its own: one broken request must not
           // dress the rest up as empty ("No teams yet", "Not drawn yet").
           const failures: string[] = []
-          const list = await listTeams(found.id).catch(() => {
-            failures.push('teams')
-            return null
-          })
-          if (alive && list) setTeams(list)
-
-          const drawn = await getBracket(found.id).catch(() => {
-            failures.push('bracket')
-            return null
-          })
-          if (alive && drawn) {
+          const [list, drawn, played] = await Promise.all([
+            listTeams(found.id).catch(() => {
+              failures.push('teams')
+              return null
+            }),
+            getBracket(found.id).catch(() => {
+              failures.push('bracket')
+              return null
+            }),
+            listMatches(found.id).catch(() => {
+              failures.push('matches')
+              return null
+            }),
+          ])
+          if (!alive) return
+          if (list) setTeams(list)
+          if (drawn) {
             setBracket(drawn.bracket ?? null)
             setBracketNote(drawn.bracket ? '' : drawn.message ?? '')
             setBracketPublished(Boolean(drawn.bracket?.bracketPublishedAt))
           }
-
-          const played = await listMatches(found.id).catch(() => {
-            failures.push('matches')
-            return null
-          })
-          if (alive && played) setMatches(played)
+          if (played) setMatches(played)
           if (alive) {
             setSectionError(
               failures.length
@@ -175,6 +176,18 @@ export default function TournamentDetailPage() {
     } finally {
       setBusy(false)
     }
+  }
+
+  // Draw/redraw/publish change the match ids and the tournament status:
+  // refetch both so the Matches tab never links to deleted matches and
+  // the header/rules lock follow the new state.
+  const refreshAfterBracketChange = async () => {
+    const [played, fresh] = await Promise.all([
+      listMatches(tournament.id).catch(() => null),
+      getTournamentBySlug(slug ?? '').catch(() => null),
+    ])
+    if (played) setMatches(played)
+    if (fresh) setTournament(fresh)
   }
 
   const decideWithdrawal = async (teamId: number, approve: boolean) => {
@@ -314,19 +327,7 @@ export default function TournamentDetailPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              {tournament.registrationOpen ? (
-                <Button to={signedIn ? `/team?tournament=${tournament.id}` : '/login'} size="md">
-                  Register team
-                </Button>
-              ) : (
-                // In Registration status the countdown line under the dates
-                // already says "Opens in ..." / "Registration closed".
-                tournament.status !== 'Registration' && (
-                  <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
-                    <RegistrationState openAt={tournament.registrationOpenAt} />
-                  </span>
-                )
-              )}
+              <RegisterTeamButton tournament={tournament} signedIn={signedIn} />
               <Button
                 variant="ghost"
                 size="md"
@@ -525,7 +526,8 @@ export default function TournamentDetailPage() {
                             setBusy(true)
                             try {
                               const fresh = await generateBracket(tournament.id, false)
-                              setBracket(fresh.bracket)
+                              setBracket(fresh?.bracket ?? null)
+                              await refreshAfterBracketChange()
                               toast.success('Bracket drawn.')
                             } catch (e) {
                               toast.error(e instanceof Error ? errorMessage(e) : 'Could not draw the bracket.')
@@ -554,7 +556,8 @@ export default function TournamentDetailPage() {
                           setBusy(true)
                           try {
                             const fresh = await generateBracket(tournament.id, true)
-                            setBracket(fresh.bracket)
+                            setBracket(fresh?.bracket ?? null)
+                            await refreshAfterBracketChange()
                             toast.success('Bracket redrawn.')
                           } catch (e) {
                             toast.error(e instanceof Error ? errorMessage(e) : 'Could not redraw the bracket.')
@@ -585,8 +588,7 @@ export default function TournamentDetailPage() {
                             setBracket(fresh.bracket)
                             setBracketPublished(Boolean(fresh.bracket?.bracketPublishedAt))
                             setBracketNote('')
-                            const played = await listMatches(tournament.id).catch(() => [] as Match[])
-                            setMatches(played)
+                            await refreshAfterBracketChange()
                             toast.success('Bracket published.')
                           } catch (e) {
                             toast.error(e instanceof Error ? errorMessage(e) : 'Could not publish the bracket.')
@@ -702,7 +704,11 @@ export default function TournamentDetailPage() {
                 </div>
               )}
               {teams.length === 0 ? (
-              <EmptyState title="No teams yet" hint="The first team to register shows up here." />
+              sectionError ? (
+                <EmptyState title="Could not load the teams" hint="Use Retry above; this is a load failure, not an empty list." />
+              ) : (
+                <EmptyState title="No teams yet" hint="The first team to register shows up here." />
+              )
             ) : (
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {teams.map((team) => (
@@ -716,9 +722,13 @@ export default function TournamentDetailPage() {
                       </span>
                     </div>
 
-                    {team.status !== 'Registered' && team.status !== 'Incomplete' && (
+                    {team.status !== 'Registered' && (
                       <p className="mt-2 text-[12px] uppercase tracking-[0.2em] text-val-red">
-                        {team.status === 'WithdrawalRequested' ? 'Withdrawal waiting' : 'Withdrawn'}
+                        {team.status === 'WithdrawalRequested'
+                          ? 'Withdrawal waiting'
+                          : team.status === 'Incomplete'
+                            ? `Incomplete — needs ${Math.max(0, team.minMembers - team.memberCount)} more`
+                            : 'Withdrawn'}
                       </p>
                     )}
 
@@ -877,5 +887,29 @@ export default function TournamentDetailPage() {
         </div>
       </div>
     </div>
+  )
+}
+
+// Leaf on the shared 1s tick: the button appears/disappears the moment
+// registration opens or closes, without re-rendering the whole page.
+// Mirrors the server's IsRegistrationOpen (status, window, not drawn).
+function RegisterTeamButton({
+  tournament,
+  signedIn,
+}: {
+  tournament: Tournament
+  signedIn: boolean
+}) {
+  const now = useNow()
+  const open =
+    tournament.status === 'Registration' &&
+    !tournament.bracketGeneratedAt &&
+    new Date(tournament.registrationOpenAt).getTime() <= now &&
+    now < new Date(tournament.registrationCloseAt).getTime()
+  if (!open) return null
+  return (
+    <Button to={signedIn ? `/team?tournament=${tournament.id}` : '/login'} size="md">
+      Register team
+    </Button>
   )
 }

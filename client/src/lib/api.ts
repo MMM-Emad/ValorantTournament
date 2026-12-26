@@ -83,6 +83,13 @@ async function requestRefresh(startedForId: string | undefined): Promise<string 
       return null
     }
     lastRefreshFailure = null
+    // The refresh response carries the current profile: a role grant,
+    // rename or email change since sign-in shows up here instead of
+    // waiting for the next login.
+    const fresh = data?.data as
+      | { userName?: string; email?: string; role?: string; expiresOn?: string }
+      | undefined
+    if (fresh) session.updateIdentity(fresh)
     session.updateToken(token)
     return token
   } catch (error) {
@@ -92,8 +99,14 @@ async function requestRefresh(startedForId: string | undefined): Promise<string 
   }
 }
 
+// Account whose refresh the server already refused for good: asking
+// again on every public-page request only repeats the same 401s (and
+// the retry delay) for a visitor whose cookie died days ago.
+let refreshEndedForId: string | undefined
+
 export function refreshAccessToken(): Promise<string | null> {
   const startedForId = session.get()?.id
+  if (startedForId && startedForId === refreshEndedForId) return Promise.resolve(null)
   refreshInFlight ??= (async () => {
     try {
       const token = await requestRefresh(startedForId)
@@ -104,7 +117,9 @@ export function refreshAccessToken(): Promise<string | null> {
       // by now, so one retry signs this tab back in instead of out.
       await new Promise((resolve) => setTimeout(resolve, 500))
       if (session.get()?.id !== startedForId) return null
-      return await requestRefresh(startedForId)
+      const retried = await requestRefresh(startedForId)
+      if (!retried && lastRefreshFailure === 'ended') refreshEndedForId = startedForId
+      return retried
     } finally {
       refreshInFlight = null
     }
@@ -147,9 +162,9 @@ api.interceptors.response.use(
       session.clear()
       // Only bounce from pages that need an account. Landing on a public
       // page with a long-dead session just continues as a guest.
-      const protectedPath = ['/my-team', '/invites', '/profile', '/admin'].some((p) =>
+      const protectedPath = ['/team', '/invites', '/profile', '/admin'].some((p) =>
         window.location.pathname.startsWith(p),
-      )
+      ) || /^\/matches\/\d+\/veto/.test(window.location.pathname)
       if (protectedPath && !window.location.pathname.startsWith('/login')) {
         const from = window.location.pathname + window.location.search
         window.location.href = `/login?from=${encodeURIComponent(from)}`

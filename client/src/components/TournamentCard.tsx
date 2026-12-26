@@ -27,10 +27,12 @@ export function formatOf(tournament: Tournament | null | undefined) {
 
 export function formatDate(value: string | null | undefined) {
   if (!value) return '-'
-  return new Date(value).toLocaleDateString('en-GB', {
+  return new Date(value).toLocaleString('en-GB', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
   })
 }
 
@@ -75,10 +77,15 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
   const hue = HUE_PALETTE[id % HUE_PALETTE.length]
 
   return (
-    <Link
-      to={`/tournaments/${slug}`}
-      className="panel group relative flex flex-col cut-tl-br border border-line transition-all duration-300 hover:-translate-y-1.5 hover:border-val-red/70 hover:drop-shadow-[0_22px_36px_rgba(255,70,85,0.16)] focus-visible:border-val-red"
-    >
+    <div className="panel group relative flex flex-col cut-tl-br border border-line transition-all duration-300 hover:-translate-y-1.5 hover:border-val-red/70 hover:drop-shadow-[0_22px_36px_rgba(255,70,85,0.16)] has-[:focus-visible]:border-val-red">
+      {/* Stretched link: the whole card navigates, and the share button
+          below is a sibling above it instead of a <button> nested inside
+          an <a> (invalid HTML, flaky taps on mobile). */}
+      <Link
+        to={`/tournaments/${slug}`}
+        aria-label={name}
+        className="absolute inset-0 z-[1] outline-none"
+      />
       {/* -mb-px overlaps the card body by a pixel: without it the seam
           under the banner anti-aliases into a visible line while the card
           lifts and the banner zooms on hover. The zoom lives on a wrapper
@@ -125,7 +132,7 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
             e.stopPropagation()
             void shareTournament(name, slug)
           }}
-          className="cut-tr absolute right-4 top-4 flex h-8 w-8 items-center justify-center bg-ink-deep/60 text-val-white/80 backdrop-blur transition-colors hover:bg-val-red hover:text-white focus-visible:bg-val-red focus-visible:text-white"
+          className="cut-tr absolute right-4 top-4 z-[2] flex h-8 w-8 items-center justify-center bg-ink-deep/60 text-val-white/80 backdrop-blur transition-colors hover:bg-val-red hover:text-white focus-visible:bg-val-red focus-visible:text-white"
         >
           <ShareIcon className="h-3.5 w-3.5" />
         </button>
@@ -174,6 +181,6 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
           )}
         </div>
       </div>
-    </Link>
+    </div>
   )
 }

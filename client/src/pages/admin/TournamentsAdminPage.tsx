@@ -449,9 +449,16 @@ export default function TournamentsAdminPage() {
                         size="sm"
                         variant="ghost"
                         disabled={busy}
-                        onClick={() =>
+                        onClick={() => {
+                          if (
+                            s === 'Finished' &&
+                            !window.confirm(
+                              `Mark ${t.name} as Finished? Results, veto, withdrawals and the banner lock. The server refuses while matches are still open.`,
+                            )
+                          )
+                            return
                           run(() => setTournamentStatus(t.id, s), `Status set to ${s}.`)
-                        }
+                        }}
                       >
                         {s}
                       </Button>

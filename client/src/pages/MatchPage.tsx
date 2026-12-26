@@ -223,6 +223,9 @@ export default function MatchPage() {
     try {
       await action()
       toast.success(done)
+      // Draft scores belong to the state before the action; after an
+      // entry or a revert they would pre-fill the wrong map.
+      setMapScores({})
       await load()
     } catch (e) {
       toast.error(e instanceof Error ? errorMessage(e) : 'Something went wrong.')
@@ -511,6 +514,15 @@ export default function MatchPage() {
                   }}
                 />
               </label>
+              {chatFile && !played && (
+                <button
+                  type="button"
+                  onClick={() => setChatFile(null)}
+                  className="text-[12px] uppercase tracking-[0.16em] text-val-muted hover:text-val-red"
+                >
+                  Clear
+                </button>
+              )}
               <Button size="sm" disabled={played || chatBusy || (!chatBody.trim() && !chatFile)} onClick={() => void submitChat()}>
                 Send
               </Button>
@@ -651,7 +663,12 @@ export default function MatchPage() {
                         )}
                       </div>
 
-                      {!entered && (
+                      {!entered && played && (
+                        <p className="mt-2 text-xs text-val-muted">
+                          Not played — the series was already decided.
+                        </p>
+                      )}
+                      {!entered && !played && (
                         <div className="mt-2 flex items-center gap-2">
                           <input
                             type="number"

@@ -150,6 +150,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (match.Tournament?.BracketPublishedAt is null)
                 return new MatchResponseDTO { IsSuccess = false, Message = "Publish the bracket before entering results." };
 
+            if (match.Tournament.Status == TournamentStatus.Finished)
+                return new MatchResponseDTO { IsSuccess = false, Message = "This tournament is finished, so results are locked. Move it back to Running to correct one." };
+
 
             if (match.TeamAId is null || match.TeamBId is null)
                 return new MatchResponseDTO { IsSuccess = false, Message = "Both teams must be known before a result can be entered." };
@@ -317,6 +320,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // bracket is still the admin's draft and can be redrawn away.
             if (match.Tournament?.BracketPublishedAt is null)
                 return new MatchResponseDTO { IsSuccess = false, Message = "Publish the bracket before entering results." };
+
+            if (match.Tournament.Status == TournamentStatus.Finished)
+                return new MatchResponseDTO { IsSuccess = false, Message = "This tournament is finished, so results are locked. Move it back to Running to correct one." };
 
 
             if (match.TeamAId is null || match.TeamBId is null)

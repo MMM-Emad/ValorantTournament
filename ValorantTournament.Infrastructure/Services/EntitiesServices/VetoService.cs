@@ -71,6 +71,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (match.Tournament?.BracketPublishedAt is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Publish the bracket before starting the veto." };
 
+            if (match.Tournament.Status == TournamentStatus.Finished)
+                return new VetoResponseDTO { IsSuccess = false, Message = "This tournament is finished." };
+
             if (!isAdmin)
             {
                 var blocked = MatchSchedule.BlockedReason(match, DateTime.UtcNow);
@@ -201,6 +204,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (match is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
+
+            if (match.Tournament?.Status == TournamentStatus.Finished)
+                return new VetoResponseDTO { IsSuccess = false, Message = "This tournament is finished." };
 
             if (!isAdmin)
             {

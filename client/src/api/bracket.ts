@@ -7,10 +7,14 @@ export async function getBracket(tournamentId: number) {
   return data.data
 }
 
-export async function generateBracket(tournamentId: number, regenerate = false) {
-  const { data } = await api.post<ApiEnvelope<BracketResponse>>(`/api/bracket/${tournamentId}/generate`, {
-    regenerate,
-  })
+export async function generateBracket(
+  tournamentId: number,
+  regenerate = false,
+): Promise<BracketResponse | null> {
+  const { data } = await api.post<ApiEnvelope<BracketResponse | null>>(
+    `/api/bracket/${tournamentId}/generate`,
+    { regenerate },
+  )
   return data.data
 }
 

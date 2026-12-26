@@ -635,7 +635,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var teams = await _context.Teams
                 .AsNoTracking()
-                .Where(t => t.TournamentId == tournamentId)
+                .Where(t => t.TournamentId == tournamentId && t.Status != TeamStatus.Incomplete)
                 .OrderBy(t => t.Name)
                 .ToListAsync();
 

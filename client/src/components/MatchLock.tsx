@@ -8,12 +8,13 @@ export default function MatchLock({ scheduledAt }: { scheduledAt: string | null 
   useEffect(() => {
     // No time set yet, a time that moved, or a client clock ahead of the
     // server: poll so the room opens when it should instead of never.
-    if (!scheduledAt || new Date(scheduledAt).getTime() <= Date.now()) {
+    const opensAt = scheduledAt ? new Date(scheduledAt).getTime() : Number.NaN
+    if (Number.isNaN(opensAt) || opensAt <= Date.now()) {
       const poll = window.setInterval(() => window.location.reload(), 60_000)
       return () => window.clearInterval(poll)
     }
 
-    const opensIn = new Date(scheduledAt).getTime() - Date.now()
+    const opensIn = opensAt - Date.now()
 
     // setTimeout overflows past about 24.8 days and fires immediately, which
     // would reload-loop a match scheduled further out. Cap the wait at a day;

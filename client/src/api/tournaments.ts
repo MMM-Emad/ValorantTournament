@@ -21,7 +21,7 @@ export async function getTournament(id: number): Promise<Tournament | null> {
 }
 
 export async function getTournamentBySlug(slug: string): Promise<Tournament | null> {
-  const result = await get<TournamentResult>(`/api/tournament/slug/${slug}`)
+  const result = await get<TournamentResult>(`/api/tournament/slug/${encodeURIComponent(slug)}`)
   return result?.tournament ?? null
 }
 

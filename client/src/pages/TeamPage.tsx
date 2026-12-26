@@ -355,9 +355,10 @@ export default function TeamPage() {
                         <button
                           className="text-[12px] uppercase tracking-[0.2em] text-val-red hover:underline"
                           disabled={busy}
-                          onClick={() =>
-                            run(() => removeMember(team.id, player.userId), 'Player removed.')
-                          }
+                          onClick={() => {
+                            if (window.confirm(`Remove ${player.userName} from ${team.name}?`))
+                              run(() => removeMember(team.id, player.userId), 'Player removed.')
+                          }}
                         >
                           Remove
                         </button>
@@ -433,14 +434,19 @@ export default function TeamPage() {
                 </form>
               )}
 
-              {isCaptain && rosterOpen && (
+              {isCaptain && rosterOpen && team.memberCount < team.maxMembers && (
                 <p className="mt-3 text-xs text-val-muted">
                   {team.inviteSlotsLeft} of {team.maxMembers - team.memberCount} invite slots left.
                   {' '}The player needs an account here already; a pending invite holds its seat until it is answered.
                 </p>
               )}
 
-              {isCaptain && rosterOpen && team.inviteSlotsLeft === 0 && (
+              {isCaptain && rosterOpen && team.memberCount >= team.maxMembers && (
+                <p className="mt-3 text-xs text-val-muted">
+                  The roster is full ({team.maxMembers}/{team.maxMembers}).
+                </p>
+              )}
+              {isCaptain && rosterOpen && team.memberCount < team.maxMembers && team.inviteSlotsLeft === 0 && (
                 <p className="mt-3 text-xs text-val-muted">
                   All invite slots are used. Cancel a pending invite on the{' '}
                   <Link to="/invites" className="text-val-red hover:underline">
@@ -469,7 +475,10 @@ export default function TeamPage() {
                     size="sm"
                     variant="ghost"
                     disabled={busy}
-                    onClick={() => run(() => deleteTeam(team.id), 'Team removed.')}
+                    onClick={() => {
+                      if (window.confirm(`Remove ${team.name} completely? This cannot be undone.`))
+                        run(() => deleteTeam(team.id), 'Team removed.')
+                    }}
                   >
                     Remove team
                   </Button>
@@ -479,7 +488,10 @@ export default function TeamPage() {
                     size="sm"
                     variant="ghost"
                     disabled={busy}
-                    onClick={() => run(() => leaveTeam(team.id), 'You left the team.')}
+                    onClick={() => {
+                      if (window.confirm(`Leave ${team.name}?`))
+                        run(() => leaveTeam(team.id), 'You left the team.')
+                    }}
                   >
                     Leave team
                   </Button>
@@ -492,12 +504,17 @@ export default function TeamPage() {
                     size="sm"
                     variant="ghost"
                     disabled={busy}
-                    onClick={() =>
-                      run(
-                        () => withdrawTeam(team.id),
-                        'Withdrawal requested. The admin has to approve it.',
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `Withdraw ${team.name} from the tournament? An admin has to approve it, and the roster freezes meanwhile.`,
+                        )
                       )
-                    }
+                        run(
+                          () => withdrawTeam(team.id),
+                          'Withdrawal requested. The admin has to approve it.',
+                        )
+                    }}
                   >
                     Withdraw
                   </Button>
