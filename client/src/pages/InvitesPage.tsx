@@ -4,17 +4,10 @@ import { Alert } from '../components/AuthShell'
 import { INVITES_CHANGED } from '../components/Layout'
 import { formatDate } from '../components/TournamentCard'
 import { Button, Chip, EmptyState, Panel, PanelSkeleton, SectionTitle, SkeletonRegion } from '../components/ui'
-import {
-  acceptInvite,
-  cancelInvite,
-  declineInvite,
-  listMyInvites,
-  listMyTeams,
-  listTeamInvites,
-} from '../api/teams'
+import { acceptInvite, cancelInvite, declineInvite, listMyInvites } from '../api/teams'
 import { useSession } from '../lib/session'
 import { toast } from '../lib/toast'
-import type { Invite, Team } from '../types'
+import type { Invite } from '../types'
 
 type Incoming = {
   invite: Invite
@@ -22,7 +15,9 @@ type Incoming = {
 }
 
 type Sent = {
-  team: Team
+  teamId: number
+  teamName: string
+  tournamentName: string
   invites: Invite[]
 }
 
@@ -36,31 +31,30 @@ export default function InvitesPage() {
   const [busy, setBusy] = useState(false)
 
   const refresh = useCallback(async () => {
+    if (!user?.id) return false
     try {
-      const [mine, myInvites] = await Promise.all([listMyTeams(), listMyInvites()])
-      const pending = myInvites.filter(
-        (invite) => invite.status === 'Pending' && new Date(invite.expiresAt) > new Date(),
-      )
-      const captainOf = mine.filter((team) => team.captainUserId === user?.id)
-
-      const captainInvites = await Promise.all(
-        captainOf.map((team) => listTeamInvites(team.id)),
-      )
+      // One request carries both directions: invites in, and invites out
+      // of the teams this player captains.
+      const { invites, sentInvites } = await listMyInvites()
+      const live = (invite: Invite) =>
+        invite.status === 'Pending' && new Date(invite.expiresAt) > new Date()
 
       setIncoming(
-        pending.map((invite) => ({ invite, captain: invite.captainUserName })),
+        invites.filter(live).map((invite) => ({ invite, captain: invite.captainUserName })),
       )
 
-      setSent(
-        captainOf
-          .map((team, index) => ({
-            team,
-            invites: captainInvites[index].filter(
-              (invite) => invite.status === 'Pending' && new Date(invite.expiresAt) > new Date(),
-            ),
-          }))
-          .filter((group) => group.invites.length > 0),
-      )
+      const groups = new Map<number, Sent>()
+      for (const invite of sentInvites.filter(live)) {
+        const group = groups.get(invite.teamId) ?? {
+          teamId: invite.teamId,
+          teamName: invite.teamName,
+          tournamentName: invite.tournamentName,
+          invites: [],
+        }
+        group.invites.push(invite)
+        groups.set(invite.teamId, group)
+      }
+      setSent([...groups.values()])
       setError('')
       return true
     } catch (err) {
@@ -186,14 +180,14 @@ export default function InvitesPage() {
         <section className="mt-10">
           <SectionTitle label="Sent" title="Pending invites you sent" />
           <div className="mt-4 space-y-4">
-            {sent.map(({ team, invites }) => (
-              <Panel key={team.id} className="p-5">
+            {sent.map(({ teamId, teamName, tournamentName, invites }) => (
+              <Panel key={teamId} className="p-5">
                 <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-line-soft pb-3">
                   <p className="font-display text-[18px] font-bold uppercase tracking-[0.02em] text-val-white">
-                    {team.name}
+                    {teamName}
                   </p>
                   <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted">
-                    {team.tournamentName}
+                    {tournamentName}
                   </p>
                 </div>
                 <ul className="mt-3 space-y-2.5">

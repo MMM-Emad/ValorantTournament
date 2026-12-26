@@ -197,6 +197,7 @@ export type InviteList = {
   isSuccess: boolean
   message: string | null
   invites: Invite[]
+  sentInvites?: Invite[]
 }
 
 export type InviteResult = {

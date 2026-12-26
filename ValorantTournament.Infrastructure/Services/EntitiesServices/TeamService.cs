@@ -480,12 +480,23 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     && i.Team.Status is not (TeamStatus.Withdrawn or TeamStatus.WithdrawalRequested))
                 .ToList();
 
-            var users = await LoadInvitedUsersAsync(invites);
+            var sent = await _context.TeamInvites
+                .AsNoTracking()
+                .Include(i => i.Team)
+                .ThenInclude(t => t.Tournament)
+                .Where(i => i.Status == InviteStatus.Pending
+                            && i.ExpiresAt > now
+                            && i.Team.CaptainUserId == userId)
+                .OrderByDescending(i => i.CreatedAt)
+                .ToListAsync();
+
+            var users = await LoadInvitedUsersAsync(invites.Concat(sent).ToList());
 
             return new InviteListResponseDTO
             {
                 IsSuccess = true,
-                Invites = invites.Select(i => ToDTO(i, i.Team, NameOf(users, i.InvitedUserId), NameOf(users, i.Team.CaptainUserId))).ToList()
+                Invites = invites.Select(i => ToDTO(i, i.Team, NameOf(users, i.InvitedUserId), NameOf(users, i.Team.CaptainUserId))).ToList(),
+                SentInvites = sent.Select(i => ToDTO(i, i.Team, NameOf(users, i.InvitedUserId), NameOf(users, i.Team.CaptainUserId))).ToList()
             };
         }
 

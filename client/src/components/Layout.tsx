@@ -304,7 +304,7 @@ export default function Layout() {
     let alive = true
     const load = () => {
       listMyInvites()
-        .then((list) => {
+        .then(({ invites: list }) => {
           if (alive && session.get()?.id === userId)
             setInviteCount(
               list.filter(

@@ -41,5 +41,9 @@ namespace ValorantTournament.Application.DTOs.TeamDTOs
         public bool IsSuccess { get; set; }
         public string Message { get; set; } = string.Empty;
         public List<InviteDTO> Invites { get; set; } = new();
+
+        // Pending invites out of teams this player captains, so the invites
+        // page needs no team list of its own to find them.
+        public List<InviteDTO> SentInvites { get; set; } = new();
     }
 }

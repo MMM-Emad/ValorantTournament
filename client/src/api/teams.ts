@@ -50,9 +50,9 @@ export async function listTeamInvites(teamId: number): Promise<Invite[]> {
   return result?.invites ?? []
 }
 
-export async function listMyInvites(): Promise<Invite[]> {
+export async function listMyInvites(): Promise<{ invites: Invite[]; sentInvites: Invite[] }> {
   const result = await get<InviteList>('/api/team/invites/mine')
-  return result?.invites ?? []
+  return { invites: result?.invites ?? [], sentInvites: result?.sentInvites ?? [] }
 }
 
 export async function invitePlayer(teamId: number, target: { riotId: string }) {
