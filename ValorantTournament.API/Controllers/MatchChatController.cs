@@ -13,8 +13,9 @@ using ValorantTournament.Application.Wrappers;
 
 namespace ValorantTournament.API.Controllers
 {
-    // Per-match chat: the two captains and the admin. The captain posts the result screenshot
-    // here and the admin enters the score on the match page.
+    // Per-match chat: a shared room for the two captains and the admin (the
+    // captain posts the result screenshot there), plus a private room per
+    // team for that captain and the admin. teamId picks the room.
     [Route("api/match/{matchId:int}/chat")]
     [ApiController]
     [Authorize]
@@ -32,10 +33,10 @@ namespace ValorantTournament.API.Controllers
         }
 
         [HttpGet]
-        public async Task<IActionResult> Get(int matchId)
+        public async Task<IActionResult> Get(int matchId, [FromQuery] int? teamId = null)
         {
             var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, CurrentUserId);
-            var result = await _matchChatService.GetAsync(matchId, CurrentUserId!, canManage);
+            var result = await _matchChatService.GetAsync(matchId, CurrentUserId!, canManage, teamId);
 
             if (!result.IsSuccess)
             {
@@ -55,7 +56,7 @@ namespace ValorantTournament.API.Controllers
         public async Task<IActionResult> Send(int matchId, [FromForm] SendMatchMessageForm form)
         {
             var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, CurrentUserId);
-            var result = await _matchChatService.SendAsync(matchId, CurrentUserId!, canManage, form.Body, form.Image);
+            var result = await _matchChatService.SendAsync(matchId, CurrentUserId!, canManage, form.Body, form.Image, form.TeamId);
 
             if (!result.IsSuccess)
             {
@@ -72,8 +73,11 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(badRequest);
             }
 
+            // Push to the room the message landed in and nowhere else: a
+            // private message must never ride the shared group.
             if (result.Sent is not null)
-                await _hub.Clients.Group(MatchChatHub.GroupName(matchId)).SendAsync("MessageReceived", result.Sent);
+                await _hub.Clients.Group(MatchChatHub.GroupName(matchId, form.TeamId))
+                    .SendAsync("MessageReceived", result.Sent);
 
             var response = ApiResponse.Success(result, "Message sent");
             return Ok(response);

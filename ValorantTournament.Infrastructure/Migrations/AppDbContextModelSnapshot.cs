@@ -461,10 +461,20 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.Property<int>("MatchId")
                         .HasColumnType("int");
 
+                    b.Property<int?>("TeamId")
+                        .HasColumnType("int");
+
                     b.HasKey("Id");
 
                     b.HasIndex("MatchId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("[TeamId] IS NULL");
+
+                    b.HasIndex("TeamId");
+
+                    b.HasIndex("MatchId", "TeamId")
+                        .IsUnique()
+                        .HasFilter("[TeamId] IS NOT NULL");
 
                     b.ToTable("MatchRooms");
                 });
@@ -1170,12 +1180,19 @@ namespace ValorantTournament.Infrastructure.Migrations
             modelBuilder.Entity("ValorantTournament.Domain.Entites.MatchRoom", b =>
                 {
                     b.HasOne("ValorantTournament.Domain.Entites.Match", "Match")
-                        .WithOne("Room")
-                        .HasForeignKey("ValorantTournament.Domain.Entites.MatchRoom", "MatchId")
+                        .WithMany("Rooms")
+                        .HasForeignKey("MatchId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("ValorantTournament.Domain.Entites.Team", "Team")
+                        .WithMany()
+                        .HasForeignKey("TeamId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Match");
+
+                    b.Navigation("Team");
                 });
 
             modelBuilder.Entity("ValorantTournament.Domain.Entites.Round", b =>
@@ -1373,7 +1390,7 @@ namespace ValorantTournament.Infrastructure.Migrations
                 {
                     b.Navigation("Maps");
 
-                    b.Navigation("Room");
+                    b.Navigation("Rooms");
 
                     b.Navigation("Veto");
                 });

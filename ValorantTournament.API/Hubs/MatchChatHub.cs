@@ -41,9 +41,17 @@ namespace ValorantTournament.API.Hubs
             _hubContext = hubContext;
         }
 
-        public static string GroupName(int matchId) => $"match-{matchId}";
+        // The shared room (and veto updates) ride the match group; each
+        // private admin chat has its own group, joined only after the
+        // same captain/admin check the REST endpoints run.
+        public static string GroupName(int matchId, int? teamId = null) =>
+            teamId is null ? $"match-{matchId}" : $"match-{matchId}-team-{teamId}";
 
-        public async Task<bool> JoinMatch(int matchId)
+        public Task<bool> JoinMatch(int matchId) => JoinRoomAsync(matchId, null);
+
+        public Task<bool> JoinPrivateChat(int matchId, int teamId) => JoinRoomAsync(matchId, teamId);
+
+        private async Task<bool> JoinRoomAsync(int matchId, int? teamId)
         {
             var userId = CurrentUserId(Context.User);
 
@@ -52,18 +60,22 @@ namespace ValorantTournament.API.Hubs
 
             var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, userId);
 
-            if (!await _chat.CanAccessAsync(matchId, userId, canManage))
+            if (!await _chat.CanAccessAsync(matchId, userId, canManage, teamId))
                 return false;
 
-            await Groups.AddToGroupAsync(Context.ConnectionId, GroupName(matchId));
-            StartWatcher(matchId, userId);
+            await Groups.AddToGroupAsync(Context.ConnectionId, GroupName(matchId, teamId));
+            StartWatcher(matchId, userId, teamId);
             return true;
         }
 
-        public Task LeaveMatch(int matchId)
+        public Task LeaveMatch(int matchId) => LeaveRoomAsync(matchId, null);
+
+        public Task LeavePrivateChat(int matchId, int teamId) => LeaveRoomAsync(matchId, teamId);
+
+        private Task LeaveRoomAsync(int matchId, int? teamId)
         {
-            StopWatcher(Context.ConnectionId, matchId);
-            return Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupName(matchId));
+            StopWatcher(Context.ConnectionId, matchId, teamId);
+            return Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupName(matchId, teamId));
         }
 
         public override Task OnDisconnectedAsync(Exception? exception)
@@ -80,9 +92,9 @@ namespace ValorantTournament.API.Hubs
             return base.OnDisconnectedAsync(exception);
         }
 
-        private void StartWatcher(int matchId, string userId)
+        private void StartWatcher(int matchId, string userId, int? teamId)
         {
-            var key = $"{Context.ConnectionId}:{matchId}";
+            var key = WatcherKey(Context.ConnectionId, matchId, teamId);
             var watcher = new CancellationTokenSource();
             if (!Watchers.TryAdd(key, watcher))
             {
@@ -107,7 +119,7 @@ namespace ValorantTournament.API.Hubs
                         try
                         {
                             allowed = !TokenExpired(claims)
-                                && await StillAllowedAsync(matchId, userId, claims);
+                                && await StillAllowedAsync(matchId, userId, claims, teamId);
                         }
                         catch (Exception) when (!token.IsCancellationRequested)
                         {
@@ -119,7 +131,11 @@ namespace ValorantTournament.API.Hubs
 
                         if (!allowed)
                         {
-                            await _hubContext.Groups.RemoveFromGroupAsync(connectionId, GroupName(matchId));
+                            await _hubContext.Groups.RemoveFromGroupAsync(connectionId, GroupName(matchId, teamId));
+                            // Losing any room this connection joined means
+                            // losing the match (captaincy handed over, admin
+                            // removed, team taken out by a revert), so the
+                            // whole connection goes, not just this group.
                             caller.Abort();
                             return;
                         }
@@ -139,16 +155,19 @@ namespace ValorantTournament.API.Hubs
             }, token);
         }
 
-        private static void StopWatcher(string connectionId, int matchId)
+        private static string WatcherKey(string connectionId, int matchId, int? teamId) =>
+            $"{connectionId}:{matchId}:{(teamId is null ? "shared" : teamId.Value.ToString())}";
+
+        private static void StopWatcher(string connectionId, int matchId, int? teamId)
         {
-            if (Watchers.TryRemove($"{connectionId}:{matchId}", out var watcher))
+            if (Watchers.TryRemove(WatcherKey(connectionId, matchId, teamId), out var watcher))
             {
                 watcher.Cancel();
                 watcher.Dispose();
             }
         }
 
-        private async Task<bool> StillAllowedAsync(int matchId, string userId, ClaimsPrincipal? claims)
+        private async Task<bool> StillAllowedAsync(int matchId, string userId, ClaimsPrincipal? claims, int? teamId)
         {
             using var scope = _scopes.CreateScope();
             var users = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
@@ -168,7 +187,7 @@ namespace ValorantTournament.API.Hubs
             var admins = scope.ServiceProvider.GetRequiredService<ITournamentAdminService>();
             var chat = scope.ServiceProvider.GetRequiredService<IMatchChatService>();
             var canManage = await admins.CanManageMatchAsync(matchId, userId);
-            return await chat.CanAccessAsync(matchId, userId, canManage);
+            return await chat.CanAccessAsync(matchId, userId, canManage, teamId);
         }
 
         private static bool TokenExpired(ClaimsPrincipal? user)

@@ -21,7 +21,7 @@ import { useSession } from '../lib/session'
 import { Countdown } from '../components/Countdown'
 import { toast } from '../lib/toast'
 import { useAdminScope } from '../lib/adminScope'
-import type { ChatMessage, Match, Veto } from '../types'
+import type { ChatChannel, ChatMessage, Match, Veto } from '../types'
 
 // A real Valorant map score: 13 with the loser on 11 or fewer, or overtime
 // won by two after 12-12. Checked here so a typo is caught before sending.
@@ -53,7 +53,13 @@ export default function MatchPage() {
   const [loading, setLoading] = useState(true)
 
   const [mapScores, setMapScores] = useState<Record<number, { a: string; b: string }>>({})
-  const [chat, setChat] = useState<ChatMessage[] | null>(null)
+  // Messages per room: 'shared' plus one entry per private admin chat,
+  // keyed by team id. Null until the shared room loads (or is refused).
+  const [chats, setChats] = useState<Record<string, ChatMessage[]> | null>(null)
+  const [channels, setChannels] = useState<ChatChannel[]>([])
+  const [activeChat, setActiveChat] = useState<string>('shared')
+  const [unread, setUnread] = useState<string[]>([])
+  const activeChatRef = useRef('shared')
   const [chatBody, setChatBody] = useState('')
   const [chatFile, setChatFile] = useState<File | null>(null)
   const [chatBusy, setChatBusy] = useState(false)
@@ -124,23 +130,64 @@ export default function MatchPage() {
     }
   }, [matchId])
 
-  const addMessage = useCallback((message: ChatMessage) => {
-    setChat((prev) => {
-      if (!prev) return prev
-      if (prev.some((m) => m.id === message.id)) return prev
-      return [...prev, message]
+  const addMessage = useCallback(
+    (message: ChatMessage) => {
+      const key = message.teamId ? String(message.teamId) : 'shared'
+      setChats((prev) => {
+        if (!prev) return prev
+        const room = prev[key] ?? []
+        if (room.some((m) => m.id === message.id)) return prev
+        return { ...prev, [key]: [...room, message] }
+      })
+      // A live arrival in a room nobody is looking at earns its tab a
+      // dot; your own message never does.
+      if (key !== activeChatRef.current && message.senderUserId !== userId)
+        setUnread((prev) => (prev.includes(key) ? prev : [...prev, key]))
+    },
+    [userId],
+  )
+
+  const mergeMessages = useCallback((key: string, messages: ChatMessage[]) => {
+    setChats((prev) => {
+      if (!prev) return { [key]: messages }
+      const known = new Set((prev[key] ?? []).map((m) => m.id))
+      return {
+        ...prev,
+        [key]: [...(prev[key] ?? []), ...messages.filter((m) => !known.has(m.id))].sort(
+          (a, b) => a.id - b.id,
+        ),
+      }
     })
   }, [])
+
+  const openChatTab = (key: string) => {
+    activeChatRef.current = key
+    setActiveChat(key)
+    setUnread((prev) => prev.filter((k) => k !== key))
+    chatNearBottom.current = true
+  }
 
   // Keyed by the match id, not the match object: every refresh replaces the
   // object, and depending on it tore the chat connection down and refetched
   // the whole history each time.
   const loadedMatchId = match?.id ?? null
 
+  const chatScopeRef = useRef('')
   useEffect(() => {
     if (!loadedMatchId || !userId) {
-      setChat(null)
+      setChats(null)
       return
+    }
+
+    // A new match or account starts from the shared tab with no dots;
+    // a manual reconnect of the same room keeps what is on screen.
+    const scope = `${loadedMatchId}:${userId}`
+    if (chatScopeRef.current !== scope) {
+      chatScopeRef.current = scope
+      activeChatRef.current = 'shared'
+      setActiveChat('shared')
+      setUnread([])
+      setChannels([])
     }
 
     let connection: { stop: () => Promise<void> } | null = null
@@ -148,31 +195,47 @@ export default function MatchPage() {
 
     const open = async () => {
       try {
-        const messages = await getChat(loadedMatchId)
+        const shared = await getChat(loadedMatchId)
         if (cancelled) return
-        setChat(messages)
+        setChats((prev) => ({ ...(prev ?? {}), shared: shared.messages }))
+        setChannels(shared.channels)
+
+        // Private rooms load alongside; one failing (captaincy moved
+        // since the list was made) must not take the shared room down.
+        await Promise.all(
+          shared.channels.map((channel) =>
+            getChat(loadedMatchId, channel.teamId)
+              .then((result) => {
+                if (!cancelled)
+                  setChats((prev) => ({ ...(prev ?? {}), [channel.teamId]: result.messages }))
+              })
+              .catch(() => undefined),
+          ),
+        )
+        if (cancelled) return
 
         try {
-          const hub = await connectMatchRoom(loadedMatchId, {
-            onMessage: addMessage,
-            onStatus: setRoomStatus,
-            // The veto finishing creates the maps, so the page refetches when it moves.
-            onVetoChanged: () => void refresh(),
-            // Anything posted during a disconnect gap is refetched and merged.
-            onRejoined: () => {
-              void refresh()
-              void getChat(loadedMatchId)
-                .then((messages) =>
-                  setChat((prev) => {
-                    if (!prev) return messages
-                    const known = new Set(prev.map((m) => m.id))
-                    return [...prev, ...messages.filter((m) => !known.has(m.id))]
-                      .sort((a, b) => a.id - b.id)
-                  }),
-                )
-                .catch(() => undefined)
+          const hub = await connectMatchRoom(
+            loadedMatchId,
+            {
+              onMessage: addMessage,
+              onStatus: setRoomStatus,
+              // The veto finishing creates the maps, so the page refetches when it moves.
+              onVetoChanged: () => void refresh(),
+              // Anything posted during a disconnect gap is refetched and merged.
+              onRejoined: () => {
+                void refresh()
+                void getChat(loadedMatchId)
+                  .then((result) => mergeMessages('shared', result.messages))
+                  .catch(() => undefined)
+                for (const channel of shared.channels)
+                  void getChat(loadedMatchId, channel.teamId)
+                    .then((result) => mergeMessages(String(channel.teamId), result.messages))
+                    .catch(() => undefined)
+              },
             },
-          })
+            shared.channels.map((channel) => channel.teamId),
+          )
           if (cancelled) {
             await hub.stop()
             return
@@ -182,7 +245,7 @@ export default function MatchPage() {
           // Live updates are a bonus; the messages still load and send without them.
         }
       } catch {
-        if (!cancelled) setChat(null)
+        if (!cancelled) setChats(null)
       }
     }
 
@@ -192,14 +255,14 @@ export default function MatchPage() {
       cancelled = true
       void connection?.stop()
     }
-  }, [loadedMatchId, userId, addMessage, refresh, reconnectNonce])
+  }, [loadedMatchId, userId, addMessage, mergeMessages, refresh, reconnectNonce])
 
   useEffect(() => {
     // Scroll inside the chat box only, and only when the reader is already
     // near the bottom: a new message must not yank the whole page down.
     const box = chatBox.current
     if (box && chatNearBottom.current) box.scrollTop = box.scrollHeight
-  }, [chat])
+  }, [chats, activeChat])
 
   const submitChat = async () => {
     if (!match || chatBusy) return
@@ -207,7 +270,8 @@ export default function MatchPage() {
 
     setChatBusy(true)
     try {
-      const sent = await sendChat(match.id, chatBody, chatFile)
+      const teamId = activeChat === 'shared' ? null : Number(activeChat)
+      const sent = await sendChat(match.id, chatBody, chatFile, teamId)
       addMessage(sent)
       setChatBody('')
       setChatFile(null)
@@ -426,9 +490,40 @@ export default function MatchPage() {
       )}
 
 
-      {chat !== null && (
+      {chats !== null && (
         <div className="mt-10 border-t border-line-soft pt-8">
           <SectionTitle label="Match room" title="Chat and screenshots" />
+          {channels.length > 0 && (
+            <div className="mt-4 flex flex-wrap gap-2">
+              {[
+                { key: 'shared', label: 'Match chat' },
+                ...channels.map((channel) => ({
+                  key: String(channel.teamId),
+                  // A captain's private room is "Admin"; the admin sees
+                  // one tab per team, named for the team.
+                  label: isAdmin ? channel.teamName : 'Admin',
+                })),
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  onClick={() => openChatTab(tab.key)}
+                  className={`relative border px-3 py-1.5 text-[12px] font-bold uppercase tracking-[0.14em] transition-colors ${
+                    activeChat === tab.key
+                      ? 'border-val-red bg-surface-2 text-val-white'
+                      : 'border-line text-val-muted hover:border-val-red/50 hover:text-val-white'
+                  }`}
+                >
+                  {tab.label}
+                  {unread.includes(tab.key) && (
+                    <span
+                      aria-label="Unread messages"
+                      className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-val-red"
+                    />
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
           {roomStatus === 'offline' && (
             <p className="mt-2 flex items-center gap-3 text-xs uppercase tracking-[0.2em] text-val-muted">
               Live updates are off.
@@ -442,9 +537,13 @@ export default function MatchPage() {
           )}
 
           <Panel className="mt-4 p-4">
-            {chat.length === 0 ? (
+            {(chats[activeChat] ?? []).length === 0 ? (
               <p className="text-xs text-val-muted">
-                Nothing here yet. The captain posts the result screenshot and the admin enters the score.
+                {activeChat === 'shared'
+                  ? 'Nothing here yet. The captain posts the result screenshot and the admin enters the score.'
+                  : isAdmin
+                    ? 'Nothing here yet. This room is private between you and this team\'s captain.'
+                    : 'Nothing here yet. This room is private between you and the admin — the other captain cannot see it.'}
               </p>
             ) : (
               <div
@@ -456,7 +555,7 @@ export default function MatchPage() {
                 }}
                 className="max-h-[28rem] space-y-3 overflow-y-auto pr-1"
               >
-                {chat.map((message) => (
+                {(chats[activeChat] ?? []).map((message) => (
                   <div key={message.id} className="border border-line-soft px-3 py-2">
                     <div className="flex items-baseline justify-between gap-3">
                       <span className="font-display text-xs uppercase tracking-[0.16em] text-val-white/80">
@@ -492,7 +591,15 @@ export default function MatchPage() {
                     void submitChat()
                   }
                 }}
-                placeholder={played ? 'This match is over.' : 'Party code, map result...'}
+                placeholder={
+                  played
+                    ? 'This match is over.'
+                    : activeChat === 'shared'
+                      ? 'Party code, map result...'
+                      : isAdmin
+                        ? 'Private message to this captain...'
+                        : 'Private message to the admin...'
+                }
                 disabled={played}
                 className="min-w-0 flex-1 border border-line bg-ink px-3 py-2 text-sm outline-none placeholder:text-val-muted/60 focus:border-val-red"
               />

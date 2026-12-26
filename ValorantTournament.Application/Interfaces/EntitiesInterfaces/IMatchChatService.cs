@@ -5,8 +5,11 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
 {
     public interface IMatchChatService
     {
-        Task<bool> CanAccessAsync(int matchId, string userId, bool isAdmin);
-        Task<MatchChatResponseDTO> GetAsync(int matchId, string userId, bool isAdmin);
-        Task<MatchMessageResponseDTO> SendAsync(int matchId, string userId, bool isAdmin, string? body, IFormFile? image);
+        // teamId picks the room: null is the shared room both captains and
+        // the admin share; a team id is that team's private admin chat,
+        // open only to its captain and the admin.
+        Task<bool> CanAccessAsync(int matchId, string userId, bool isAdmin, int? teamId = null);
+        Task<MatchChatResponseDTO> GetAsync(int matchId, string userId, bool isAdmin, int? teamId = null);
+        Task<MatchMessageResponseDTO> SendAsync(int matchId, string userId, bool isAdmin, string? body, IFormFile? image, int? teamId = null);
     }
 }

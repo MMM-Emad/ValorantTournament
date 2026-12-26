@@ -39,6 +39,10 @@ function tokenStillFresh(token: string | null): token is string {
 export async function connectMatchRoom(
   matchId: number,
   handlers: MatchRoomHandlers,
+  // Private admin chats to join alongside the shared room. The server
+  // re-checks each one; a refused private join (captaincy changed since
+  // the page loaded) is skipped, never fatal to the shared room.
+  privateTeamIds: number[] = [],
 ): Promise<HubConnection> {
   const connection = new HubConnectionBuilder()
     .withUrl(CHAT_HUB_URL, {
@@ -58,6 +62,9 @@ export async function connectMatchRoom(
   const join = async () => {
     const joined = await connection.invoke<boolean>('JoinMatch', matchId)
     if (!joined) throw new Error(`The server refused the room for match ${matchId}.`)
+    for (const teamId of privateTeamIds) {
+      await connection.invoke<boolean>('JoinPrivateChat', matchId, teamId).catch(() => false)
+    }
   }
 
   if (handlers.onMessage) connection.on('MessageReceived', handlers.onMessage)

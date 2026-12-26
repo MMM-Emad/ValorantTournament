@@ -55,7 +55,7 @@ namespace ValorantTournament.Domain.Entites
 
         public VetoSession? Veto { get; set; } = null!;
 
-        public MatchRoom? Room { get; set; } = null!;
+        public List<MatchRoom> Rooms { get; set; } = new List<MatchRoom>();
 
         // Two people changing this row at the same time used to mean the second one silently won.
         // SQL Server bumps this on every update and EF puts it in the WHERE clause, so the second

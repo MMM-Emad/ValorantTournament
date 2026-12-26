@@ -270,12 +270,30 @@ namespace ValorantTournament.Infrastructure.Persistence
     {
         public void Configure(EntityTypeBuilder<MatchRoom> b)
         {
-            b.HasIndex(x => x.MatchId).IsUnique();
+            // One shared room per match, one private room per team in it.
+            // SQL Server treats NULLs as equal in a unique index, so the
+            // shared room needs its own filtered index instead of riding
+            // on (MatchId, TeamId).
+            b.HasIndex(x => x.MatchId)
+             .IsUnique()
+             .HasFilter("[TeamId] IS NULL");
+            b.HasIndex(x => new { x.MatchId, x.TeamId })
+             .IsUnique()
+             .HasFilter("[TeamId] IS NOT NULL");
 
             b.HasOne(x => x.Match)
-             .WithOne(m => m.Room)
-             .HasForeignKey<MatchRoom>(x => x.MatchId)
+             .WithMany(m => m.Rooms)
+             .HasForeignKey(x => x.MatchId)
              .OnDelete(DeleteBehavior.Cascade);
+
+            // Restrict, not Cascade: tournament -> team and tournament ->
+            // match -> room would be two cascade paths into this table,
+            // which SQL Server refuses. A team with a private room is in
+            // the bracket, and drawn teams cannot be deleted anyway.
+            b.HasOne(x => x.Team)
+             .WithMany()
+             .HasForeignKey(x => x.TeamId)
+             .OnDelete(DeleteBehavior.Restrict);
         }
     }
 

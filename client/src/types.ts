@@ -401,6 +401,14 @@ export type ChatMessage = {
   body: string | null
   imageUrl: string | null
   sentAt: string
+  // Null is the shared room; a team id is that team's private admin chat.
+  teamId: number | null
+}
+
+// A private admin chat the signed-in user may open, as the server lists it.
+export type ChatChannel = {
+  teamId: number
+  teamName: string
 }
 
 export type FeedbackDTO = {

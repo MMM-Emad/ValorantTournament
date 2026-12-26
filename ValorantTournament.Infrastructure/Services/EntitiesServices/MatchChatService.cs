@@ -10,8 +10,10 @@ using ValorantTournament.Infrastructure.Persistence;
 
 namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 {
-    // The per-match room: the two captains and the admin. The captain uploads the result
-    // screenshot here and the admin types the score on the match page.
+    // The per-match rooms: one shared room for the two captains and the
+    // admin (the captain uploads the result screenshot there and the admin
+    // types the score on the match page), plus a private room per team
+    // where only that team's captain and the admin talk.
     public class MatchChatService : IMatchChatService
     {
         private const long MaxImageSize = 5 * 1024 * 1024;
@@ -29,7 +31,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             _logger = logger;
         }
 
-        public async Task<bool> CanAccessAsync(int matchId, string userId, bool isAdmin)
+        public async Task<bool> CanAccessAsync(int matchId, string userId, bool isAdmin, int? teamId = null)
         {
             var match = await _context.Matches
                 .AsNoTracking()
@@ -38,10 +40,26 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .FirstOrDefaultAsync(m => m.Id == matchId);
 
             if (match is null) return false;
+
+            // A private channel exists only for a team actually in this
+            // match — for the admin too, so a stray team id cannot conjure
+            // a room (or probe whether some other match has one).
+            if (teamId is not null && teamId != match.TeamAId && teamId != match.TeamBId)
+                return false;
+
             if (isAdmin) return true;
 
             // The room stays shut until the bracket is published and the match opens.
             if (MatchSchedule.BlockedReason(match, DateTime.UtcNow) is not null) return false;
+
+            if (teamId is not null)
+            {
+                // The private room belongs to that team's captain alone;
+                // the opposing captain gets the same refusal as a stranger.
+                return await _context.Teams
+                    .AsNoTracking()
+                    .AnyAsync(t => t.Id == teamId && t.CaptainUserId == userId);
+            }
 
             var teamIds = new List<int>();
             if (match.TeamAId is not null) teamIds.Add(match.TeamAId.Value);
@@ -54,21 +72,62 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .AnyAsync(t => teamIds.Contains(t.Id) && t.CaptainUserId == userId);
         }
 
-        public async Task<MatchChatResponseDTO> GetAsync(int matchId, string userId, bool isAdmin)
+        // The private channels this caller may open, so the client can
+        // build its tabs from the server's answer instead of guessing
+        // which team (if any) the caller captains.
+        private async Task<List<MatchChatChannelDTO>> ChannelsAsync(int matchId, string userId, bool isAdmin)
         {
-            if (!await CanAccessAsync(matchId, userId, isAdmin))
+            var match = await _context.Matches
+                .AsNoTracking()
+                .Where(m => m.Id == matchId)
+                .Select(m => new { m.TeamAId, m.TeamBId })
+                .FirstOrDefaultAsync();
+            if (match is null) return new List<MatchChatChannelDTO>();
+
+            var teamIds = new List<int>();
+            if (match.TeamAId is not null) teamIds.Add(match.TeamAId.Value);
+            if (match.TeamBId is not null) teamIds.Add(match.TeamBId.Value);
+            if (teamIds.Count == 0) return new List<MatchChatChannelDTO>();
+
+            var teams = await _context.Teams
+                .AsNoTracking()
+                .Where(t => teamIds.Contains(t.Id) && (isAdmin || t.CaptainUserId == userId))
+                .Select(t => new { t.Id, t.Name })
+                .ToListAsync();
+
+            // Keep match order (A then B), not database order.
+            return teamIds
+                .Where(id => teams.Any(t => t.Id == id))
+                .Select(id => new MatchChatChannelDTO
+                {
+                    TeamId = id,
+                    TeamName = teams.First(t => t.Id == id).Name
+                })
+                .ToList();
+        }
+
+        public async Task<MatchChatResponseDTO> GetAsync(int matchId, string userId, bool isAdmin, int? teamId = null)
+        {
+            if (!await CanAccessAsync(matchId, userId, isAdmin, teamId))
                 return new MatchChatResponseDTO
                 {
                     IsSuccess = false,
                     Message = "Only the two captains and the admin can open this chat."
                 };
 
+            var channels = await ChannelsAsync(matchId, userId, isAdmin);
+
             var room = await _context.MatchRooms
                 .AsNoTracking()
-                .FirstOrDefaultAsync(r => r.MatchId == matchId);
+                .FirstOrDefaultAsync(r => r.MatchId == matchId && r.TeamId == teamId);
 
             if (room is null)
-                return new MatchChatResponseDTO { IsSuccess = true, Message = "No messages yet." };
+                return new MatchChatResponseDTO
+                {
+                    IsSuccess = true,
+                    Message = "No messages yet.",
+                    Channels = channels
+                };
 
             // Latest 200 only, back in chronological order: a long room
             // used to ship its whole history on every open and reconnect.
@@ -88,7 +147,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Chat loaded.",
-                Messages = messages.Select(m => ToDTO(m, names)).ToList()
+                Messages = messages.Select(m => ToDTO(m, names, teamId)).ToList(),
+                Channels = channels
             };
         }
 
@@ -97,9 +157,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             string userId,
             bool isAdmin,
             string? body,
-            IFormFile? image)
+            IFormFile? image,
+            int? teamId = null)
         {
-            var refusal = await WriteRefusalAsync(matchId, userId, isAdmin);
+            var refusal = await WriteRefusalAsync(matchId, userId, isAdmin, teamId);
             if (refusal is not null)
                 return new MatchMessageResponseDTO { IsSuccess = false, Message = refusal };
 
@@ -113,7 +174,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             // Room first: two first messages racing used to split across two
             // rooms (or lose one to the unique index) after the upload.
-            var room = await GetOrCreateRoomAsync(matchId);
+            var room = await GetOrCreateRoomAsync(matchId, teamId);
 
             string? imageUrl = null;
             string? publicId = null;
@@ -131,7 +192,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 // The upload can take a while; the match may have ended (or
                 // the captain changed) meanwhile. Re-check before posting,
                 // and do not leave the image orphaned on Cloudinary.
-                refusal = await WriteRefusalAsync(matchId, userId, isAdmin);
+                refusal = await WriteRefusalAsync(matchId, userId, isAdmin, teamId);
                 if (refusal is not null)
                 {
                     await DeleteQuietlyAsync(publicId);
@@ -166,13 +227,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Message sent.",
-                Sent = ToDTO(message, names)
+                Sent = ToDTO(message, names, teamId)
             };
         }
 
-        private async Task<string?> WriteRefusalAsync(int matchId, string userId, bool isAdmin)
+        private async Task<string?> WriteRefusalAsync(int matchId, string userId, bool isAdmin, int? teamId)
         {
-            if (!await CanAccessAsync(matchId, userId, isAdmin))
+            if (!await CanAccessAsync(matchId, userId, isAdmin, teamId))
                 return "Only the two captains and the admin can post in this chat.";
 
             // Nobody writes into an unpublished draft, admin included: one
@@ -196,12 +257,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 : null;
         }
 
-        private async Task<MatchRoom> GetOrCreateRoomAsync(int matchId)
+        private async Task<MatchRoom> GetOrCreateRoomAsync(int matchId, int? teamId)
         {
-            var room = await _context.MatchRooms.FirstOrDefaultAsync(r => r.MatchId == matchId);
+            var room = await _context.MatchRooms
+                .FirstOrDefaultAsync(r => r.MatchId == matchId && r.TeamId == teamId);
             if (room is not null) return room;
 
-            room = new MatchRoom { MatchId = matchId, CreatedAt = DateTime.UtcNow };
+            room = new MatchRoom { MatchId = matchId, TeamId = teamId, CreatedAt = DateTime.UtcNow };
             _context.MatchRooms.Add(room);
             try
             {
@@ -212,7 +274,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 // The other first message won the unique index; use its room.
                 _context.Entry(room).State = EntityState.Detached;
-                return await _context.MatchRooms.FirstAsync(r => r.MatchId == matchId);
+                return await _context.MatchRooms.FirstAsync(r => r.MatchId == matchId && r.TeamId == teamId);
             }
         }
 
@@ -238,7 +300,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return users.ToDictionary(u => u.Id, u => u.UserName ?? "Player");
         }
 
-        private static MatchMessageDTO ToDTO(MatchMessage message, Dictionary<string, string> names) => new MatchMessageDTO
+        private static MatchMessageDTO ToDTO(MatchMessage message, Dictionary<string, string> names, int? teamId) => new MatchMessageDTO
         {
             Id = message.Id,
             SenderUserId = message.SenderUserId,
@@ -246,7 +308,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             Type = message.Type.ToString(),
             Body = message.Body,
             ImageUrl = message.ImageUrl,
-            SentAt = message.SentAt
+            SentAt = message.SentAt,
+            TeamId = teamId
         };
 
         private async Task<(string? Url, string? PublicId, string? Error)> SaveImageAsync(IFormFile image)

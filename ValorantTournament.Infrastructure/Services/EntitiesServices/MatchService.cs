@@ -761,7 +761,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private async Task<string?> LatestRoomScreenshotAsync(int matchId)
         {
             return await _context.MatchMessages
-                .Where(m => m.MatchRoom.MatchId == matchId && m.ImageUrl != null)
+                .Where(m => m.MatchRoom.MatchId == matchId && m.MatchRoom.TeamId == null && m.ImageUrl != null)
                 .OrderByDescending(m => m.SentAt)
                 .Select(m => m.ImageUrl)
                 .FirstOrDefaultAsync();

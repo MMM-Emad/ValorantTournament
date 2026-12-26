@@ -6,6 +6,18 @@ namespace ValorantTournament.Application.DTOs.ChatDTOs
     {
         public string? Body { get; set; }
         public IFormFile? Image { get; set; }
+
+        // Null posts to the shared room; a team id posts to that team's
+        // private admin chat. The server checks the caller belongs there.
+        public int? TeamId { get; set; }
+    }
+
+    // A private admin chat the caller may open, named so the client can
+    // label its tab without guessing which team is theirs.
+    public class MatchChatChannelDTO
+    {
+        public int TeamId { get; set; }
+        public string TeamName { get; set; } = null!;
     }
 
     public class MatchMessageDTO
@@ -17,6 +29,11 @@ namespace ValorantTournament.Application.DTOs.ChatDTOs
         public string? Body { get; set; }
         public string? ImageUrl { get; set; }
         public DateTime SentAt { get; set; }
+
+        // Which room the message landed in: null is the shared room, a
+        // team id is that team's private admin chat. Live pushes carry it
+        // so the client files the message under the right tab.
+        public int? TeamId { get; set; }
     }
 
     public class MatchChatResponseDTO
@@ -24,6 +41,10 @@ namespace ValorantTournament.Application.DTOs.ChatDTOs
         public bool IsSuccess { get; set; }
         public string Message { get; set; } = string.Empty;
         public List<MatchMessageDTO> Messages { get; set; } = new();
+
+        // The private channels this caller may open (both teams for an
+        // admin, their own team for a captain, none for anyone else).
+        public List<MatchChatChannelDTO> Channels { get; set; } = new();
     }
 
     public class MatchMessageResponseDTO
