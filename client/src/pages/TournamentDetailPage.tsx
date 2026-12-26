@@ -820,13 +820,22 @@ export default function TournamentDetailPage() {
                       </span>
                     </div>
 
-                    {team.status !== 'Registered' && (
-                      <p className="mt-2 text-[12px] uppercase tracking-[0.2em] text-val-red">
-                        {team.status === 'WithdrawalRequested'
-                          ? 'Withdrawal waiting'
-                          : team.status === 'Incomplete'
-                            ? `Incomplete — needs ${Math.max(0, team.minMembers - team.memberCount)} more`
-                            : 'Withdrawn'}
+                    {/* Admins see every team's status, Registered included,
+                        so a glance at the grid says who is actually in.
+                        Everyone else only gets the warnings. */}
+                    {(isAdmin || team.status !== 'Registered') && (
+                      <p
+                        className={`mt-2 text-[12px] uppercase tracking-[0.2em] ${
+                          team.status === 'Registered' ? 'text-val-muted' : 'text-val-red'
+                        }`}
+                      >
+                        {team.status === 'Registered'
+                          ? 'Registered'
+                          : team.status === 'WithdrawalRequested'
+                            ? 'Withdrawal waiting'
+                            : team.status === 'Incomplete'
+                              ? `Incomplete — needs ${Math.max(0, team.minMembers - team.memberCount)} more`
+                              : 'Withdrawn'}
                       </p>
                     )}
 
