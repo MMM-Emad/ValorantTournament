@@ -74,8 +74,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Include(m => m.Tournament)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
 
+            // Permission before existence, same as GetAsync: the state checks
+            // below (unpublished, finished, locked, teams unknown, over) each
+            // answered a stranger differently, so probing match ids through
+            // Start mapped the bracket just as well as through Get.
             if (match is null)
-                return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
+                return new VetoResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = isAdmin
+                        ? "Match not found."
+                        : "Only the two captains and the admin can start the veto."
+                };
+
+            if (!await CanViewAsync(match, userId, isAdmin))
+                return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can start the veto." };
 
             // Same rule as entering results: no play before the draw is announced.
             // A veto started on the draft would also block redrawing it.
@@ -97,9 +110,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (match.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit)
                 return new VetoResponseDTO { IsSuccess = false, Message = "This match is already over." };
-
-            if (!await CanViewAsync(match, userId, isAdmin))
-                return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can start the veto." };
 
             var existing = await _context.VetoSessions
                 .Include(s => s.Steps)
@@ -213,8 +223,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Include(m => m.Tournament)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
 
+            // Permission before existence, same as GetAsync: a stranger used
+            // to learn whether the session exists, which step it is on and
+            // whether the teams changed, all before the captain check below.
+            // The other captain still passes CanViewAsync and reaches the
+            // step check, so their "belongs to the other team" is unchanged.
             if (match is null)
-                return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
+                return new VetoResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = isAdmin
+                        ? "Match not found."
+                        : "Only the two captains and the admin can act in this veto."
+                };
+
+            if (!await CanViewAsync(match, userId, isAdmin))
+                return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can act in this veto." };
 
             if (match.Tournament?.Status == TournamentStatus.Finished)
                 return new VetoResponseDTO { IsSuccess = false, Message = "This tournament is finished." };
