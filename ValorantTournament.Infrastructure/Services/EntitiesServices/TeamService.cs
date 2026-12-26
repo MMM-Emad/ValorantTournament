@@ -43,6 +43,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Include(t => t.Tournament)
                 .Include(t => t.Members)
                 .Include(t => t.Invites)
+                .AsSplitQuery()
                 .Where(t => t.TournamentId == tournamentId)
                 .OrderBy(t => t.Name)
                 .ToListAsync();
@@ -62,6 +63,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Include(t => t.Tournament)
                 .Include(t => t.Members)
                 .Include(t => t.Invites)
+                .AsSplitQuery()
                 .Where(t => t.Members.Any(m => m.UserId == userId))
                 .OrderByDescending(t => t.CreatedAt)
                 .ToListAsync();
@@ -86,6 +88,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Include(t => t.Tournament)
                 .Include(t => t.Members)
                 .Include(t => t.Invites)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(t => t.Id == id);
 
             if (team is null)
@@ -450,7 +453,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return new InviteListResponseDTO
             {
                 IsSuccess = true,
-                Invites = invites.Select(i => ToDTO(i, i.Team, NameOf(users, i.InvitedUserId))).ToList()
+                Invites = invites.Select(i => ToDTO(i, i.Team, NameOf(users, i.InvitedUserId), NameOf(users, i.Team.CaptainUserId))).ToList()
             };
         }
 
@@ -482,7 +485,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return new InviteListResponseDTO
             {
                 IsSuccess = true,
-                Invites = invites.Select(i => ToDTO(i, i.Team, NameOf(users, i.InvitedUserId))).ToList()
+                Invites = invites.Select(i => ToDTO(i, i.Team, NameOf(users, i.InvitedUserId), NameOf(users, i.Team.CaptainUserId))).ToList()
             };
         }
 
@@ -1113,6 +1116,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Include(t => t.Tournament)
                 .Include(t => t.Members)
                 .Include(t => t.Invites)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(t => t.Id == id);
 
         private async Task<TeamInvite?> LoadInviteAsync(int id) =>
@@ -1142,9 +1146,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         private async Task<Dictionary<string, AppUser>> LoadInvitedUsersAsync(List<TeamInvite> invites)
         {
+            // Invited players and the captains who sent the invites, in one
+            // query: the page names both.
             var ids = invites
                 .Where(i => i.InvitedUserId is not null)
                 .Select(i => i.InvitedUserId!)
+                .Concat(invites.Select(i => i.Team.CaptainUserId))
                 .Distinct()
                 .ToList();
 
@@ -1325,7 +1332,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .ToList()
         };
 
-        private static InviteDTO ToDTO(TeamInvite invite, Team team, string invitedUserName) => new InviteDTO
+        private static InviteDTO ToDTO(TeamInvite invite, Team team, string invitedUserName, string? captainUserName = null) => new InviteDTO
         {
             Id = invite.Id,
             TeamId = invite.TeamId,
@@ -1335,6 +1342,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             InvitedRiotId = invite.InvitedRiotId,
             InvitedEmail = invite.InvitedEmail,
             InvitedUserName = invitedUserName,
+            CaptainUserName = captainUserName,
             Status = invite.Status.ToString(),
             CreatedAt = invite.CreatedAt,
             ExpiresAt = invite.ExpiresAt,

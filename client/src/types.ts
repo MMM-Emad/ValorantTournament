@@ -186,6 +186,7 @@ export type Invite = {
   invitedRiotId: string | null
   invitedEmail: string | null
   invitedUserName: string
+  captainUserName: string | null
   status: 'Pending' | 'Accepted' | 'Declined' | 'Expired' | 'Cancelled'
   createdAt: string
   expiresAt: string

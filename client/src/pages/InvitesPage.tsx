@@ -8,7 +8,6 @@ import {
   acceptInvite,
   cancelInvite,
   declineInvite,
-  getTeam,
   listMyInvites,
   listMyTeams,
   listTeamInvites,
@@ -44,19 +43,12 @@ export default function InvitesPage() {
       )
       const captainOf = mine.filter((team) => team.captainUserId === user?.id)
 
-      // The invite payload does not carry the sender, so read it off the team captain.
-      const [invitingTeams, captainInvites] = await Promise.all([
-        Promise.all(pending.map((invite) => getTeam(invite.teamId).catch(() => null))),
-        Promise.all(captainOf.map((team) => listTeamInvites(team.id))),
-      ])
+      const captainInvites = await Promise.all(
+        captainOf.map((team) => listTeamInvites(team.id)),
+      )
 
       setIncoming(
-        pending.map((invite, index) => ({
-          invite,
-          captain:
-            invitingTeams[index]?.members.find((member) => member.role === 'Captain')?.userName ??
-            null,
-        })),
+        pending.map((invite) => ({ invite, captain: invite.captainUserName })),
       )
 
       setSent(

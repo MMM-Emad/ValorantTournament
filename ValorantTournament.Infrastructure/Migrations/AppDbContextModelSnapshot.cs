@@ -1348,9 +1348,13 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                             b1.Property<string>("Token")
                                 .IsRequired()
-                                .HasColumnType("nvarchar(max)");
+                                .HasMaxLength(64)
+                                .HasColumnType("nvarchar(64)");
 
                             b1.HasKey("AppUserId", "Id");
+
+                            b1.HasIndex("Token")
+                                .IsUnique();
 
                             b1.ToTable("RefreshTokenModel");
 

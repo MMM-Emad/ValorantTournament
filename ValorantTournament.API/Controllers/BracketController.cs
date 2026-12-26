@@ -53,7 +53,9 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(badRequest);
             }
 
-            var response = ApiResponse.Created("Bracket generated successfully");
+            // The DTO GenerateAsync already built: throwing it away made the
+            // client refetch the whole bracket it had just been handed.
+            var response = ApiResponse.Created(result, "Bracket generated successfully");
             return Ok(response);
         }
 

@@ -524,8 +524,7 @@ export default function TournamentDetailPage() {
                           onClick={async () => {
                             setBusy(true)
                             try {
-                              await generateBracket(tournament.id, false)
-                              const fresh = await getBracket(tournament.id)
+                              const fresh = await generateBracket(tournament.id, false)
                               setBracket(fresh.bracket)
                               toast.success('Bracket drawn.')
                             } catch (e) {
@@ -554,8 +553,7 @@ export default function TournamentDetailPage() {
                           if (!window.confirm('Redraw the whole bracket? This only works while no match has been played.')) return
                           setBusy(true)
                           try {
-                            await generateBracket(tournament.id, true)
-                            const fresh = await getBracket(tournament.id)
+                            const fresh = await generateBracket(tournament.id, true)
                             setBracket(fresh.bracket)
                             toast.success('Bracket redrawn.')
                           } catch (e) {

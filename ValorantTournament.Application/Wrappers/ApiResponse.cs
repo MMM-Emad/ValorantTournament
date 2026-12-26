@@ -19,6 +19,9 @@ namespace ValorantTournament.Application.Wrappers
         public static ApiResponse Created(string message = "")
             => new() { Succeeded = true, Message = message, StatusCode = HttpStatusCode.Created };
 
+        public static ApiResponse Created(object data, string message = "")
+            => new() { Succeeded = true, Data = data, Message = message, StatusCode = HttpStatusCode.Created };
+
         public static ApiResponse Updated(string message = "")
             => new() { Succeeded = true, Message = message, StatusCode = HttpStatusCode.OK };
 

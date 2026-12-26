@@ -31,6 +31,9 @@ export default function VetoPage() {
   const [reconnectNonce, setReconnectNonce] = useState(0)
   const [vetoForbidden, setVetoForbidden] = useState(false)
   const loadSeq = useRef(0)
+  // Which team this user captains cannot change mid-veto; resolving it on
+  // every load meant a listTeams call per veto step.
+  const myTeamFor = useRef<{ key: string; teamId: number | null } | null>(null)
 
   const load = useCallback(async (silent = false) => {
     const seq = ++loadSeq.current
@@ -41,10 +44,14 @@ export default function VetoPage() {
       setMatch(result.match)
 
       if (result.match && userId) {
-        const teams = await listTeams(result.match.tournamentId)
-        if (seq !== loadSeq.current) return
-        const mine = teams.find((t: Team) => t.captainUserId === userId)
-        setMyTeamId(mine?.id ?? null)
+        const key = `${result.match.tournamentId}:${userId}`
+        if (myTeamFor.current?.key !== key) {
+          const teams = await listTeams(result.match.tournamentId)
+          if (seq !== loadSeq.current) return
+          const mine = teams.find((t: Team) => t.captainUserId === userId)
+          myTeamFor.current = { key, teamId: mine?.id ?? null }
+        }
+        setMyTeamId(myTeamFor.current.teamId)
       }
 
       try {

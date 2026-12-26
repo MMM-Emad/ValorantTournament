@@ -20,6 +20,9 @@ namespace ValorantTournament.Application.DTOs.TeamDTOs
         public string? InvitedRiotId { get; set; }
         public string? InvitedEmail { get; set; }
         public string InvitedUserName { get; set; } = null!;
+        // Who sent it, so the invites page does not fetch every inviting
+        // team just to name its captain.
+        public string? CaptainUserName { get; set; }
         public string Status { get; set; } = null!;
         public DateTime CreatedAt { get; set; }
         public DateTime ExpiresAt { get; set; }

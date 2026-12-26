@@ -25,9 +25,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (string.IsNullOrWhiteSpace(userId))
                 return false;
 
-            var user = await _userManager.FindByIdAsync(userId);
-
-            return user is not null && await _userManager.IsInRoleAsync(user, "Admin");
+            // One join instead of FindById + IsInRole: this runs on every
+            // CanManage check, including ordinary players opening a bracket.
+            return await _context.UserRoles
+                .Join(_context.Roles, ur => ur.RoleId, r => r.Id, (ur, r) => new { ur.UserId, r.Name })
+                .AnyAsync(x => x.UserId == userId && x.Name == "Admin");
         }
 
         public async Task<bool> IsTournamentAdminAsync(int tournamentId, string? userId)

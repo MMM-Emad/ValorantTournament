@@ -18,6 +18,15 @@ namespace ValorantTournament.Infrastructure.Persistence
             b.HasIndex(x => x.NormalizedEmail).IsUnique();
             b.HasIndex(x => x.RiotId).IsUnique();
             b.HasIndex(x => x.DiscordId).IsUnique();
+
+            // Refresh/revoke look the cookie up by its SHA256 hash on every
+            // call; as nvarchar(max) with no index that was a full scan of
+            // every session ever issued. The hash is 64 hex characters.
+            b.OwnsMany(x => x.RefreshTokens, tokens =>
+            {
+                tokens.Property(t => t.Token).HasMaxLength(64);
+                tokens.HasIndex(t => t.Token).IsUnique();
+            });
         }
     }
 
