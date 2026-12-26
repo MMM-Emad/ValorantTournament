@@ -170,16 +170,23 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (!await CanAccessAsync(matchId, userId, isAdmin))
                 return "Only the two captains and the admin can post in this chat.";
 
+            // Nobody writes into an unpublished draft, admin included: one
+            // message there makes the bracket un-redrawable for good
+            // ("Redrawing would delete match chat"), and the draw is still
+            // the admin's to change until it is published.
+            var match = await _context.Matches
+                .AsNoTracking()
+                .Where(m => m.Id == matchId)
+                .Select(m => new { m.Status, Published = m.Tournament!.BracketPublishedAt != null })
+                .FirstOrDefaultAsync();
+
+            if (match is null || !match.Published)
+                return "The bracket is not published yet, so the chat is closed.";
+
             // Reading stays open, writing does not: the room is for talking
             // through the game, and it is read-only once the result is in.
             // A bye never opens at all.
-            var status = await _context.Matches
-                .AsNoTracking()
-                .Where(m => m.Id == matchId)
-                .Select(m => (MatchStatus?)m.Status)
-                .FirstOrDefaultAsync();
-
-            return status is MatchStatus.Done or MatchStatus.Forfeit or MatchStatus.Bye
+            return match.Status is MatchStatus.Done or MatchStatus.Forfeit or MatchStatus.Bye
                 ? "This match is over, so the room is read-only."
                 : null;
         }
