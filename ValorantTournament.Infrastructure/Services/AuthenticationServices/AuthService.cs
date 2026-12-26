@@ -445,7 +445,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 }
             }
 
-            var isValid = _OTPService.ValidateOtp(resetPasswordDto.Email, resetPasswordDto.OtpCode);
+            var isValid = _OTPService.ValidateOtp(resetPasswordDto.Email, resetPasswordDto.OtpCode.Trim());
             if (!isValid)
             {
                 response.Message = "Invalid or expired OTP.";
@@ -476,10 +476,11 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // A reset has to take the old sessions away with it. Otherwise a stolen refresh cookie
             // keeps minting access tokens for up to seven more days, which is exactly the window
             // the person resetting the password is trying to close.
-            // Removed, not revoked: a revoked row presented again reads as a stolen
-            // cookie, so an old device refreshing after the owner signs back in would
-            // take the new session down with it. A deleted row is simply unknown.
-            user.RefreshTokens.RemoveAll(t => t.IsActive);
+            // Removed, not revoked — all of them, revoked rows included: a
+            // revoked row presented again reads as a stolen cookie, so an
+            // old device refreshing after the owner signs back in would take
+            // the new session down with it. A deleted row is simply unknown.
+            user.RefreshTokens.Clear();
 
             // A reset changes the account like anything else, and the trail is what
             // settles a dispute later: without this row, the change most likely to be
