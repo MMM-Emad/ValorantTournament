@@ -114,6 +114,7 @@ export default function TeamPage() {
 
   function onJoin(event: React.FormEvent) {
     event.preventDefault()
+    if (busy) return
     const code = joinCode.trim()
     if (!code) {
       setError('Enter the join code your captain gave you.')
@@ -137,6 +138,7 @@ export default function TeamPage() {
   }
 
   async function run(action: () => Promise<unknown>, done: string) {
+    if (busy) return false
     setError('')
     setBusy(true)
     try {
@@ -154,6 +156,7 @@ export default function TeamPage() {
 
   async function onCreate(event: React.FormEvent) {
     event.preventDefault()
+    if (busy) return
     if (!tournamentId) {
       setError('Pick a tournament first.')
       return
@@ -595,7 +598,7 @@ export default function TeamPage() {
                 <Field
                   label="Join code"
                   required
-                  maxLength={12}
+                  maxLength={20}
                   placeholder="ABCD2345"
                   autoComplete="off"
                   spellCheck={false}

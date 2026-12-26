@@ -10,7 +10,14 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
     {
         private const string Endpoint = "https://api.brevo.com/v3/smtp/email";
 
-        private static readonly HttpClient HttpClient = new HttpClient
+        // One static client, but connections recycle every five minutes so
+        // a Brevo DNS change is picked up instead of pinning a dead address
+        // for the process lifetime.
+        private static readonly HttpClient HttpClient = new HttpClient(
+            new SocketsHttpHandler
+            {
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+            })
         {
             Timeout = TimeSpan.FromSeconds(30)
         };

@@ -70,12 +70,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (room is null)
                 return new MatchChatResponseDTO { IsSuccess = true, Message = "No messages yet." };
 
+            // Latest 200 only, back in chronological order: a long room
+            // used to ship its whole history on every open and reconnect.
+            // The client merges by message id, so a capped page is safe.
             var messages = await _context.MatchMessages
                 .AsNoTracking()
                 .Where(m => m.MatchRoomId == room.Id)
-                .OrderBy(m => m.SentAt)
-                .ThenBy(m => m.Id)
+                .OrderByDescending(m => m.SentAt)
+                .ThenByDescending(m => m.Id)
+                .Take(200)
                 .ToListAsync();
+            messages.Reverse();
 
             var names = await NamesAsync(messages.Select(m => m.SenderUserId).Distinct().ToList());
 

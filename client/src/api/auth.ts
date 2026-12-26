@@ -29,7 +29,7 @@ function toAuthError(error: unknown): AuthError {
       payload?.errors?.[0] ??
       payload?.message ??
       (error.code === 'ERR_NETWORK'
-        ? 'Cannot reach the API. Check the connection and try again.'
+        ? 'Could not reach the server. Check your connection and try again.'
         : error.message)
     return new AuthError(message, status)
   }

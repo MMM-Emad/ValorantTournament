@@ -119,6 +119,7 @@ namespace ValorantTournament.API.Controllers
         // A main admin or this team's tournament admin. Same scope helper the delete
         // endpoint uses, and the service re-checks the finished lock.
         [Authorize]
+        [RequireTournamentAdmin(TournamentScope.Team)]
         [HttpPut("{id:int}/name")]
         public async Task<IActionResult> Rename(int id, [FromBody] UpdateTeamDTO updateTeamDTO)
         {

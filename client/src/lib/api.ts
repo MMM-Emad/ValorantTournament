@@ -200,7 +200,7 @@ export function errorMessage(error: unknown): string {
     const payload = error.response?.data as { errors?: string[]; message?: string } | undefined
     if (payload?.errors?.length) return payload.errors.join(' / ')
     if (payload?.message) return payload.message
-    if (error.code === 'ERR_NETWORK') return 'Cannot reach the API. Is it running?'
+    if (error.code === 'ERR_NETWORK') return 'Could not reach the server. Check your connection and try again.'
     return error.message
   }
   // ApiError from the api modules already carries the server's message.

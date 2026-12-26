@@ -319,6 +319,7 @@ export default function ProfilePage() {
                 // address starts the flow again.
                 setCodeSent(false)
                 setEmailCode('')
+                setEmailNotice('')
               }}
             />
             {!codeSent && (

@@ -88,6 +88,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        [RequireTournamentAdmin(TournamentScope.Match)]
         [HttpPost("{matchId:int}/reset")]
         public async Task<IActionResult> Reset(int matchId)
         {

@@ -27,8 +27,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Include(m => m.Tournament)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
 
+            // Permission before existence: a stranger probing match ids got
+            // 404 for "no such match / veto not started" and 403 for a live
+            // veto, which maps out which matches exist and where their veto
+            // stands. Captains and admins still get the 404s below (the
+            // client shows "start the veto" off the not-started one).
             if (match is null)
-                return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
+                return new VetoResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = isAdmin
+                        ? "Match not found."
+                        : "Only the two captains and the admin can open the veto."
+                };
+
+            if (!await CanViewAsync(match, userId, isAdmin))
+                return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can open the veto." };
 
             if (!isAdmin)
             {
@@ -44,9 +58,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (session is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "The veto has not started yet." };
-
-            if (!await CanViewAsync(match, userId, isAdmin))
-                return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can open the veto." };
 
             return new VetoResponseDTO
             {

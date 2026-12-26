@@ -201,6 +201,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             await _context.SaveChangesAsync();
 
+            // The list endpoint fills AddedByName; the add response left it
+            // empty, so the row the UI just inserted showed no adder until
+            // the next refetch.
+            var addedBy = await _userManager.FindByIdAsync(addedByUserId);
+
             return new TournamentAdminResponseDTO
             {
                 IsSuccess = true,
@@ -211,6 +216,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     UserName = user.UserName ?? "Unknown",
                     Email = user.Email ?? string.Empty,
                     AddedByUserId = addedByUserId,
+                    AddedByName = addedBy?.UserName ?? "Unknown",
                     AddedAt = row.AddedAt
                 }
             };

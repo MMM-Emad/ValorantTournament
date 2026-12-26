@@ -76,7 +76,15 @@ namespace ValorantTournament.API
                      options.JsonSerializerOptions.Converters.Add(new UtcDateTimeConverter());
                      options.JsonSerializerOptions.Converters.Add(new NullableUtcDateTimeConverter());
                  });
-            builder.Services.AddSignalR();
+            // Same UTC converters as the controllers: hub payloads carry
+            // DateTimes too (chat SentAt), and the default protocol would
+            // write them without the Z the client reads as UTC.
+            builder.Services.AddSignalR()
+                .AddJsonProtocol(options =>
+                {
+                    options.PayloadSerializerOptions.Converters.Add(new UtcDateTimeConverter());
+                    options.PayloadSerializerOptions.Converters.Add(new NullableUtcDateTimeConverter());
+                });
 
             // Global per-IP limiter plus the named policies the controllers opt into.
             builder.Services.AddApiRateLimiting();
@@ -122,6 +130,11 @@ namespace ValorantTournament.API
 
             if (!app.Environment.IsDevelopment())
             {
+                // HSTS first, then the redirect: browsers that have seen the
+                // header never make the plain-HTTP request at all. Behind
+                // the proxy the forwarded proto is what marks a request
+                // HTTPS, so the header rides the real HTTPS responses.
+                app.UseHsts();
                 app.UseHttpsRedirection();
             }
 

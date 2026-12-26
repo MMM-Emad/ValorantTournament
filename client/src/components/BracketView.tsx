@@ -41,11 +41,13 @@ function Side({
   score,
   winner,
   played,
+  placeholder = 'TBD',
 }: {
   name: string | null
   score: number
   winner: boolean
   played: boolean
+  placeholder?: string
 }) {
   return (
     <div
@@ -55,7 +57,7 @@ function Side({
         name ? (winner ? 'text-val-white' : 'text-val-muted') : 'text-val-muted/50',
       ].join(' ')}
     >
-      <span className="truncate">{name ?? 'TBD'}</span>
+      <span className="truncate">{name ?? placeholder}</span>
       <span className={`tabular ${winner ? 'text-val-white' : 'text-val-muted'}`}>
         {played ? score : '-'}
       </span>
@@ -94,12 +96,14 @@ function MatchCard({ match, connector }: { match: Match; connector: boolean }) {
           score={match.teamAScore}
           winner={played && match.winnerTeamId === match.teamAId}
           played={played || match.teamAScore > 0 || match.teamBScore > 0}
+          placeholder={match.status === 'Bye' ? 'BYE' : 'TBD'}
         />
         <Side
           name={match.teamBName}
           score={match.teamBScore}
           winner={played && match.winnerTeamId === match.teamBId}
           played={played || match.teamAScore > 0 || match.teamBScore > 0}
+          placeholder={match.status === 'Bye' ? 'BYE' : 'TBD'}
         />
       </div>
 

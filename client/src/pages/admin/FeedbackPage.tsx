@@ -50,7 +50,7 @@ export default function FeedbackPage() {
         <div className="mt-8">
           <EmptyState
             title="No feedback yet"
-            hint="Everything sent from the contact page lands here, newest first."
+            hint="Everything sent from the feedback page lands here, newest first."
           />
         </div>
       )}
@@ -69,7 +69,14 @@ export default function FeedbackPage() {
 
             {item.email ? (
               <a
-                href={'mailto:' + item.email}
+                href={
+                  'mailto:' +
+                  item.email +
+                  '?subject=' +
+                  encodeURIComponent('Re: your Clutched feedback') +
+                  '&body=' +
+                  encodeURIComponent('\n\n---\nYour message:\n' + item.message)
+                }
                 className="mt-3 inline-block text-[13px] text-val-red hover:underline"
               >
                 {item.email}

@@ -137,11 +137,26 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if ((createTournamentDTO.Rules?.Trim().Length ?? 0) > MaxRulesLength)
                 return new TournamentResponseDTO { Message = "The rules are too long!" };
 
+            // A missing date binds as default(DateTime) (year 1): with only
+            // the close set, close > open passed and the tournament was
+            // stored as open since year 1.
+            if (createTournamentDTO.RegistrationOpenAt == default
+                || createTournamentDTO.RegistrationCloseAt == default)
+                return new TournamentResponseDTO { Message = "Set the registration open and close dates!" };
+
             if (createTournamentDTO.RegistrationCloseAt <= createTournamentDTO.RegistrationOpenAt)
                 return new TournamentResponseDTO { Message = "Registration has to close after it opens!" };
 
             if (await _context.Tournaments.AnyAsync(t => t.Slug == slug))
-                return new TournamentResponseDTO { Message = "A tournament with this name already exists!" };
+                return new TournamentResponseDTO
+                {
+                    // Name the thing that actually collided: a custom slug
+                    // can clash with a different tournament's name-derived
+                    // slug, and "this name" sent the admin renaming in vain.
+                    Message = slugSupplied
+                        ? "A tournament with this slug already exists!"
+                        : "A tournament with this name already exists!"
+                };
 
             var tournament = new Tournament
             {
@@ -192,6 +207,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (tournament.Status == TournamentStatus.Finished)
                 return new TournamentResponseDTO { Message = "This tournament is finished and can no longer be edited!" };
+
+            if (updateTournamentDTO.RegistrationOpenAt == default
+                || updateTournamentDTO.RegistrationCloseAt == default)
+                return new TournamentResponseDTO { Message = "Set the registration open and close dates!" };
 
             if (updateTournamentDTO.RegistrationCloseAt <= updateTournamentDTO.RegistrationOpenAt)
                 return new TournamentResponseDTO { Message = "Registration has to close after it opens!" };

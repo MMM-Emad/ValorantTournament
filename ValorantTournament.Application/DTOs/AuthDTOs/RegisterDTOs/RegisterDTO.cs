@@ -22,6 +22,7 @@ namespace ValorantTournament.Application.DTOs.AuthDTOs.RegisterDTOs
         public string Email { get; set; }
 
         [Required]
+        [MaxLength(128)]
         public string Password { get; set; }
     }
 }

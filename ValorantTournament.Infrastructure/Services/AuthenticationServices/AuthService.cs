@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Options;
@@ -29,8 +30,17 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         private readonly AppDbContext _context;
         private readonly JWT _jwt;
         private readonly IOTPService _OTPService;
-        private readonly IEmailService _emailService;
+        private readonly IServiceScopeFactory _scopeFactory;
         private readonly ILogger<AuthService> _logger;
+
+        // A real Identity v3 hash (PBKDF2-HMAC-SHA512, 100k iterations, the
+        // hasher's defaults) of a throwaway password. Login verifies against
+        // it when the email is unknown, so "no such account" costs the same
+        // PBKDF2 work as a wrong password instead of answering instantly and
+        // telling a stranger which emails are registered.
+        private const string DummyPasswordHash =
+            "AQAAAAIAAYagAAAAEAABAgMEBQYHCAkKCwwNDg+Q+IxL6DCwre/DRgboD/P1KL9x39p/ar3vaptYGYQzMQ==";
+        private static readonly AppUser DummyUser = new();
 
         // Progressive-delay state per (account, client IP) pair. It used to be one
         // gate per account with the delay served inside it, which handed anyone who
@@ -68,14 +78,14 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     $"Could not {action}: " + string.Join(", ", result.Errors.Select(e => e.Description)));
         }
 
-        public AuthService(UserManager<AppUser> userManager, RoleManager<IdentityRole> roleManager, AppDbContext context, IOptions<JWT> jwt, IOTPService oTPService, IEmailService emailService, ILogger<AuthService> logger)
+        public AuthService(UserManager<AppUser> userManager, RoleManager<IdentityRole> roleManager, AppDbContext context, IOptions<JWT> jwt, IOTPService oTPService, IServiceScopeFactory scopeFactory, ILogger<AuthService> logger)
         {
             _roleManager = roleManager;
             _userManager = userManager;
             _context = context;
             _jwt = jwt.Value;
             _OTPService = oTPService;
-            _emailService = emailService;
+            _scopeFactory = scopeFactory;
             _logger = logger;
         }
 
@@ -177,7 +187,14 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             var user = await _userManager.FindByEmailAsync(loginDto.Email.Trim());
 
             if (user is null)
+            {
+                // Same PBKDF2 cost as a wrong password (see DummyPasswordHash);
+                // no attempt state is created for an address that has no
+                // account, so spraying unknown emails grows nothing.
+                _userManager.PasswordHasher.VerifyHashedPassword(
+                    DummyUser, DummyPasswordHash, loginDto.Password);
                 throw new UnauthorizedException("Email or Password is incorrect!");
+            }
 
             // No account lockout: anyone who knows an email could lock its owner out
             // for fifteen minutes with five guesses, timed for a veto or a match.
@@ -404,21 +421,30 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 return response;
             }
 
-            try
+            // The send happens off the request: awaiting Brevo here made an
+            // existing address answer seconds slower than an unknown one,
+            // which is the same existence oracle the vague message exists to
+            // close (and a broken sender must not turn it into a 400 vs 200
+            // either). A fresh scope, because this request's scoped services
+            // are disposed when the response goes out. The OTP budget and
+            // the release-on-failure still apply, just in the background;
+            // a process shutdown mid-send can drop one code, and the player
+            // asks again after the cooldown the release restores.
+            var email = user.Email;
+            _ = Task.Run(async () =>
             {
-                await SendPasswordResetOtpAsync(user.Email);
-            }
-            catch (Exception ex)
-            {
-                // The caller gets the same vague answer as everywhere else. Provider internals are
-                // not theirs to see, and a broken sender must not tell a stranger that this address
-                // exists: an existing account would answer 400 while an unknown one answers 200.
-                _logger.LogError(ex, "Sending the password reset code to {Email} failed.", user.Email);
-
-                response.Message = "If an account with that email exists, a password reset code has been sent.";
-                response.IsSuccess = true;
-                return response;
-            }
+                try
+                {
+                    using var scope = _scopeFactory.CreateScope();
+                    var otpService = scope.ServiceProvider.GetRequiredService<IOTPService>();
+                    var emailService = scope.ServiceProvider.GetRequiredService<IEmailService>();
+                    await SendPasswordResetOtpAsync(email, otpService, emailService);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Sending the password reset code to {Email} failed.", email);
+                }
+            });
 
             response.Message = "If an account with that email exists, a password reset code has been sent.";
             response.IsSuccess = true;
@@ -764,23 +790,24 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         private static void PruneExpiredTokens(AppUser user) =>
             user.RefreshTokens?.RemoveAll(t => t.IsExpired);
 
-        private async Task SendPasswordResetOtpAsync(string email)
+        private static async Task SendPasswordResetOtpAsync(
+            string email, IOTPService otpService, IEmailService emailService)
         {
             // On cooldown or over the hourly budget nothing is sent and the
             // caller still answers with the same vague success: the code
             // already in the inbox stays valid, and the response must not
             // reveal whether the address exists or was mailed recently.
-            if (!_OTPService.TryGenerateAndStoreOtp(email, out var otp))
+            if (!otpService.TryGenerateAndStoreOtp(email, out var otp))
                 return;
 
             var (subject, htmlBody) = EmailTemplates.PasswordResetOtp(otp);
             try
             {
-                await _emailService.SendEmailAsync(email, subject, htmlBody);
+                await emailService.SendEmailAsync(email, subject, htmlBody);
             }
             catch
             {
-                _OTPService.ReleaseOtp(email);
+                otpService.ReleaseOtp(email);
                 throw;
             }
         }

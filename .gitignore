@@ -364,3 +364,10 @@ FodyWeavers.xsd
 .backup-*/
 
 setup-frontend.ps1
+
+# Local secrets, environment overrides and database backups: none of these
+# belong in the repo (production values live in host settings / env vars).
+appsettings.Production.json
+.env.*
+*.bak
+*.bacpac

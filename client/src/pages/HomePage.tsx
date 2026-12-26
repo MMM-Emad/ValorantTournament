@@ -1,7 +1,7 @@
 ﻿import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import TournamentCard, { formatDate, formatOf } from '../components/TournamentCard'
-import { Button, Chip, SectionTitle, Skeleton, SkeletonRegion, Stat, TournamentCardSkeleton } from '../components/ui'
+import { Button, Chip, EmptyState, SectionTitle, Skeleton, SkeletonRegion, Stat, TournamentCardSkeleton } from '../components/ui'
 import { useSession } from '../lib/session'
 import { listTournaments } from '../api/tournaments'
 import { errorMessage } from '../lib/api'
@@ -96,8 +96,8 @@ export default function HomePage() {
                   Browse tournaments
                 </Button>
                 {signedIn ? (
-                  <Button to="/tournaments" size="lg" variant="ghost">
-                    Register a team
+                  <Button to="/team" size="lg" variant="ghost">
+                    My team
                   </Button>
                 ) : (
                   <Button to="/register" size="lg" variant="ghost">
@@ -209,6 +209,13 @@ export default function HomePage() {
           <p className="mt-8 text-sm text-val-muted">
             Could not load tournaments. {loadError}
           </p>
+        ) : shortlist.length === 0 ? (
+          <div className="mt-8">
+            <EmptyState
+              title="No tournaments yet"
+              hint="Nothing is on the board right now. The next one shows up here as soon as it is announced."
+            />
+          </div>
         ) : (
           <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {shortlist.map((t) => (
@@ -244,7 +251,7 @@ export default function HomePage() {
               Ready to <span className="text-val-red">queue up?</span>
             </h2>
             <p className="mx-auto mt-4 max-w-md text-sm text-val-muted">
-              Registration takes two minutes. You only need five players and a Discord.
+              Registration takes two minutes with your email and password. You only need five players.
             </p>
             <div className="mt-8 flex justify-center">
               <Button to="/tournaments" size="lg">

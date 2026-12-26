@@ -223,7 +223,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Team updated successfully",
-                Team = ToDTO(team, users)
+                Team = ToDTO(team, users, userId)
             };
         }
 
@@ -277,7 +277,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Team name updated",
-                Team = ToDTO(team, users)
+                Team = ToDTO(team, users, viewerRunsTournament: true)
             };
         }
 
@@ -703,7 +703,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "You left the team",
-                Team = ToDTO(team, users)
+                Team = ToDTO(team, users, userId)
             };
         }
 
@@ -751,7 +751,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Withdrawal requested. The admin has to approve it.",
-                Team = ToDTO(team, users)
+                Team = ToDTO(team, users, userId)
             };
         }
 
@@ -841,7 +841,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     ? verb + " The team is out and its open matches are forfeits."
                     : verb + " The team is out; redraw the bracket without it, " +
                       "or publish and its matches become forfeits.",
-                Team = ToDTO(team, users)
+                Team = ToDTO(team, users, adminUserId, viewerRunsTournament: true)
             };
         }
 
@@ -890,7 +890,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Captaincy handed over. A new join code was generated.",
-                Team = ToDTO(team, users, dto.NewCaptainUserId)
+                Team = ToDTO(team, users, actorUserId, viewerRunsTournament: canManage)
             };
         }
 
@@ -924,7 +924,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 Message = team.Status == TeamStatus.Registered
                     ? "Withdrawal rejected. The team stays in."
                     : "Withdrawal rejected, but the roster is below five, so the team is incomplete.",
-                Team = ToDTO(team, users)
+                Team = ToDTO(team, users, adminUserId, viewerRunsTournament: true)
             };
         }
 
@@ -938,6 +938,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var team = await _context.Teams
                 .Include(t => t.Tournament)
                 .Include(t => t.Members)
+                .Include(t => t.Invites)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(t => t.JoinCode == code);
 
             if (team is null)

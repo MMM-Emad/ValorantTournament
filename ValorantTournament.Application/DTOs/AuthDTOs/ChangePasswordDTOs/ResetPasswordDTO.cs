@@ -11,6 +11,7 @@ namespace ValorantTournament.Application.DTOs.AuthDTOs.ChangePasswordDTOs
         [Required]
         public required string OtpCode { get; set; }
         [Required]
+        [MaxLength(128)]
         public required string NewPassword { get; set; }
     }
 }

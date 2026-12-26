@@ -4,6 +4,17 @@ Running the deployed site: health checks, backups, restore, error tracking,
 required configuration, and the deploy checklist. This is deliberately short;
 it covers only what an operator needs, not how the code works.
 
+> **⚠ Run exactly ONE API instance.** OTP codes and their send budgets
+> (`OTPService`, in-memory cache), the feedback rate limiter
+> (`FeedbackRateLimiter`), the progressive login delay and refresh gates
+> (`AuthService`), the per-IP rate-limit partitions and the SignalR groups
+> (no backplane) all live in process memory. A second instance breaks them
+> silently: a reset code issued by instance A is unknown to instance B,
+> login guessing splits its delay across instances, and chat/veto pushes
+> only reach clients connected to the instance that sent them. Do not
+> scale out (no multiple App Service instances / replicas) until those
+> move to shared storage (database/Redis) and SignalR gets a backplane.
+
 ## Health endpoint and uptime monitoring
 
 `GET /health` on the API, no authentication:
@@ -168,7 +179,7 @@ variables, `:` becomes `__` (e.g. `JWT__Key`, `Cors__AllowedOrigins__0`).
 | `CloudinarySettings:CloudName` | Image uploads (match screenshots) |
 | `CloudinarySettings:ApiKey` | Cloudinary API key |
 | `CloudinarySettings:ApiSecret` | Cloudinary API secret |
-| `ResendSettings:ApiKey` | Bound in DI but currently unused — Brevo is the registered email service. Not required |
+| `AllowedHosts` | Host names the API answers for (e.g. `api.example.com`). `appsettings.json` ships `*`; set the real API host in production settings so a spoofed `Host` header is rejected |
 | `ASPNETCORE_ENVIRONMENT` | `Production` when deployed (enables HTTPS redirect, disables Swagger) |
 
 The API refuses to start if the `JWT:*` keys are missing or the duration is
@@ -181,8 +192,10 @@ not positive, and names the missing keys in the startup error.
    `dotnet ef database update --project ValorantTournament.Infrastructure --startup-project ValorantTournament.API`
    (with the production connection string in the environment).
 3. Set/verify the configuration above on the host, especially
-   `Cors:AllowedOrigins` (the real client origin) and
-   `ASPNETCORE_ENVIRONMENT=Production`.
+   `Cors:AllowedOrigins` (the real client origin),
+   `ASPNETCORE_ENVIRONMENT=Production`, and `AllowedHosts` to the real API
+   host name (the repo default is `*`, which accepts any `Host` header).
+   Confirm the host runs a single API instance (see the warning at the top).
 4. HTTPS: the API redirects HTTP→HTTPS outside Development and trusts
    `X-Forwarded-For`/`X-Forwarded-Proto` from the proxy (Cloudflare / App
    Service front end). That trust is only safe while the API cannot be called

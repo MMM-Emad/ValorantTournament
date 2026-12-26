@@ -59,6 +59,15 @@ namespace ValorantTournament.API.Controllers
 
             if (!result.IsSuccess)
             {
+                // Not being one of the two captains (or the admin) is a
+                // permission answer, not a malformed message: 403, like the
+                // GET above. Closed/read-only/empty stay 400.
+                if (result.Message == "Only the two captains and the admin can post in this chat.")
+                {
+                    var forbidden = ApiResponse.Forbidden(new List<string> { result.Message });
+                    return StatusCode(StatusCodes.Status403Forbidden, forbidden);
+                }
+
                 var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
                 return BadRequest(badRequest);
             }

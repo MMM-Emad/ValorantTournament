@@ -22,6 +22,7 @@ export default function LoginPage() {
 
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault()
+    if (busy) return
     setError('')
     setBusy(true)
     try {

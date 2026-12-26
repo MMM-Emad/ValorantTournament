@@ -14,6 +14,7 @@ export default function FeedbackForm() {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (sending) return
     const body = message.trim()
 
     if (body.length < 5) {
@@ -77,12 +78,12 @@ export default function FeedbackForm() {
       {/* Honeypot: hidden from people, so anything in it came from a bot. */}
       <div className="hidden" aria-hidden="true">
         <label>
-          <span>Website</span>
+          <span>Leave this field empty</span>
           <input
             type="text"
-            name="website"
+            name="clutched_hp_field"
             tabIndex={-1}
-            autoComplete="off"
+            autoComplete="new-password"
             value={website}
             onChange={(e) => setWebsite(e.target.value)}
           />

@@ -42,9 +42,11 @@ namespace ValorantTournament.Application.DTOs.ProfileDTOs
     public class ChangeProfilePasswordDTO
     {
         [Required]
+        [MaxLength(128)]
         public string CurrentPassword { get; set; } = null!;
 
         [Required]
+        [MaxLength(128)]
         public string NewPassword { get; set; } = null!;
     }
 
@@ -58,6 +60,7 @@ namespace ValorantTournament.Application.DTOs.ProfileDTOs
         // Changing the email is changing who can reset the password, so an open
         // session alone must not be enough to start it.
         [Required]
+        [MaxLength(128)]
         public string CurrentPassword { get; set; } = null!;
     }
 

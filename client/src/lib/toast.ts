@@ -17,7 +17,7 @@ const DISMISS_MS = 4000
 let current: ToastItem[] = []
 let nextId = 1
 const listeners = new Set<() => void>()
-const timers = new Map<number, { handle: number; startedAt: number; remaining: number }>()
+const timers = new Map<number, { handle: number; startedAt: number; remaining: number; paused: boolean }>()
 
 function emit() {
   for (const listener of listeners) listener()
@@ -31,8 +31,10 @@ function subscribe(listener: () => void) {
 }
 
 function schedule(id: number, ms: number) {
+  const existing = timers.get(id)
+  if (existing) window.clearTimeout(existing.handle)
   const handle = window.setTimeout(() => dismissToast(id), ms)
-  timers.set(id, { handle, startedAt: Date.now(), remaining: ms })
+  timers.set(id, { handle, startedAt: Date.now(), remaining: ms, paused: false })
 }
 
 export function dismissToast(id: number) {
@@ -49,14 +51,18 @@ export function dismissToast(id: number) {
 // Hovering a toast holds it on screen; leaving resumes whatever time was left.
 export function pauseToast(id: number) {
   const timer = timers.get(id)
-  if (!timer) return
+  if (!timer || timer.paused) return
+  // A tap on touch screens fires mouseenter with no matching mouseleave,
+  // which would hold the toast on screen for good; only real hover pauses.
+  if (!window.matchMedia('(hover: hover)').matches) return
   window.clearTimeout(timer.handle)
   timer.remaining = Math.max(0, timer.remaining - (Date.now() - timer.startedAt))
+  timer.paused = true
 }
 
 export function resumeToast(id: number) {
   const timer = timers.get(id)
-  if (!timer) return
+  if (!timer || !timer.paused) return
   schedule(id, timer.remaining)
 }
 

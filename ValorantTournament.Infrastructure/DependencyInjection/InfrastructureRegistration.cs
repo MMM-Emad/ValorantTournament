@@ -98,7 +98,6 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
             }
 
             services.Configure<JWT>(configuration.GetSection("JWT"));
-            services.Configure<ResendSettings>(configuration.GetSection("ResendSettings"));
             services.Configure<CloudinarySettings>(configuration.GetSection("CloudinarySettings"));
             services.Configure<BrevoSettings>(configuration.GetSection("BrevoSettings"));
 
@@ -189,7 +188,6 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
 
             services.AddScoped<IAuthService, AuthService>();
             services.AddScoped<IProfileService, ProfileService>();
-            //services.AddScoped<IEmailService, EmailService>();
             services.AddScoped<IEmailService, BrevoEmailService>();
             services.AddScoped<IOTPService, OTPService>();
             // Singleton: the service holds one Cloudinary client (and its

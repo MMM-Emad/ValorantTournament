@@ -27,6 +27,7 @@ export default function RegisterPage() {
 
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault()
+    if (busy) return
     setError('')
 
     if (!isValidRiotId(form.riotId)) {
