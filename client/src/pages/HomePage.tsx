@@ -133,17 +133,17 @@ export default function HomePage() {
                 ) : (
                   <>
                     <h2 className="mt-4 text-3xl">{featured?.name ?? (loadError ? 'Could not load tournaments' : 'No tournament yet')}</h2>
-                    <p className="mt-1 text-xs uppercase tracking-[0.18em] text-val-muted">
+                    <p className="mt-1 text-xs uppercase tracking-[0.08em] text-val-muted">
                       {featured ? formatOf(featured) : loadError}
                     </p>
 
                     <div className="mt-6 flex items-center justify-between border-t border-line-soft pt-5">
                       <div>
-                        <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Teams</p>
+                        <p className="text-xs uppercase tracking-[0.08em] text-val-muted">Teams</p>
                         <p className="font-display text-2xl tabular">{featured?.teamCount ?? 0}</p>
                       </div>
                       <div>
-                        <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Closes</p>
+                        <p className="text-xs uppercase tracking-[0.08em] text-val-muted">Closes</p>
                         <p className="font-display text-2xl tabular">
                           {formatDate(featured?.registrationCloseAt)}
                         </p>
@@ -191,7 +191,7 @@ export default function HomePage() {
           action={
             <Link
               to="/tournaments"
-              className="font-display text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
+              className="text-xs uppercase tracking-[0.08em] text-val-muted transition-colors hover:text-val-red"
             >
               All tournaments
               <span className="ml-2 inline-block h-2 w-2 -translate-y-px rotate-45 border-t border-r border-current" aria-hidden />

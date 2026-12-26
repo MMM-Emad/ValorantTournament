@@ -38,13 +38,13 @@ export default class ErrorBoundary extends Component<Props, State> {
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="cut-btn bg-val-red px-6 py-3 font-display text-sm font-bold uppercase tracking-[0.14em] text-white transition-colors hover:bg-val-red-dark"
+              className="cut-btn bg-val-red px-6 py-3 text-sm font-semibold uppercase tracking-[0.08em] text-white transition-colors hover:bg-val-red-dark"
             >
               Reload
             </button>
             <a
               href="/"
-              className="cut-btn border border-line px-6 py-3 font-display text-sm font-bold uppercase tracking-[0.14em] text-val-white transition-colors hover:border-val-red/60 hover:text-val-red-bright"
+              className="cut-btn border border-line px-6 py-3 text-sm font-semibold uppercase tracking-[0.08em] text-val-white transition-colors hover:border-val-red/60 hover:text-val-red-bright"
             >
               Go home
             </a>

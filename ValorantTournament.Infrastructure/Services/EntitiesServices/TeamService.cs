@@ -1140,7 +1140,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .ThenInclude(t => t.Members)
                 .FirstOrDefaultAsync(i => i.Id == id);
 
-        private async Task<Dictionary<string, AppUser>> LoadUsersAsync(List<Team> teams)
+        private async Task<Dictionary<string, UserCard>> LoadUsersAsync(List<Team> teams)
         {
             var ids = teams
                 .SelectMany(t => t.Members)
@@ -1149,15 +1149,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .ToList();
 
             if (ids.Count == 0)
-                return new Dictionary<string, AppUser>();
+                return new Dictionary<string, UserCard>();
 
-            return await _context.Users
-                .AsNoTracking()
-                .Where(u => ids.Contains(u.Id))
-                .ToDictionaryAsync(u => u.Id);
+            return await LoadUserCardsAsync(ids);
         }
 
-        private async Task<Dictionary<string, AppUser>> LoadInvitedUsersAsync(List<TeamInvite> invites)
+        private async Task<Dictionary<string, UserCard>> LoadInvitedUsersAsync(List<TeamInvite> invites)
         {
             // Invited players and the captains who sent the invites, in one
             // query: the page names both.
@@ -1169,15 +1166,27 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .ToList();
 
             if (ids.Count == 0)
-                return new Dictionary<string, AppUser>();
+                return new Dictionary<string, UserCard>();
 
-            return await _context.Users
-                .AsNoTracking()
-                .Where(u => ids.Contains(u.Id))
-                .ToDictionaryAsync(u => u.Id);
+            return await LoadUserCardsAsync(ids);
         }
 
-        private static string NameOf(Dictionary<string, AppUser> users, string? userId)
+        // Only the fields a team/invite DTO shows. Loading whole AppUser
+        // entities also drags the owned RefreshTokens collection (and every
+        // Identity column) into memory for a page that needs four fields.
+        private async Task<Dictionary<string, UserCard>> LoadUserCardsAsync(List<string> ids)
+        {
+            var cards = await _context.Users
+                .AsNoTracking()
+                .Where(u => ids.Contains(u.Id))
+                .Select(u => new UserCard(u.Id, u.UserName, u.RiotId, u.DiscordId))
+                .ToListAsync();
+            return cards.ToDictionary(c => c.Id);
+        }
+
+        private sealed record UserCard(string Id, string? UserName, string? RiotId, string? DiscordId);
+
+        private static string NameOf(Dictionary<string, UserCard> users, string? userId)
         {
             if (userId is null || !users.TryGetValue(userId, out var user))
                 return string.Empty;
@@ -1296,7 +1305,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         // The join code only ever reaches the captain: every other caller passes no
         // viewer, so the public team list and the match pages stay code free.
-        private static TeamDTO ToDTO(Team team, Dictionary<string, AppUser> users, string? viewerUserId = null, bool viewerRunsTournament = false) => new TeamDTO
+        private static TeamDTO ToDTO(Team team, Dictionary<string, UserCard> users, string? viewerUserId = null, bool viewerRunsTournament = false) => new TeamDTO
         {
             Id = team.Id,
             TournamentId = team.TournamentId,

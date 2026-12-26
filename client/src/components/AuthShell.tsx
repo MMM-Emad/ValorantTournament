@@ -61,7 +61,7 @@ export function Alert({ tone = 'error', children }: { tone?: 'error' | 'success'
 }
 
 export function FieldHint({ children }: { children: ReactNode }) {
-  return <p className="mt-1.5 text-[12px] leading-relaxed text-val-muted">{children}</p>
+  return <p className="mt-1.5 text-xs leading-relaxed text-val-muted">{children}</p>
 }
 
 export function PasswordRules({ value }: { value: string }) {
@@ -73,7 +73,7 @@ export function PasswordRules({ value }: { value: string }) {
   ]
   if (!value) return null
   return (
-    <ul className="mt-2 grid grid-cols-2 gap-1 text-[12px] text-val-muted">
+    <ul className="mt-2 grid grid-cols-2 gap-1 text-xs text-val-muted">
       {rules.map((rule) => (
         <li key={rule.label} className={rule.ok ? 'text-emerald-300' : ''}>
           {rule.ok ? 'ok' : '--'} {rule.label}

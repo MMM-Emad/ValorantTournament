@@ -50,7 +50,7 @@ export default function TournamentsPage() {
                 key={f.key}
                 onClick={() => setFilter(f.key)}
                 className={[
-                  'cut-tr px-4 py-2 font-display text-xs uppercase tracking-[0.18em] transition-colors',
+                  'cut-tr px-4 py-2 text-xs uppercase tracking-[0.08em] transition-colors',
                   active
                     ? 'bg-val-red text-ink-deep'
                     : 'border border-line text-val-muted hover:border-val-red hover:text-val-red',
@@ -81,7 +81,7 @@ export default function TournamentsPage() {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search tournaments"
             aria-label="Search tournaments by name"
-            className="h-[42px] w-full border border-line bg-ink-deep/70 pl-10 pr-10 text-[14px] font-medium text-val-white shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] outline-none transition-all duration-200 placeholder:text-val-muted/45 hover:border-val-muted/40 focus:border-val-red focus:bg-ink-2 focus:shadow-[inset_2px_0_0_0_var(--color-val-red),0_0_0_3px_rgba(255,70,85,0.14)] [&::-webkit-search-cancel-button]:hidden"
+            className="h-[42px] w-full border border-line bg-ink-deep/70 pl-10 pr-10 text-sm font-medium text-val-white shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] outline-none transition-all duration-200 placeholder:text-val-muted/45 hover:border-val-muted/40 focus:border-val-red focus:bg-ink-2 focus:shadow-[inset_2px_0_0_0_var(--color-val-red),0_0_0_3px_rgba(255,70,85,0.14)] [&::-webkit-search-cancel-button]:hidden"
           />
           {query !== '' && (
             <button
@@ -107,7 +107,7 @@ export default function TournamentsPage() {
       </div>
 
       {!loading && !error && search !== '' && list.length > 0 && (
-        <p className="mt-5 text-[12px] uppercase tracking-[0.2em] text-val-muted">
+        <p className="mt-5 text-xs uppercase tracking-[0.08em] text-val-muted">
           {list.length} {list.length === 1 ? 'tournament matches' : 'tournaments match'}{' '}
           <span className="text-val-white">&ldquo;{query.trim()}&rdquo;</span>
         </p>

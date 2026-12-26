@@ -314,7 +314,7 @@ export default function TournamentDetailPage() {
         <div className="relative mx-auto max-w-6xl px-5 py-14">
           <Link
             to="/tournaments"
-            className="text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
+            className="text-xs uppercase tracking-[0.08em] text-val-muted transition-colors hover:text-val-red"
           >
             <span className="mr-2 inline-block h-2 w-2 -translate-y-px rotate-45 border-b border-l border-current" aria-hidden />
             All tournaments
@@ -332,7 +332,7 @@ export default function TournamentDetailPage() {
             >
               {tournament.status === 'Running' ? 'Live' : tournament.status}
             </Chip>
-            <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
+            <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
               {formatOf(tournament)}
             </span>
           </div>
@@ -342,15 +342,15 @@ export default function TournamentDetailPage() {
           <div className="mt-8 flex flex-wrap items-end justify-between gap-6 border-t border-line-soft pt-6">
             <div className="flex flex-wrap gap-10">
               <div>
-                <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Teams</p>
+                <p className="text-xs uppercase tracking-[0.08em] text-val-muted">Teams</p>
                 <p className="font-display text-2xl tabular">{tournament.teamCount}</p>
               </div>
               <div>
-                <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Registration</p>
+                <p className="text-xs uppercase tracking-[0.08em] text-val-muted">Registration</p>
                 <RegistrationInfo tournament={tournament} />
               </div>
               <div>
-                <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Format</p>
+                <p className="text-xs uppercase tracking-[0.08em] text-val-muted">Format</p>
                 <p className="font-display text-2xl">{formatOf(tournament)}</p>
               </div>
             </div>
@@ -400,7 +400,7 @@ export default function TournamentDetailPage() {
                     )
                   }}
                 >
-                  <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted">
+                  <p className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted">
                     Create a team
                   </p>
                   <div className="mt-3">
@@ -438,7 +438,7 @@ export default function TournamentDetailPage() {
                     )
                   }}
                 >
-                  <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted">
+                  <p className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted">
                     Join with a code
                   </p>
                   <div className="mt-3">
@@ -475,7 +475,7 @@ export default function TournamentDetailPage() {
             <button
               type="button"
               onClick={() => setReloadKey((key) => key + 1)}
-              className="shrink-0 text-[12px] font-bold uppercase tracking-[0.14em] text-val-red hover:underline"
+              className="shrink-0 text-xs font-semibold uppercase tracking-[0.08em] text-val-red hover:underline"
             >
               Retry
             </button>
@@ -511,7 +511,7 @@ export default function TournamentDetailPage() {
               key={t}
               onClick={() => setTab(t)}
               className={[
-                'relative -mb-px px-4 py-3 font-display text-sm uppercase tracking-[0.18em] transition-colors',
+                'relative -mb-px px-4 py-3 text-sm font-semibold uppercase tracking-[0.08em] transition-colors',
                 tab === t ? 'text-val-white' : 'text-val-muted hover:text-val-white',
               ].join(' ')}
             >
@@ -843,13 +843,13 @@ export default function TournamentDetailPage() {
                   <div className="mb-6 flex flex-wrap items-center gap-3">
                     <button
                       onClick={() => setOnlyMine(false)}
-                      className={`px-3 py-1.5 font-display text-[12px] uppercase tracking-[0.2em] ${onlyMine ? 'text-val-muted hover:text-val-white' : 'bg-val-red text-ink-deep'}`}
+                      className={`px-3 py-1.5 text-xs uppercase tracking-[0.08em] ${onlyMine ? 'text-val-muted hover:text-val-white' : 'bg-val-red text-ink-deep'}`}
                     >
                       All matches
                     </button>
                     <button
                       onClick={() => setOnlyMine(true)}
-                      className={`px-3 py-1.5 font-display text-[12px] uppercase tracking-[0.2em] ${onlyMine ? 'bg-val-red text-ink-deep' : 'text-val-muted hover:text-val-white'}`}
+                      className={`px-3 py-1.5 text-xs uppercase tracking-[0.08em] ${onlyMine ? 'bg-val-red text-ink-deep' : 'text-val-muted hover:text-val-white'}`}
                     >
                       My matches
                     </button>
@@ -869,14 +869,14 @@ export default function TournamentDetailPage() {
                           <Link key={match.id} to={`/matches/${match.id}`} className="block">
                             <Panel className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:border-val-red/60">
                               <div className="flex min-w-0 items-center gap-3">
-                                <span className="font-display text-sm tabular text-val-muted">
+                                <span className="text-sm tabular text-val-muted">
                                   M{match.positionInRound}
                                 </span>
                                 <span className="truncate text-sm">
                                   <span className={match.winnerTeamId === match.teamAId && match.winnerTeamId !== null ? 'text-val-white' : 'text-val-white/75'}>
                                     {match.teamAName ?? 'TBD'}
                                   </span>
-                                  <span className="mx-2 font-display text-val-muted">
+                                  <span className="mx-2 text-val-muted">
                                     {match.status === 'Done' || match.status === 'Forfeit'
                                       ? `${match.teamAScore} - ${match.teamBScore}`
                                       : 'vs'}
@@ -888,7 +888,7 @@ export default function TournamentDetailPage() {
                               </div>
 
                               <div className="flex items-center gap-3">
-                                <span className="text-[12px] uppercase tracking-[0.16em] text-val-muted">
+                                <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
                                   BO{match.bestOf}
                                   {match.scheduledAt ? ` - ${formatDate(match.scheduledAt)}` : ''}
                                 </span>
@@ -913,7 +913,7 @@ export default function TournamentDetailPage() {
                   <button
                     type="button"
                     onClick={() => setTeamError('')}
-                    className="shrink-0 text-[12px] font-bold uppercase tracking-[0.14em] text-val-red hover:underline"
+                    className="shrink-0 text-xs font-semibold uppercase tracking-[0.08em] text-val-red hover:underline"
                   >
                     Dismiss
                   </button>
@@ -931,7 +931,7 @@ export default function TournamentDetailPage() {
                   <Panel key={team.id} className="p-5">
                     <div className="flex items-start justify-between">
                       <div>
-                        <p className="font-display text-xl">{team.name}</p>
+                        <p className="text-xl font-semibold">{team.name}</p>
                       </div>
                       <span className="font-display text-2xl text-val-muted tabular">
                         {team.memberCount}/{team.maxMembers}
@@ -943,7 +943,7 @@ export default function TournamentDetailPage() {
                         Everyone else only gets the warnings. */}
                     {(isAdmin || team.status !== 'Registered') && (
                       <p
-                        className={`mt-2 text-[12px] uppercase tracking-[0.2em] ${
+                        className={`mt-2 text-xs uppercase tracking-[0.08em] ${
                           team.status === 'Registered' ? 'text-val-muted' : 'text-val-red'
                         }`}
                       >
@@ -1015,7 +1015,7 @@ export default function TournamentDetailPage() {
                         ) : (
                           <button
                             type="button"
-                            className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted hover:text-val-white"
+                            className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted hover:text-val-white"
                             onClick={() => {
                               setTeamNameDraft(team.name)
                               setRenamingTeamId(team.id)
@@ -1076,7 +1076,7 @@ export default function TournamentDetailPage() {
                             {player.userName}
                           </span>
                           {player.role === 'Captain' ? (
-                            <span className="text-[12px] uppercase tracking-[0.2em] text-val-red">
+                            <span className="text-xs uppercase tracking-[0.08em] text-val-red">
                               Captain
                             </span>
                           ) : (
@@ -1085,7 +1085,7 @@ export default function TournamentDetailPage() {
                             team.status !== 'Withdrawn' && (
                               <button
                                 type="button"
-                                className="text-[12px] uppercase tracking-[0.2em] text-val-muted hover:text-val-white"
+                                className="text-xs uppercase tracking-[0.08em] text-val-muted hover:text-val-white"
                                 disabled={busy}
                                 onClick={() => {
                                   if (window.confirm(`Make ${player.userName} captain of ${team.name}?`)) {
@@ -1135,7 +1135,7 @@ function RegistrationInfo({ tournament }: { tournament: Tournament }) {
       </p>
       <RegistrationCountdown
         tournament={tournament}
-        className="mt-1.5 block text-[12px] uppercase tracking-[0.2em] text-val-red"
+        className="mt-1.5 block text-xs uppercase tracking-[0.08em] text-val-red"
       />
     </>
   )

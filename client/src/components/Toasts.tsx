@@ -13,7 +13,7 @@ function ToastCard({ item }: { item: ToastItem }) {
           for errors, the same red the inline alerts use. */}
       <span
         aria-hidden
-        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center font-display text-[12px] font-bold ${
+        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center text-xs font-semibold ${
           isError ? 'bg-val-red text-white' : 'bg-val-white text-ink-deep'
         }`}
       >
@@ -24,7 +24,7 @@ function ToastCard({ item }: { item: ToastItem }) {
         type="button"
         aria-label="Dismiss notification"
         onClick={() => dismissToast(item.id)}
-        className="shrink-0 px-2 py-0.5 font-display text-[14px] leading-none text-val-muted transition-colors hover:text-val-red"
+        className="shrink-0 px-2 py-0.5 text-sm leading-none text-val-muted transition-colors hover:text-val-red"
       >
         ×
       </button>

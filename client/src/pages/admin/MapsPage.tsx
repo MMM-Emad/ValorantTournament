@@ -37,7 +37,7 @@ function MapCard({ map }: { map: MapDTO }) {
 
         <span
           className={[
-            'absolute left-3 top-3 px-2 py-1 font-display text-[12px] uppercase tracking-[0.2em]',
+            'absolute left-3 top-3 px-2 py-1 text-xs uppercase tracking-[0.08em]',
             map.isActive ? 'bg-val-red text-ink-deep' : 'bg-surface-2 text-val-muted',
           ].join(' ')}
         >
@@ -46,11 +46,11 @@ function MapCard({ map }: { map: MapDTO }) {
       </div>
 
       <div className="flex items-center justify-between gap-3 px-4 py-3">
-        <span className="font-display uppercase tracking-[0.08em]">{map.name}</span>
+        <span className="uppercase tracking-[0.08em]">{map.name}</span>
         <button
           onClick={() => mutation.mutate(!map.isActive)}
           disabled={mutation.isPending}
-          className="font-display text-[12px] uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red disabled:opacity-40"
+          className="text-xs uppercase tracking-[0.08em] text-val-muted transition-colors hover:text-val-red disabled:opacity-40"
         >
           {map.isActive ? 'Turn off' : 'Turn on'}
         </button>
@@ -59,7 +59,7 @@ function MapCard({ map }: { map: MapDTO }) {
       {/* The API refuses an eighth active map, and without this line the card
           simply did nothing when it happened. */}
       {mutation.isError && (
-        <p className="border-t border-line px-4 py-2 text-[12px] text-val-red">
+        <p className="border-t border-line px-4 py-2 text-xs text-val-red">
           {errorMessage(mutation.error)}
         </p>
       )}
@@ -105,11 +105,11 @@ export default function MapsPage() {
         <h1 className="text-5xl">Map pool</h1>
 
         <div className="cut-tl-br border border-line bg-surface/50 px-5 py-3">
-          <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Veto pool</p>
+          <p className="text-xs uppercase tracking-[0.08em] text-val-muted">Veto pool</p>
           <p className="mt-1 font-display text-2xl tabular">
             <span className={ready ? 'text-val-red' : 'text-val-white'}>{activeCount}</span>
             <span className="text-val-muted"> / 7</span>
-            <span className="ml-3 text-xs uppercase tracking-[0.2em] text-val-muted">
+            <span className="ml-3 text-xs uppercase tracking-[0.08em] text-val-muted">
               {ready ? 'Ready' : 'Not ready'}
             </span>
           </p>
@@ -181,7 +181,7 @@ export default function MapsPage() {
 
         {data && data.length === 0 && (
           <Panel className="px-6 py-14 text-center">
-            <p className="font-display text-xl uppercase tracking-wide">No maps yet</p>
+            <p className="text-xl font-semibold uppercase tracking-wide">No maps yet</p>
             <p className="mt-2 text-sm text-val-muted">
               Add the seven you want in the pool. Nothing here is ever deleted, only turned off.
             </p>

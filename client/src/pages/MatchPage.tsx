@@ -339,7 +339,7 @@ export default function MatchPage() {
       <div className="mx-auto max-w-4xl px-5 py-12">
         <Link
           to={tournamentPath}
-          className="text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
+          className="text-xs uppercase tracking-[0.08em] text-val-muted transition-colors hover:text-val-red"
         >
           <span className="mr-2 inline-block h-2 w-2 -translate-y-px rotate-45 border-b border-l border-current" aria-hidden />
           {match.tournamentName || 'Tournament'}
@@ -347,7 +347,7 @@ export default function MatchPage() {
 
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <Chip tone="soon">{matchStatusLabel(match.status)}</Chip>
-          <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
+          <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
             {match.roundName} - BO{match.bestOf}
           </span>
         </div>
@@ -370,7 +370,7 @@ export default function MatchPage() {
     <div className="mx-auto max-w-4xl px-5 py-12">
       <Link
         to={tournamentPath}
-        className="text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
+        className="text-xs uppercase tracking-[0.08em] text-val-muted transition-colors hover:text-val-red"
       >
         <span className="mr-2 inline-block h-2 w-2 -translate-y-px rotate-45 border-b border-l border-current" aria-hidden />
         {match.tournamentName || 'Tournament'}
@@ -378,11 +378,11 @@ export default function MatchPage() {
 
       <div className="mt-6 flex flex-wrap items-center gap-3">
         <Chip tone={statusTone(match.status)}>{matchStatusLabel(match.status)}</Chip>
-        <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
+        <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
           {match.roundName} - BO{match.bestOf}
         </span>
         {match.scheduledAt && (
-          <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
+          <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
             {new Date(match.scheduledAt).toLocaleString('en-GB', {
               day: '2-digit',
               month: 'short',
@@ -399,7 +399,7 @@ export default function MatchPage() {
               target={match.scheduledAt}
               label="Starts in"
               pastLabel={match.status === 'AwaitingResult' ? 'Live now' : 'Started'}
-              className="text-xs uppercase tracking-[0.2em] text-val-red"
+              className="text-xs uppercase tracking-[0.08em] text-val-red"
             />
           )}
       </div>
@@ -409,7 +409,7 @@ export default function MatchPage() {
           <div className="text-right">
             <p className="font-display text-2xl leading-tight">{match.teamAName ?? 'TBD'}</p>
             {match.winnerTeamId === match.teamAId && played && (
-              <p className="mt-1 text-[12px] uppercase tracking-[0.2em] text-val-red">Winner</p>
+              <p className="mt-1 text-xs uppercase tracking-[0.08em] text-val-red">Winner</p>
             )}
           </div>
           <div className="font-display text-4xl tabular text-val-white/80">
@@ -422,7 +422,7 @@ export default function MatchPage() {
           <div>
             <p className="font-display text-2xl leading-tight">{match.teamBName ?? 'TBD'}</p>
             {match.winnerTeamId === match.teamBId && played && (
-              <p className="mt-1 text-[12px] uppercase tracking-[0.2em] text-val-red">Winner</p>
+              <p className="mt-1 text-xs uppercase tracking-[0.08em] text-val-red">Winner</p>
             )}
           </div>
         </div>
@@ -435,16 +435,16 @@ export default function MatchPage() {
             {match.maps.map((map) => (
               <Panel key={map.mapNumber} className="flex items-center justify-between px-4 py-3">
                 <div className="flex items-center gap-3">
-                  <span className="font-display text-lg text-val-muted tabular">M{map.mapNumber}</span>
+                  <span className="text-lg text-val-muted tabular">M{map.mapNumber}</span>
                   <span className="text-sm">{map.mapName}</span>
                 </div>
                 <div className="flex items-center gap-4">
                   {map.teamAScore !== null && map.teamBScore !== null && (
-                    <span className="font-display text-lg tabular text-val-white/85">
+                    <span className="text-lg tabular text-val-white/85">
                       {map.teamAScore} - {map.teamBScore}
                     </span>
                   )}
-                  <span className="text-[12px] uppercase text-val-muted">
+                  <span className="text-xs uppercase text-val-muted">
                     {map.pickedSide
                       ? `${map.pickedSide} - ${
                           map.sidePickedByTeamId === match.teamAId
@@ -507,7 +507,7 @@ export default function MatchPage() {
                 <button
                   key={tab.key}
                   onClick={() => openChatTab(tab.key)}
-                  className={`relative border px-3 py-1.5 text-[12px] font-bold uppercase tracking-[0.14em] transition-colors ${
+                  className={`relative border px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.08em] transition-colors ${
                     activeChat === tab.key
                       ? 'border-val-red bg-surface-2 text-val-white'
                       : 'border-line text-val-muted hover:border-val-red/50 hover:text-val-white'
@@ -525,7 +525,7 @@ export default function MatchPage() {
             </div>
           )}
           {roomStatus === 'offline' && (
-            <p className="mt-2 flex items-center gap-3 text-xs uppercase tracking-[0.2em] text-val-muted">
+            <p className="mt-2 flex items-center gap-3 text-xs uppercase tracking-[0.08em] text-val-muted">
               Live updates are off.
               <button
                 onClick={() => setReconnectNonce((n) => n + 1)}
@@ -558,10 +558,10 @@ export default function MatchPage() {
                 {(chats[activeChat] ?? []).map((message) => (
                   <div key={message.id} className="border border-line-soft px-3 py-2">
                     <div className="flex items-baseline justify-between gap-3">
-                      <span className="font-display text-xs uppercase tracking-[0.16em] text-val-white/80">
+                      <span className="text-xs uppercase tracking-[0.08em] text-val-white/80">
                         {message.senderName}
                       </span>
-                      <span className="text-[12px] text-val-muted">
+                      <span className="text-xs text-val-muted">
                         {new Date(message.sentAt).toLocaleString()}
                       </span>
                     </div>
@@ -604,7 +604,7 @@ export default function MatchPage() {
                 className="min-w-0 flex-1 border border-line bg-ink px-3 py-2 text-sm outline-none placeholder:text-val-muted/60 focus:border-val-red"
               />
               <label
-                className={`border border-line px-3 py-2 text-[12px] uppercase tracking-[0.16em] text-val-muted ${
+                className={`border border-line px-3 py-2 text-xs uppercase tracking-[0.08em] text-val-muted ${
                   played ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:text-val-white'
                 }`}
               >
@@ -625,7 +625,7 @@ export default function MatchPage() {
                 <button
                   type="button"
                   onClick={() => setChatFile(null)}
-                  className="text-[12px] uppercase tracking-[0.16em] text-val-muted hover:text-val-red"
+                  className="text-xs uppercase tracking-[0.08em] text-val-muted hover:text-val-red"
                 >
                   Clear
                 </button>
@@ -644,7 +644,7 @@ export default function MatchPage() {
 
           <div className="mt-5 grid gap-6 md:grid-cols-2">
             <Panel className="p-5">
-              <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Match time</p>
+              <p className="text-xs uppercase tracking-[0.08em] text-val-muted">Match time</p>
               {match.scheduledAtInherited && match.scheduledAt && (
                 <p className="mt-1 text-xs text-val-muted">
                   Following the round time ({new Date(match.scheduledAt).toLocaleString('en-GB')}).
@@ -689,10 +689,10 @@ export default function MatchPage() {
 
             <Panel className="p-5">
               <div className="flex items-center justify-between">
-                <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">
+                <p className="text-xs uppercase tracking-[0.08em] text-val-muted">
                   Maps {played ? '(confirmed)' : ''}
                 </p>
-                <span className="font-display text-sm tabular text-val-white/70">
+                <span className="text-sm tabular text-val-white/70">
                   {match.teamAMapWins} - {match.teamBMapWins}
                 </span>
               </div>
@@ -704,7 +704,7 @@ export default function MatchPage() {
                 </p>
               )}
 
-              <p className="mt-2 text-[12px] text-val-muted">
+              <p className="mt-2 text-xs text-val-muted">
                 Left box is {match.teamAName ?? 'team A'}, right is {match.teamBName ?? 'team B'}.
               </p>
 
@@ -731,12 +731,12 @@ export default function MatchPage() {
                     <div key={map.mapNumber} className="border border-line-soft px-3 py-2.5">
                       <div className="flex items-center justify-between gap-3">
                         <p className="min-w-0 truncate text-sm">
-                          <span className="font-display tabular text-val-muted">M{map.mapNumber}</span>{' '}
+                          <span className="tabular text-val-muted">M{map.mapNumber}</span>{' '}
                           {map.mapName}
                         </p>
                         {entered && (
                           <span className="flex items-center gap-3">
-                            <span className="font-display text-sm tabular text-val-white/85">
+                            <span className="text-sm tabular text-val-white/85">
                               {map.teamAScore} - {map.teamBScore}
                             </span>
                             {!played &&
@@ -785,7 +785,7 @@ export default function MatchPage() {
                             onChange={(e) => setMapScore(map.mapNumber, 'a', e.target.value)}
                             className="w-20 border border-line bg-ink px-2 py-2 text-center text-sm tabular outline-none focus:border-val-red"
                           />
-                          <span className="font-display text-val-muted">-</span>
+                          <span className="text-val-muted">-</span>
                           <input
                             type="number"
                             min={0}
@@ -831,8 +831,8 @@ export default function MatchPage() {
             </Panel>
 
             <Panel className="p-5">
-              <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">No-show</p>
-              <p className="mt-2 text-[12px] text-val-muted">
+              <p className="text-xs uppercase tracking-[0.08em] text-val-muted">No-show</p>
+              <p className="mt-2 text-xs text-val-muted">
                 If a team does not turn up, give the match to the other side. It counts as a clean sweep and
                 the bracket moves on.
               </p>

@@ -140,11 +140,11 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
 
       <div className="flex flex-1 flex-col px-5 pb-5 pt-2">
         <h3 className="text-2xl transition-colors group-hover:text-val-red">{name}</h3>
-        <p className="mt-1 text-[12px] uppercase tracking-[0.18em] text-val-muted">
+        <p className="mt-1 text-xs uppercase tracking-[0.08em] text-val-muted">
           {formatOf(tournament)}
         </p>
 
-        <div className="mt-5 flex items-center justify-between border-t border-line-soft pt-4 text-[12px] uppercase tracking-[0.2em]">
+        <div className="mt-5 flex items-center justify-between border-t border-line-soft pt-4 text-xs uppercase tracking-[0.08em]">
           <span className="text-val-muted">
             {status === 'Registration' || status === 'Draft' ? 'Registration closes' : 'Started'}
           </span>
@@ -153,17 +153,17 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
 
         <div className="mt-auto pt-5">
           <div className="flex items-end justify-between">
-            <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Teams</p>
-            <p className="font-display text-lg leading-none tabular text-val-white">{teamCount}</p>
+            <p className="text-xs uppercase tracking-[0.08em] text-val-muted">Teams</p>
+            <p className="text-lg leading-none tabular text-val-white">{teamCount}</p>
           </div>
 
           {status === 'Finished' && championName ? (
-            <p className="mt-3 flex items-center gap-2 text-[12px] uppercase tracking-[0.2em] text-val-red">
+            <p className="mt-3 flex items-center gap-2 text-xs uppercase tracking-[0.08em] text-val-red">
               <TrophyIcon className="h-3.5 w-3.5" />
               <span className="truncate">Champions: {championName}</span>
             </p>
           ) : (
-            <p className="mt-3 text-[12px] uppercase tracking-[0.2em] text-val-muted">
+            <p className="mt-3 text-xs uppercase tracking-[0.08em] text-val-muted">
               <RegistrationCountdown
                 tournament={tournament}
                 className="text-val-red"

@@ -72,7 +72,7 @@ function BannerPicker({
         {previewUrl ? (
           <img src={previewUrl} alt="" className="h-full w-full object-cover" />
         ) : (
-          <span className="flex h-full w-full items-center justify-center text-[10px] uppercase tracking-[0.16em] text-val-muted/60">
+          <span className="flex h-full w-full items-center justify-center text-xs uppercase tracking-[0.08em] text-val-muted/60">
             No banner
           </span>
         )}
@@ -81,7 +81,7 @@ function BannerPicker({
       <div className="min-w-0">
         <label
           className={[
-            'inline-flex h-[38px] cursor-pointer items-center justify-center whitespace-nowrap px-4 font-display text-[12px] font-bold uppercase tracking-[0.12em] cut-btn text-val-white',
+            'inline-flex h-[38px] cursor-pointer items-center justify-center whitespace-nowrap px-4 text-xs font-semibold uppercase tracking-[0.08em] cut-btn text-val-white',
             'shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)] transition-colors duration-200 hover:text-val-red hover:shadow-[inset_0_0_0_1px_var(--color-val-red)]',
             disabled ? 'pointer-events-none opacity-40' : '',
           ].join(' ')}
@@ -100,7 +100,7 @@ function BannerPicker({
           />
         </label>
         {fileName && (
-          <p className="mt-2 max-w-[220px] truncate text-[12px] text-val-muted">{fileName}</p>
+          <p className="mt-2 max-w-[220px] truncate text-xs text-val-muted">{fileName}</p>
         )}
       </div>
     </div>
@@ -357,7 +357,7 @@ export default function TournamentsAdminPage() {
           </div>
 
           <label className="block">
-            <span className="text-[12px] uppercase tracking-[0.22em] text-val-muted">
+            <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
               Registration opens
             </span>
             <input
@@ -370,7 +370,7 @@ export default function TournamentsAdminPage() {
           </label>
 
           <label className="block">
-            <span className="text-[12px] uppercase tracking-[0.22em] text-val-muted">
+            <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
               Registration closes
             </span>
             <input
@@ -393,7 +393,7 @@ export default function TournamentsAdminPage() {
           </label>
 
           <label className="block sm:col-span-2">
-            <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
+            <span className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted">
               Rules
             </span>
             <textarea
@@ -417,7 +417,7 @@ export default function TournamentsAdminPage() {
           </div>
 
           <div className="sm:col-span-2">
-            <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
+            <span className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted">
               Banner
             </span>
             <div className="mt-2">
@@ -429,7 +429,7 @@ export default function TournamentsAdminPage() {
                 onPick={setBannerFile}
               />
             </div>
-            <p className="mt-2 text-[12px] text-val-muted">png, jpg or webp, up to 5 MB.</p>
+            <p className="mt-2 text-xs text-val-muted">png, jpg or webp, up to 5 MB.</p>
           </div>
 
           <div className="sm:col-span-2">
@@ -457,7 +457,7 @@ export default function TournamentsAdminPage() {
             {tournaments.map((t) => (
               <Panel key={t.id} className="flex flex-wrap items-center justify-between gap-4 p-5">
                 <div className="sm:min-w-0 sm:flex-1">
-                  <p className="font-display text-xl">{t.name}</p>
+                  <p className="text-xl font-semibold">{t.name}</p>
                   <p className="mt-1 text-xs uppercase text-val-muted">
                     {t.status} - {t.teamCount} teams - closes {formatDate(t.registrationCloseAt)}
                   </p>
@@ -539,7 +539,7 @@ export default function TournamentsAdminPage() {
                       />
                     </div>
                     <label className="block">
-                      <span className="text-[12px] uppercase tracking-[0.22em] text-val-muted">
+                      <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
                         Registration opens
                       </span>
                       <input
@@ -551,7 +551,7 @@ export default function TournamentsAdminPage() {
                       />
                     </label>
                     <label className="block">
-                      <span className="text-[12px] uppercase tracking-[0.22em] text-val-muted">
+                      <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
                         Registration closes
                       </span>
                       <input
@@ -572,7 +572,7 @@ export default function TournamentsAdminPage() {
                       Double elimination
                     </label>
                     <label className="block sm:col-span-2">
-                      <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
+                      <span className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted">
                         Rules
                       </span>
                       <textarea
@@ -584,7 +584,7 @@ export default function TournamentsAdminPage() {
                         className="mt-2 w-full border border-line bg-ink px-4 py-3 text-sm outline-none focus:border-val-red disabled:opacity-50"
                       />
                       {editRulesLocked && (
-                        <span className="mt-1 block text-[12px] text-val-muted">
+                        <span className="mt-1 block text-xs text-val-muted">
                           Rules are locked: registration has closed.
                         </span>
                       )}
@@ -612,7 +612,7 @@ export default function TournamentsAdminPage() {
                         Cancel
                       </Button>
                     </div>
-                    <p className="text-[12px] text-val-muted sm:col-span-2">
+                    <p className="text-xs text-val-muted sm:col-span-2">
                       Dates and format lock once the bracket is drawn or the tournament
                       starts, and the rules lock when registration closes; the Discord
                       invite stays editable. The server refuses locked edits with the reason.
@@ -622,7 +622,7 @@ export default function TournamentsAdminPage() {
 
                 {adminsFor === t.id && (
                   <div className="w-full border-t border-line pt-4">
-                    <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted">
+                    <p className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted">
                       Admins of this tournament
                     </p>
 
@@ -632,7 +632,7 @@ export default function TournamentsAdminPage() {
                         <button
                           type="button"
                           onClick={() => void loadAdmins(t.id)}
-                          className="font-bold uppercase tracking-[0.12em] hover:underline"
+                          className="text-xs font-semibold uppercase tracking-[0.08em] hover:underline"
                         >
                           Retry
                         </button>
@@ -660,7 +660,7 @@ export default function TournamentsAdminPage() {
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void dropAdmin(t.id, a.userId)}
-                                className="ml-auto font-display text-[12px] font-bold uppercase tracking-[0.12em] text-val-red"
+                                className="ml-auto text-xs font-semibold uppercase tracking-[0.08em] text-val-red"
                               >
                                 Remove
                               </button>

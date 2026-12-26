@@ -65,7 +65,7 @@ export default function ResetPasswordPage() {
         />
 
         <label className="block">
-          <span className="text-[12px] uppercase tracking-[0.22em] text-val-muted">6 digit code</span>
+          <span className="text-xs uppercase tracking-[0.08em] text-val-muted">6 digit code</span>
           <input
             inputMode="numeric"
             autoComplete="one-time-code"
@@ -74,7 +74,7 @@ export default function ResetPasswordPage() {
             placeholder="000000"
             value={code}
             onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-            className="mt-2 w-full border border-line bg-ink px-4 py-3 text-center font-display text-2xl tracking-[0.5em] outline-none transition-all duration-200 placeholder:text-val-muted/40 focus:border-val-red focus:shadow-[inset_3px_0_0_0_var(--color-val-red)]"
+            className="mt-2 w-full border border-line bg-ink px-4 py-3 text-center text-2xl font-semibold tracking-[0.5em] tabular outline-none transition-all duration-200 placeholder:text-val-muted/40 focus:border-val-red focus:shadow-[inset_3px_0_0_0_var(--color-val-red)]"
           />
         </label>
 

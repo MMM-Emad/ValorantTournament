@@ -59,7 +59,7 @@ export default function FeedbackForm() {
       </div>
 
       <label className="block">
-        <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
+        <span className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted">
           Message
         </span>
         <textarea
@@ -71,7 +71,7 @@ export default function FeedbackForm() {
           rows={5}
           maxLength={2000}
           placeholder="What do you want to tell us?"
-          className="mt-2 w-full resize-y border border-line bg-ink-2 px-4 py-3 text-[14px] font-medium text-val-white outline-none transition-colors duration-200 placeholder:text-val-muted/50 focus:border-val-red focus:shadow-[inset_2px_0_0_0_var(--color-val-red)]"
+          className="mt-2 w-full resize-y border border-line bg-ink-2 px-4 py-3 text-sm font-medium text-val-white outline-none transition-colors duration-200 placeholder:text-val-muted/50 focus:border-val-red focus:shadow-[inset_2px_0_0_0_var(--color-val-red)]"
         />
       </label>
 
@@ -91,7 +91,7 @@ export default function FeedbackForm() {
       </div>
 
       {error && (
-        <p role="alert" className="text-[12px] font-bold uppercase tracking-[0.1em] text-val-red">
+        <p role="alert" className="text-xs font-semibold uppercase tracking-[0.08em] text-val-red">
           {error}
         </p>
       )}
@@ -100,7 +100,7 @@ export default function FeedbackForm() {
         <Button type="submit" size="lg" disabled={sending}>
           {sending ? 'Sending...' : 'Send feedback'}
         </Button>
-        <p className="text-[12px] text-val-muted">
+        <p className="text-xs text-val-muted">
           Goes straight to the admin. Nothing you write here is public.
         </p>
       </div>

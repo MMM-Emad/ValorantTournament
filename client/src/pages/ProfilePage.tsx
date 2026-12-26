@@ -25,7 +25,7 @@ function ChangeRow({ change }: { change: ProfileChange }) {
   const when = new Date(change.createdAt).toLocaleString()
   return (
     <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-line-soft py-3 last:border-b-0">
-      <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-white">
+      <span className="text-xs font-semibold uppercase tracking-[0.08em] text-val-white">
         {fieldLabels[change.field] ?? change.field}
       </span>
       {change.field === 'Password' ? (
@@ -35,7 +35,7 @@ function ChangeRow({ change }: { change: ProfileChange }) {
           {change.oldValue ?? '-'} <span className="text-val-red">-&gt;</span> {change.newValue ?? '-'}
         </span>
       )}
-      <span className="ml-auto text-[12px] text-val-muted/70">{when}</span>
+      <span className="ml-auto text-xs text-val-muted/70">{when}</span>
     </li>
   )
 }
@@ -256,14 +256,14 @@ export default function ProfilePage() {
     <div className="mx-auto max-w-3xl px-5 py-14">
       <SectionTitle label="Account" title="Profile" />
 
-      <p className="mt-6 max-w-xl text-[14px] leading-relaxed text-val-muted">
+      <p className="mt-6 max-w-xl text-sm leading-relaxed text-val-muted">
         Your account data, as the tournament sees it. Every change you make here is
         recorded in the log at the bottom of this page.
       </p>
 
       <section className="mt-10">
         <Panel className="p-6 sm:p-8">
-          <h3 className="font-display text-[18px] font-bold uppercase tracking-[0.08em] text-val-white">
+          <h3 className="font-display text-lg font-bold uppercase tracking-[0.08em] text-val-white">
             Account details
           </h3>
           <form onSubmit={onSaveDetails} className="mt-6 space-y-5">
@@ -300,10 +300,10 @@ export default function ProfilePage() {
 
       <section className="mt-8">
         <Panel className="p-6 sm:p-8">
-          <h3 className="font-display text-[18px] font-bold uppercase tracking-[0.08em] text-val-white">
+          <h3 className="font-display text-lg font-bold uppercase tracking-[0.08em] text-val-white">
             Email
           </h3>
-          <p className="mt-3 text-[14px] leading-relaxed text-val-muted">
+          <p className="mt-3 text-sm leading-relaxed text-val-muted">
             Current address: <span className="break-all text-val-white">{profile.email}</span>
           </p>
           <form onSubmit={codeSent ? onConfirmEmail : onRequestEmailCode} className="mt-6 space-y-5">
@@ -334,7 +334,7 @@ export default function ProfilePage() {
             )}
             {codeSent && (
               <label className="block">
-                <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
+                <span className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted">
                   6 digit code
                 </span>
                 <input
@@ -345,7 +345,7 @@ export default function ProfilePage() {
                   placeholder="000000"
                   value={emailCode}
                   onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, ''))}
-                  className="mt-2 w-full border border-line bg-ink px-4 py-3 text-center font-display text-2xl tracking-[0.5em] outline-none transition-all duration-200 placeholder:text-val-muted/40 focus:border-val-red focus:shadow-[inset_3px_0_0_0_var(--color-val-red)]"
+                  className="mt-2 w-full border border-line bg-ink px-4 py-3 text-center text-2xl font-semibold tracking-[0.5em] tabular outline-none transition-all duration-200 placeholder:text-val-muted/40 focus:border-val-red focus:shadow-[inset_3px_0_0_0_var(--color-val-red)]"
                 />
               </label>
             )}
@@ -360,7 +360,7 @@ export default function ProfilePage() {
                     setEmailNotice('Enter your current password to send a new code.')
                   }
                 }}
-                className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-red disabled:text-val-muted"
+                className="text-xs font-semibold uppercase tracking-[0.08em] text-val-red disabled:text-val-muted"
               >
                 {now < resendAt
                   ? `Resend code in ${Math.ceil((resendAt - now) / 1000)}s`
@@ -385,10 +385,10 @@ export default function ProfilePage() {
 
       <section className="mt-8">
         <Panel className="p-6 sm:p-8">
-          <h3 className="font-display text-[18px] font-bold uppercase tracking-[0.08em] text-val-white">
+          <h3 className="font-display text-lg font-bold uppercase tracking-[0.08em] text-val-white">
             Password
           </h3>
-          <p className="mt-3 text-[14px] leading-relaxed text-val-muted">
+          <p className="mt-3 text-sm leading-relaxed text-val-muted">
             Changing it signs out every other session; this one stays signed in.
           </p>
           <form onSubmit={onChangePassword} className="mt-6 space-y-5">
@@ -431,11 +431,11 @@ export default function ProfilePage() {
 
       <section className="mt-8">
         <Panel className="p-6 sm:p-8">
-          <h3 className="font-display text-[18px] font-bold uppercase tracking-[0.08em] text-val-white">
+          <h3 className="font-display text-lg font-bold uppercase tracking-[0.08em] text-val-white">
             Recent changes
           </h3>
           {profile.recentChanges.length === 0 ? (
-            <p className="mt-4 text-[14px] text-val-muted">
+            <p className="mt-4 text-sm text-val-muted">
               Nothing yet. Changes you make on this page will be listed here.
             </p>
           ) : (

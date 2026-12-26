@@ -137,12 +137,12 @@ export default function InvitesPage() {
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-3">
-                      <p className="font-display text-[20px] font-bold uppercase leading-none tracking-[0.02em] text-val-white">
+                      <p className="text-xl font-semibold uppercase leading-none tracking-[0.08em] text-val-white">
                         {invite.teamName}
                       </p>
                       <Chip tone="soon">Pending</Chip>
                     </div>
-                    <p className="mt-2.5 text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted">
+                    <p className="mt-2.5 text-xs font-semibold uppercase tracking-[0.08em] text-val-muted">
                       {invite.tournamentName}
                     </p>
                     <p className="mt-2 text-[13px] text-val-muted">
@@ -183,33 +183,33 @@ export default function InvitesPage() {
             {sent.map(({ teamId, teamName, tournamentName, invites }) => (
               <Panel key={teamId} className="p-5">
                 <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-line-soft pb-3">
-                  <p className="font-display text-[18px] font-bold uppercase tracking-[0.02em] text-val-white">
+                  <p className="text-lg font-semibold uppercase tracking-[0.08em] text-val-white">
                     {teamName}
                   </p>
-                  <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted">
+                  <p className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted">
                     {tournamentName}
                   </p>
                 </div>
                 <ul className="mt-3 space-y-2.5">
                   {invites.map((invite) => (
                     <li key={invite.id} className="flex flex-wrap items-center justify-between gap-3">
-                      <span className="flex flex-wrap items-center gap-3 text-[14px] text-val-white/80">
+                      <span className="flex flex-wrap items-center gap-3 text-sm text-val-white/80">
                         {invite.invitedUserName ||
                           invite.invitedEmail ||
                           invite.invitedRiotId ||
                           'Invited player'}
                         {invite.invitedEmail && !invite.invitedUserName && (
-                          <span className="text-[12px] uppercase tracking-[0.2em] text-val-muted">
+                          <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
                             not signed up yet
                           </span>
                         )}
                       </span>
                       <span className="flex items-center gap-4">
-                        <span className="text-[12px] text-val-muted">
+                        <span className="text-xs text-val-muted">
                           sent {formatDate(invite.createdAt)} - expires {formatDate(invite.expiresAt)}
                         </span>
                         <button
-                          className="text-[12px] uppercase tracking-[0.2em] text-val-red hover:underline"
+                          className="text-xs uppercase tracking-[0.08em] text-val-red hover:underline"
                           disabled={busy}
                           onClick={() => run(() => cancelInvite(invite.id), 'Invite cancelled.')}
                         >

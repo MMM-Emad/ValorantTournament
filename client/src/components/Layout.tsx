@@ -50,7 +50,7 @@ const adminLinks = [
 ]
 
 const wordmark =
-  'font-display font-bold uppercase leading-none tracking-[0.06em] [text-shadow:3px_3px_0_var(--color-val-red)]'
+  'font-display font-bold uppercase leading-none tracking-[0.08em] [text-shadow:3px_3px_0_var(--color-val-red)]'
 
 // Browser-tab title per route; detail pages get a generic section title.
 function pageTitle(pathname: string): string {
@@ -99,8 +99,8 @@ function NavItem({
       onClick={onClick}
       className={({ isActive }) =>
         [
-          'relative whitespace-nowrap py-1.5 font-display font-bold uppercase tracking-[0.14em] transition-colors',
-          quiet ? 'text-[11px]' : 'text-[12px]',
+          'relative whitespace-nowrap py-1.5 font-semibold uppercase tracking-[0.08em] transition-colors',
+          quiet ? 'text-xs' : 'text-[13px]',
           isActive
             ? 'text-val-white'
             : quiet
@@ -113,7 +113,7 @@ function NavItem({
     >
       {label}
       {badge ? (
-        <span className="ml-1.5 inline-flex h-4 min-w-4 items-center justify-center bg-val-red px-1 align-middle font-display text-[12px] font-bold leading-none text-white">
+        <span className="ml-1.5 inline-flex h-4 min-w-4 items-center justify-center bg-val-red px-1 align-middle text-xs font-semibold leading-none text-white">
           {badge}
         </span>
       ) : null}
@@ -123,7 +123,7 @@ function NavItem({
 
 const menuItemClass = (isActive: boolean) =>
   [
-    'flex w-full items-center px-4 py-2.5 text-left font-display text-[12px] font-bold uppercase tracking-[0.14em] transition-colors',
+    'flex w-full items-center px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-[0.08em] transition-colors',
     isActive ? 'bg-val-red/15 text-val-white' : 'text-val-muted hover:bg-white/[0.04] hover:text-val-white',
   ].join(' ')
 
@@ -195,7 +195,7 @@ function NavDropdown({
         aria-controls={id}
         onClick={() => onOpenChange(!open)}
         className={[
-          'relative flex items-center gap-1.5 whitespace-nowrap py-1.5 font-display text-[12px] font-bold uppercase tracking-[0.14em] transition-colors',
+          'relative flex items-center gap-1.5 whitespace-nowrap py-1.5 text-xs font-semibold uppercase tracking-[0.08em] transition-colors',
           highlighted ? 'text-val-white' : 'text-val-muted hover:text-val-white',
           'after:absolute after:-bottom-0.5 after:left-0 after:h-0.5 after:bg-val-red after:transition-all after:duration-300',
           highlighted ? 'after:w-full' : 'after:w-0 hover:after:w-full',
@@ -229,7 +229,7 @@ function NavDropdown({
 function MobileGroup({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-3">
-      <p className="font-display text-[11px] font-bold uppercase tracking-[0.18em] text-val-red">
+      <p className="text-xs font-semibold uppercase tracking-[0.08em] text-val-red">
         {title}
       </p>
       {children}
@@ -240,7 +240,7 @@ function MobileGroup({ title, children }: { title: string; children: React.React
 function FooterColumn({ title, links }: { title: string; links: { to: string; label: string }[] }) {
   return (
     <div>
-      <h4 className="mb-3.5 text-[12px] font-bold uppercase tracking-[0.14em] text-val-white">
+      <h4 className="mb-3.5 text-xs font-semibold uppercase tracking-[0.08em] text-val-white">
         <span className="mr-2 text-val-red">-</span>
         {title}
       </h4>
@@ -493,7 +493,7 @@ export default function Layout() {
                     <button
                       type="button"
                       onClick={() => void signOut()}
-                      className="py-1.5 text-left font-display text-[12px] font-bold uppercase tracking-[0.14em] text-val-muted transition-colors hover:text-val-red"
+                      className="py-1.5 text-left text-xs font-semibold uppercase tracking-[0.08em] text-val-muted transition-colors hover:text-val-red"
                     >
                       Sign out
                     </button>
@@ -530,7 +530,7 @@ export default function Layout() {
             ))}
           </div>
 
-          <div className="flex flex-col gap-3 border-t border-white/10 py-5 text-[12px] font-bold uppercase text-val-muted/70 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 border-t border-white/10 py-5 text-xs font-semibold uppercase text-val-muted/70 sm:flex-row sm:items-center sm:justify-between">
             <p>&copy; 2026 Clutched. All rights reserved.</p>
             <div ref={sherlockWrapRef} className="relative">
               <p>
@@ -541,7 +541,7 @@ export default function Layout() {
                   onClick={() => setSherlockOpen((v) => !v)}
                   aria-expanded={sherlockOpen}
                   aria-controls="sherlock-contact"
-                  className="font-display tracking-[0.18em] text-val-white underline decoration-val-red underline-offset-4 transition-colors hover:text-val-red focus-visible:text-val-red"
+                  className="tracking-[0.08em] text-val-white underline decoration-val-red underline-offset-4 transition-colors hover:text-val-red focus-visible:text-val-red"
                 >
                   SHERLOCK
                 </button>
@@ -551,7 +551,7 @@ export default function Layout() {
                   id="sherlock-contact"
                   className="panel cut-tl-br absolute bottom-full right-0 z-40 mb-3 w-[300px] max-w-[calc(100vw-3rem)] border border-line p-4 text-left font-normal normal-case tracking-normal"
                 >
-                  <p className="font-display text-[12px] font-bold uppercase tracking-[0.14em] text-val-red">
+                  <p className="text-xs font-semibold uppercase tracking-[0.08em] text-val-red">
                     Feel free to contact me
                   </p>
                   <a

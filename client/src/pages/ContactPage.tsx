@@ -20,7 +20,7 @@ export default function ContactPage() {
     <div className="mx-auto max-w-3xl px-5 py-14">
       <SectionTitle label="Get in touch" title="Contact" />
 
-      <p className="mt-6 max-w-xl text-[14px] leading-relaxed text-val-muted">
+      <p className="mt-6 max-w-xl text-sm leading-relaxed text-val-muted">
         Run your own tournament on the site. Get in touch and we will set it up with you.
       </p>
 
@@ -31,27 +31,27 @@ export default function ContactPage() {
             <p className="label">Organisers</p>
           </div>
           <h3 className="mt-4 text-[22px]">Host a tournament</h3>
-                    <p className="mt-3 max-w-xl text-[14px] leading-relaxed text-val-muted">
+                    <p className="mt-3 max-w-xl text-sm leading-relaxed text-val-muted">
             Run your Clutched tournament here, with registration, teams, brackets, map veto and results all on one site.
           </p>
 
           <div className="mt-8 border-t border-line-soft pt-6">
-            <p className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">Email</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted">Email</p>
             <a
               href={'mailto:' + CONTACT_EMAIL + '?subject=' + encodeURIComponent(HOST_SUBJECT)}
-              className="cut-btn mt-3 inline-flex h-[46px] items-center bg-val-red px-6 text-[15px] font-bold normal-case tracking-[0.01em] text-white transition-colors duration-200 hover:bg-val-red-dark"
+              className="cut-btn mt-3 inline-flex h-[46px] items-center bg-val-red px-6 text-sm font-semibold normal-case tracking-[0.01em] text-white transition-colors duration-200 hover:bg-val-red-dark"
             >
               {CONTACT_EMAIL}
             </a>
           </div>
 
           <div className="mt-8 border-t border-line-soft pt-6">
-            <p className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">WhatsApp</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted">WhatsApp</p>
             <a
               href={'https://wa.me/2' + CONTACT_WHATSAPP}
               target="_blank"
               rel="noreferrer"
-              className="cut-btn mt-3 inline-flex h-[46px] items-center bg-val-red px-6 text-[15px] font-bold normal-case tracking-[0.01em] text-white transition-colors duration-200 hover:bg-val-red-dark"
+              className="cut-btn mt-3 inline-flex h-[46px] items-center bg-val-red px-6 text-sm font-semibold normal-case tracking-[0.01em] text-white transition-colors duration-200 hover:bg-val-red-dark"
             >
               {CONTACT_WHATSAPP}
             </a>

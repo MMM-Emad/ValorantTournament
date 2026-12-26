@@ -181,7 +181,7 @@ export default function TeamPage() {
             key={key}
             onClick={() => setTab(key)}
             className={[
-              'relative -mb-px px-4 py-3 font-display text-sm uppercase tracking-[0.18em] transition-colors',
+              'relative -mb-px px-4 py-3 text-sm font-semibold uppercase tracking-[0.08em] transition-colors',
               tab === key ? 'text-val-white' : 'text-val-muted hover:text-val-white',
             ].join(' ')}
           >
@@ -233,7 +233,7 @@ export default function TeamPage() {
 
             {isCaptain && rosterOpen && editingTeamId !== team.id && (
               <button
-                className="mt-2 text-[12px] font-bold uppercase tracking-[0.14em] text-val-red hover:underline"
+                className="mt-2 text-xs font-semibold uppercase tracking-[0.08em] text-val-red hover:underline"
                 disabled={busy}
                 onClick={() => {
                   setEditingTeamId(team.id)
@@ -289,7 +289,7 @@ export default function TeamPage() {
 
             <Panel className="mt-4 p-6">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-soft pb-4">
-                <p className="text-xs uppercase tracking-[0.2em] text-val-muted">
+                <p className="text-xs uppercase tracking-[0.08em] text-val-muted">
                   {team.memberCount} / {team.maxMembers} players
                   {team.tournamentStatus !== 'Finished' && team.memberCount < team.minMembers && (
                     <span className="ml-2 text-val-muted/70">
@@ -297,7 +297,7 @@ export default function TeamPage() {
                     </span>
                   )}
                 </p>
-                <p className="text-xs uppercase tracking-[0.2em] text-val-muted">
+                <p className="text-xs uppercase tracking-[0.08em] text-val-muted">
                   {team.status === 'WithdrawalRequested' ? 'Withdrawal waiting for the admin' : team.status}
                 </p>
               </div>
@@ -312,7 +312,7 @@ export default function TeamPage() {
                       <span className="ml-2 text-xs text-val-muted">{player.riotId}</span>
                     </span>
                     <span className="flex items-center gap-3">
-                      <span className="text-[12px] uppercase tracking-[0.2em] text-val-muted">
+                      <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
                         {player.role}
                       </span>
                       {isCaptain &&
@@ -320,7 +320,7 @@ export default function TeamPage() {
                         team.tournamentStatus !== 'Finished' &&
                         player.userId !== user?.id && (
                         <button
-                          className="text-[12px] uppercase tracking-[0.2em] text-val-muted hover:text-val-white hover:underline"
+                          className="text-xs uppercase tracking-[0.08em] text-val-muted hover:text-val-white hover:underline"
                           disabled={busy}
                           onClick={() => {
                             if (
@@ -340,7 +340,7 @@ export default function TeamPage() {
                       )}
                       {isCaptain && rosterOpen && player.userId !== user?.id && (
                         <button
-                          className="text-[12px] uppercase tracking-[0.2em] text-val-red hover:underline"
+                          className="text-xs uppercase tracking-[0.08em] text-val-red hover:underline"
                           disabled={busy}
                           onClick={() => {
                             if (window.confirm(`Remove ${player.userName} from ${team.name}?`))
@@ -363,11 +363,11 @@ export default function TeamPage() {
 
               {isCaptain && rosterOpen && (
                 <div className="mt-6 border-t border-line-soft pt-5">
-                  <p className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
+                  <p className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted">
                     Join code
                   </p>
                   <div className="mt-3 flex flex-wrap items-center gap-3">
-                    <code className="border border-line bg-ink-2 px-4 py-2 font-display text-[16px] font-bold tracking-[0.28em] text-val-white">
+                    <code className="border border-line bg-ink-2 px-4 py-2 text-base font-semibold tracking-[0.28em] tabular text-val-white">
                       {team.joinCode || '--------'}
                     </code>
                     <Button

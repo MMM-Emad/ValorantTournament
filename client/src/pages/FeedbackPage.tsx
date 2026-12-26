@@ -15,7 +15,7 @@ export default function FeedbackPage() {
     <div className="mx-auto max-w-3xl px-5 py-14">
       <SectionTitle label="Get in touch" title="Feedback" />
 
-      <p className="mt-6 max-w-xl text-[14px] leading-relaxed text-val-muted">
+      <p className="mt-6 max-w-xl text-sm leading-relaxed text-val-muted">
         Played a tournament, or just had a look around? Tell us what worked and what did not. Name
         and email are optional.
       </p>

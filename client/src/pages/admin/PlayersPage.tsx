@@ -60,7 +60,7 @@ export default function PlayersPage() {
         </div>
         {data && (
           <div className="cut-tl-br border border-line bg-surface/50 px-5 py-3">
-            <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Players</p>
+            <p className="text-xs uppercase tracking-[0.08em] text-val-muted">Players</p>
             <p className="mt-1 font-display text-2xl tabular">{shown.length}</p>
           </div>
         )}
@@ -106,7 +106,7 @@ export default function PlayersPage() {
           <button
             type="button"
             onClick={() => void refetch()}
-            className="shrink-0 text-[12px] font-bold uppercase tracking-[0.14em] text-val-red hover:underline"
+            className="shrink-0 text-xs font-semibold uppercase tracking-[0.08em] text-val-red hover:underline"
           >
             Retry
           </button>
@@ -130,7 +130,7 @@ export default function PlayersPage() {
         {shown.map((player) => (
           <Panel key={player.userId} className="p-5">
             <div className="flex flex-wrap items-center gap-3 border-b border-line-soft pb-3">
-              <p className="font-display text-[18px] font-bold uppercase tracking-[0.02em] text-val-white">
+              <p className="text-lg font-semibold uppercase tracking-[0.08em] text-val-white">
                 {player.userName}
               </p>
               {player.isMainAdmin && <Chip tone="live">Main admin</Chip>}
@@ -141,7 +141,7 @@ export default function PlayersPage() {
 
             <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-3">
               <div>
-                <dt className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Email</dt>
+                <dt className="text-xs uppercase tracking-[0.08em] text-val-muted">Email</dt>
                 <dd className="mt-1 break-all">
                   <a
                     href={`mailto:${player.email}`}
@@ -152,11 +152,11 @@ export default function PlayersPage() {
                 </dd>
               </div>
               <div>
-                <dt className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Riot ID</dt>
+                <dt className="text-xs uppercase tracking-[0.08em] text-val-muted">Riot ID</dt>
                 <dd className="mt-1 text-val-white">{player.riotId}</dd>
               </div>
               <div>
-                <dt className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Discord</dt>
+                <dt className="text-xs uppercase tracking-[0.08em] text-val-muted">Discord</dt>
                 <dd className="mt-1 text-val-white">{player.discordId}</dd>
               </div>
             </dl>

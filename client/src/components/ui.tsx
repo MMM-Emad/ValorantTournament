@@ -15,8 +15,8 @@ type ButtonProps = {
 }
 
 const sizes = {
-  sm: 'h-[38px] px-4 text-[12px]',
-  md: 'h-[46px] px-6 text-[12px]',
+  sm: 'h-[38px] px-4 text-[13px]',
+  md: 'h-[46px] px-6 text-[13px]',
   lg: 'h-[54px] px-8 text-[13px]',
 }
 
@@ -57,7 +57,7 @@ export function Button({
   className = '',
 }: ButtonProps) {
   const cls = [
-    'group inline-flex items-center justify-center gap-2.5 font-display font-bold uppercase tracking-[0.12em] transition-all duration-200 hover:-translate-y-px active:translate-y-0',
+    'group inline-flex items-center justify-center gap-2.5 font-semibold uppercase tracking-[0.08em] transition-all duration-200 hover:-translate-y-px active:translate-y-0',
     sizes[size],
     variants[variant],
     variant === 'quiet' ? 'h-auto px-0' : 'cut-btn',
@@ -110,7 +110,7 @@ export function Chip({
   }
   return (
     <span
-      className={`cut-tr inline-flex items-center gap-1.5 px-[10px] py-[5px] font-display text-[12px] font-bold uppercase tracking-[0.14em] ${tones[tone]}`}
+      className={`cut-tr inline-flex items-center gap-1.5 px-[10px] py-[5px] text-xs font-semibold uppercase tracking-[0.08em] ${tones[tone]}`}
     >
       {tone === 'live' && <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />}
       {children}
@@ -185,7 +185,7 @@ export function Stat({ value, label }: { value: string; label: string }) {
       <div className="font-display text-[32px] font-bold leading-none tracking-[-0.02em] tabular md:text-[38px]">
         {value}
       </div>
-      <div className="mt-2 text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">{label}</div>
+      <div className="mt-2 text-xs font-semibold uppercase tracking-[0.08em] text-val-muted">{label}</div>
     </div>
   )
 }
@@ -200,10 +200,10 @@ export function Field({
 }: { label: string } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
     <label className="block">
-      <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">{label}</span>
+      <span className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted">{label}</span>
       <input
         {...props}
-        className="mt-2 h-[48px] w-full border border-line bg-ink-deep/70 px-4 text-[14px] font-medium text-val-white shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] outline-none transition-all duration-200 placeholder:text-val-muted/45 hover:border-val-muted/40 focus:border-val-red focus:bg-ink-2 focus:shadow-[inset_2px_0_0_0_var(--color-val-red),0_0_0_3px_rgba(255,70,85,0.14)]"
+        className="mt-2 h-[48px] w-full border border-line bg-ink-deep/70 px-4 text-sm font-medium text-val-white shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] outline-none transition-all duration-200 placeholder:text-val-muted/45 hover:border-val-muted/40 focus:border-val-red focus:bg-ink-2 focus:shadow-[inset_2px_0_0_0_var(--color-val-red),0_0_0_3px_rgba(255,70,85,0.14)]"
       />
     </label>
   )
@@ -223,10 +223,10 @@ export function EmptyState({
       <span className="cut-btn flex h-11 w-11 items-center justify-center border border-val-red/50 bg-val-red/10 font-display text-lg font-bold text-val-red">
         !
       </span>
-      <p className="mt-1 font-display text-[20px] font-bold uppercase tracking-[0.02em] text-val-white">
+      <p className="mt-1 font-display text-xl font-bold uppercase tracking-[0.02em] text-val-white">
         {title}
       </p>
-      {hint && <p className="max-w-[420px] text-[14px] leading-relaxed text-val-muted">{hint}</p>}
+      {hint && <p className="max-w-[420px] text-sm leading-relaxed text-val-muted">{hint}</p>}
       {action && <div className="mt-2">{action}</div>}
     </div>
   )

@@ -197,7 +197,7 @@ export default function VetoPage() {
       <div className="mx-auto max-w-5xl px-5 py-12">
         <Link
           to={`/matches/${match.id}`}
-          className="text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
+          className="text-xs uppercase tracking-[0.08em] text-val-muted transition-colors hover:text-val-red"
         >
           <span className="mr-2 inline-block h-2 w-2 -translate-y-px rotate-45 border-b border-l border-current" aria-hidden />
           Back to the match
@@ -205,7 +205,7 @@ export default function VetoPage() {
 
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <Chip tone="soon">Veto</Chip>
-          <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
+          <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
             {match.roundName} - BO{match.bestOf}
           </span>
         </div>
@@ -233,7 +233,7 @@ export default function VetoPage() {
     <div className="mx-auto max-w-5xl px-5 py-12">
       <Link
         to={`/matches/${match.id}`}
-        className="text-xs uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red"
+        className="text-xs uppercase tracking-[0.08em] text-val-muted transition-colors hover:text-val-red"
       >
         <span className="mr-2 inline-block h-2 w-2 -translate-y-px rotate-45 border-b border-l border-current" aria-hidden />
         Back to the match
@@ -241,7 +241,7 @@ export default function VetoPage() {
 
       <div className="mt-6 flex flex-wrap items-center gap-3">
         <Chip tone="live">Veto</Chip>
-        <span className="text-xs uppercase tracking-[0.2em] text-val-muted">
+        <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
           {match.roundName} - BO{match.bestOf}
         </span>
       </div>
@@ -251,7 +251,7 @@ export default function VetoPage() {
       </h1>
 
       {inRoom && live !== 'live' && (
-        <p className="mt-3 flex items-center gap-3 text-xs uppercase tracking-[0.2em] text-val-muted">
+        <p className="mt-3 flex items-center gap-3 text-xs uppercase tracking-[0.08em] text-val-muted">
           {live === 'offline' ? (
             <>
               Live updates are off.
@@ -273,7 +273,7 @@ export default function VetoPage() {
           <button
             disabled={busy}
             onClick={() => void reset()}
-            className="text-[12px] uppercase tracking-[0.2em] text-val-muted transition-colors hover:text-val-red disabled:opacity-50"
+            className="text-xs uppercase tracking-[0.08em] text-val-muted transition-colors hover:text-val-red disabled:opacity-50"
           >
             Reset veto
           </button>
@@ -320,7 +320,7 @@ export default function VetoPage() {
         <Panel className="mt-8 p-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">
+              <p className="text-xs uppercase tracking-[0.08em] text-val-muted">
                 Step {veto.currentStepNumber} of {veto.totalSteps}
               </p>
               <p className="mt-2 font-display text-2xl">
@@ -362,7 +362,7 @@ export default function VetoPage() {
                   disabled={!canAct || busy}
                   onClick={() => act(0, side)}
                   className={[
-                    'panel-flat cut-tl-br h-24 border border-line font-display text-xl uppercase tracking-[0.15em] transition-all duration-200',
+                    'panel-flat cut-tl-br h-24 border border-line text-xl font-semibold uppercase tracking-[0.08em] transition-all duration-200',
                     canAct ? 'hover:-translate-y-0.5 hover:border-val-red hover:shadow-[0_14px_32px_rgba(255,70,85,0.18)]' : 'cursor-not-allowed opacity-60',
                   ].join(' ')}
                 >
@@ -394,8 +394,8 @@ export default function VetoPage() {
                   <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/60 to-transparent" />
                   <div className="relative flex h-full flex-col justify-end p-4">
                     <div className="flex items-end justify-between gap-2">
-                      <span className="font-display text-lg leading-none">{map.name}</span>
-                      <span className="text-[12px] uppercase tracking-[0.2em] text-val-muted">
+                      <span className="text-lg font-semibold leading-none">{map.name}</span>
+                      <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
                         {veto.currentStepAction === 'Ban' ? 'Ban' : 'Pick'}
                       </span>
                     </div>
@@ -408,10 +408,10 @@ export default function VetoPage() {
               {veto.maps.map((map) => (
                 <Panel key={map.mapNumber} className="flex items-center justify-between px-4 py-3">
                   <div className="flex items-center gap-3">
-                    <span className="font-display text-lg text-val-muted tabular">M{map.mapNumber}</span>
+                    <span className="text-lg text-val-muted tabular">M{map.mapNumber}</span>
                     <span className="text-sm">{map.mapName}</span>
                   </div>
-                  <span className="text-[12px] uppercase tracking-[0.16em] text-val-muted">
+                  <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
                     {map.pickedSide
                       ? `${map.pickedSide} - ${
                           map.sidePickedByTeamId === match.teamAId
@@ -446,7 +446,7 @@ export default function VetoPage() {
                 ].join(' ')}
               >
                 <div className="flex items-center gap-3">
-                  <span className="font-display text-xs text-val-muted tabular">
+                  <span className="text-xs text-val-muted tabular">
                     {String(step.stepNumber).padStart(2, '0')}
                   </span>
                   <span>{step.teamName}</span>
@@ -456,7 +456,7 @@ export default function VetoPage() {
                     {step.action}
                   </span>
                   {step.actedByAdmin && (
-                    <span className="text-[12px] uppercase tracking-[0.2em] text-val-muted">admin</span>
+                    <span className="text-xs uppercase tracking-[0.08em] text-val-muted">admin</span>
                   )}
                 </div>
                 <span className={step.mapName || step.side ? 'text-val-white' : 'text-val-muted/60'}>
