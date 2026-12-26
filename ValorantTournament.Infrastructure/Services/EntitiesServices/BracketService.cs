@@ -608,12 +608,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (round is null)
                 return new BracketResponseDTO { IsSuccess = false, Message = "Round not found." };
 
+            // Only the round's own time moves. Matches without an override
+            // inherit it (MatchSchedule reads round time when the match has
+            // none); a match the admin timed individually keeps its time,
+            // finished ones included, instead of being silently overwritten.
             round.ScheduledAt = setRoundTimeDTO.ScheduledAt;
-
-            // Every match in the round plays at the round's time.
-            var roundMatches = await _context.Matches.Where(m => m.RoundId == round.Id).ToListAsync();
-            foreach (var roundMatch in roundMatches)
-                roundMatch.ScheduledAt = setRoundTimeDTO.ScheduledAt;
 
             await _context.SaveChangesAsync();
 
