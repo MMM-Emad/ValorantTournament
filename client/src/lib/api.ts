@@ -1,5 +1,5 @@
 ﻿import axios from 'axios'
-import { session, tokenStore } from './session'
+import { onIdentityChange, session, tokenStore } from './session'
 
 export const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:5002'
 
@@ -104,13 +104,25 @@ async function requestRefresh(startedForId: string | undefined): Promise<string 
 // the retry delay) for a visitor whose cookie died days ago.
 let refreshEndedForId: string | undefined
 
+// A fresh sign-in (even the same account, in this tab or another) means
+// a new cookie: the old refusal must not poison it, or the first token
+// expiry after logging back in would log the player straight out again
+// without ever asking the server.
+onIdentityChange(() => {
+  refreshEndedForId = undefined
+  lastRefreshFailure = null
+})
+
 export function refreshAccessToken(): Promise<string | null> {
   const startedForId = session.get()?.id
   if (startedForId && startedForId === refreshEndedForId) return Promise.resolve(null)
   refreshInFlight ??= (async () => {
     try {
       const token = await requestRefresh(startedForId)
-      if (token) return token
+      if (token) {
+        refreshEndedForId = undefined
+        return token
+      }
 
       // Another tab may have rotated the shared cookie a moment ago: this tab
       // presented the old token and was refused, but the new cookie has landed
