@@ -347,13 +347,7 @@ export default function TournamentDetailPage() {
               </div>
               <div>
                 <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Registration</p>
-                <p className="font-display text-2xl tabular">
-                  {formatDate(tournament.registrationOpenAt)} - {formatDate(tournament.registrationCloseAt)}
-                </p>
-                <RegistrationCountdown
-                  tournament={tournament}
-                  className="mt-1.5 block text-[12px] uppercase tracking-[0.2em] text-val-red"
-                />
+                <RegistrationInfo tournament={tournament} />
               </div>
               <div>
                 <p className="text-[12px] uppercase tracking-[0.2em] text-val-muted">Format</p>
@@ -1118,6 +1112,32 @@ export default function TournamentDetailPage() {
         </div>
       </div>
     </div>
+  )
+}
+
+// Leaf on the shared 1s tick: while registration is ahead or open, the
+// dates and countdown; the moment it closes, just "Closed" — the old
+// deadline is noise once nobody can register.
+function RegistrationInfo({ tournament }: { tournament: Tournament }) {
+  const now = useNow()
+  const closed =
+    tournament.status === 'Running' ||
+    tournament.status === 'Finished' ||
+    !!tournament.bracketGeneratedAt ||
+    now >= new Date(tournament.registrationCloseAt).getTime()
+  if (closed) {
+    return <p className="font-display text-2xl uppercase">Closed</p>
+  }
+  return (
+    <>
+      <p className="font-display text-2xl tabular">
+        {formatDate(tournament.registrationOpenAt)} - {formatDate(tournament.registrationCloseAt)}
+      </p>
+      <RegistrationCountdown
+        tournament={tournament}
+        className="mt-1.5 block text-[12px] uppercase tracking-[0.2em] text-val-red"
+      />
+    </>
   )
 }
 
