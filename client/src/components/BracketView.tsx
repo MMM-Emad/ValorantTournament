@@ -71,7 +71,7 @@ function MatchCard({ match, connector }: { match: Match; connector: boolean }) {
 
   const body = (
     <div
-      data-bracket-card
+      {...(match.status === 'Bye' ? {} : { 'data-bracket-card': true })}
       className={[
         'panel-flat cut-tr relative border px-4 py-3 transition-all duration-200',
         match.status === 'AwaitingResult' ? 'border-val-red/45 shadow-[0_0_24px_rgba(255,70,85,0.10)]' : 'border-line',
@@ -114,6 +114,16 @@ function MatchCard({ match, connector }: { match: Match; connector: boolean }) {
       )}
     </div>
   )
+
+  // A bye is not a match anyone plays: leave its slot empty so the
+  // bracket keeps its shape without a card saying so. The invisible
+  // copy holds the exact height a real card would.
+  if (match.status === 'Bye')
+    return (
+      <div aria-hidden className="invisible">
+        {body}
+      </div>
+    )
 
   if (empty) return body
 
@@ -559,7 +569,14 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
       ]
     : bracket.upperBracket
 
-  const rounds = side === 'lower' ? bracket.lowerBracket : upperRounds
+  const allRounds = side === 'lower' ? bracket.lowerBracket : upperRounds
+  // A round where every match resolved as a bye (the usual lower-bracket
+  // first round when the upper draw had many byes) contains no match
+  // anyone will ever play; its column is pure width. Hide it entirely.
+  const visibleRounds = allRounds.filter(
+    (r) => r.matches.length === 0 || !r.matches.every((m) => m.status === 'Bye'),
+  )
+  const rounds = visibleRounds.length > 0 ? visibleRounds : allRounds
   const active =
     rounds.find((r) => r.id === roundId) ??
     rounds.find((r) => r.matches.some((m) => m.status === 'AwaitingResult')) ??
