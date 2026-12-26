@@ -12,6 +12,7 @@
         public DateTime? BracketGeneratedAt { get; set; }
         public string? BannerUrl { get; set; }
         public string? Rules { get; set; }
+        public string? DiscordInviteUrl { get; set; }
         public int TeamCount { get; set; }
         public bool RegistrationOpen { get; set; }
         // Winner of the terminal match; only set on Finished tournaments.

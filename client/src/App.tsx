@@ -19,6 +19,7 @@ import VetoPage from './pages/VetoPage'
 import TournamentsAdminPage from './pages/admin/TournamentsAdminPage'
 import MapsPage from './pages/admin/MapsPage'
 import AdminsPage from './pages/admin/AdminsPage'
+import PlayersPage from './pages/admin/PlayersPage'
 import FeedbackPage from './pages/FeedbackPage'
 import { AdminScopeProvider } from './lib/adminScope'
 
@@ -104,6 +105,14 @@ export default function App() {
           element={
             <ProtectedRoute staffOnly>
               <TournamentsAdminPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="admin/players"
+          element={
+            <ProtectedRoute staffOnly>
+              <PlayersPage />
             </ProtectedRoute>
           }
         />

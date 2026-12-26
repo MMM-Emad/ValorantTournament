@@ -137,6 +137,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if ((createTournamentDTO.Rules?.Trim().Length ?? 0) > MaxRulesLength)
                 return new TournamentResponseDTO { Message = "The rules are too long!" };
 
+            if (!TryNormalizeDiscordInvite(createTournamentDTO.DiscordInviteUrl, out var discordInviteUrl))
+                return new TournamentResponseDTO { Message = DiscordInviteMessage };
+
             // A missing date binds as default(DateTime) (year 1): with only
             // the close set, close > open passed and the tournament was
             // stored as open since year 1.
@@ -167,6 +170,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 RegistrationCloseAt = createTournamentDTO.RegistrationCloseAt,
                 Status = TournamentStatus.Draft,
                 Rules = CleanRules(createTournamentDTO.Rules),
+                DiscordInviteUrl = discordInviteUrl,
                 CreatedByUserId = userId,
                 CreatedAt = DateTime.UtcNow
             };
@@ -235,7 +239,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // The registration window itself freezes once the bracket is
             // drawn or the tournament is running: moving it then only
             // misleads players about a door that will not open. The name
-            // (and, before the start, the rules) can still be edited.
+            // (and, before registration closes, the rules) can still be edited.
             // Compared with a minute of slack: the edit form round-trips
             // through datetime-local, which drops seconds, so a tournament
             // created with seconds in its dates would otherwise look
@@ -251,16 +255,25 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if ((updateTournamentDTO.Rules?.Trim().Length ?? 0) > MaxRulesLength)
                 return new TournamentResponseDTO { Message = "The rules are too long!" };
 
-            // The rules lock at the start on every path, this one included: a rules
-            // change smuggled into a dates edit is still a rules change.
+            // The rules lock when registration closes, on every path, this one
+            // included: a rules change smuggled into a dates edit is still a
+            // rules change. Unchanged rules never block the rest of the edit.
             if (updateTournamentDTO.Rules is not null
                 && CleanRules(updateTournamentDTO.Rules) != tournament.Rules
                 && !RulesEditable(tournament))
                 return new TournamentResponseDTO { Message = RulesLockedMessage };
 
+            // The Discord invite never locks: a dead link has to be fixable
+            // mid-tournament. Null leaves it untouched, empty clears it.
+            string? discordInviteUrl = tournament.DiscordInviteUrl;
+            if (updateTournamentDTO.DiscordInviteUrl is not null
+                && !TryNormalizeDiscordInvite(updateTournamentDTO.DiscordInviteUrl, out discordInviteUrl))
+                return new TournamentResponseDTO { Message = DiscordInviteMessage };
+
             tournament.Name = updateTournamentDTO.Name.Trim();
             if (updateTournamentDTO.Rules is not null)
                 tournament.Rules = CleanRules(updateTournamentDTO.Rules);
+            tournament.DiscordInviteUrl = discordInviteUrl;
             tournament.HasLowerBracket = updateTournamentDTO.HasLowerBracket;
             // Locked window: keep the stored dates exactly. Writing the
             // sent values would let repeated sub-minute edits walk the
@@ -434,6 +447,37 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
+        public async Task<TournamentResponseDTO> UpdateDiscordInviteAsync(
+            int id, UpdateTournamentDiscordDTO dto, string userId, bool isMainAdmin)
+        {
+            var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == id);
+
+            if (tournament is null)
+                return new TournamentResponseDTO { Message = "Tournament not found!" };
+
+            // Same scope re-check as the rules endpoint. No status lock here:
+            // the invite stays editable even once the tournament is running
+            // or finished, because that is when a dead link hurts most.
+            if (!isMainAdmin
+                && !await _context.TournamentAdmins.AnyAsync(a => a.TournamentId == id && a.UserId == userId))
+                return new TournamentResponseDTO { Message = "You do not run this tournament." };
+
+            if (!TryNormalizeDiscordInvite(dto.DiscordInviteUrl, out var discordInviteUrl))
+                return new TournamentResponseDTO { Message = DiscordInviteMessage };
+
+            tournament.DiscordInviteUrl = discordInviteUrl;
+            await _context.SaveChangesAsync();
+
+            var teamCount = await _context.Teams.CountAsync(t => t.TournamentId == tournament.Id && (t.Status == TeamStatus.Registered || t.Status == TeamStatus.WithdrawalRequested));
+
+            return new TournamentResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Discord invite saved",
+                Tournament = ToDTO(tournament, teamCount)
+            };
+        }
+
         public async Task<TournamentResponseDTO> DeleteAsync(int id)
         {
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == id);
@@ -544,11 +588,63 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         }
 
         private const string RulesLockedMessage =
-            "The rules are locked once the tournament starts, so players keep the rules they signed up under.";
+            "The rules are locked once registration closes, so players keep the rules they signed up under.";
 
-        // Draft and Registration are editable; Running and Finished are the lock.
+        // Editable while the tournament is still a draft, or while registration
+        // is open in time: once the close time passes or the bracket is drawn,
+        // the rules players signed up under are fixed, for main admins too.
         private static bool RulesEditable(Tournament tournament) =>
-            tournament.Status is TournamentStatus.Draft or TournamentStatus.Registration;
+            tournament.Status == TournamentStatus.Draft
+            || (tournament.Status == TournamentStatus.Registration
+                && tournament.BracketGeneratedAt is null
+                && DateTime.UtcNow < tournament.RegistrationCloseAt);
+
+        private const string DiscordInviteMessage =
+            "That Discord invite does not look right. Paste a discord.gg or discord.com/invite link!";
+
+        // Only a real Discord invite is stored, in canonical
+        // https://discord.gg/<code> form. Pasting without a scheme, with
+        // http, or as discord.com/invite/<code> all land in the same shape;
+        // anything else (another host, a channel link, a query string) is
+        // refused instead of being shown to every visitor as a join button.
+        // Empty means no invite.
+        private static bool TryNormalizeDiscordInvite(string? value, out string? normalized)
+        {
+            normalized = null;
+            var clean = value?.Trim();
+            if (string.IsNullOrEmpty(clean))
+                return true;
+
+            if (!clean.Contains("://", StringComparison.Ordinal))
+                clean = "https://" + clean;
+
+            if (!Uri.TryCreate(clean, UriKind.Absolute, out var uri)
+                || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp)
+                || !string.IsNullOrEmpty(uri.UserInfo)
+                || !uri.IsDefaultPort
+                || !string.IsNullOrEmpty(uri.Query)
+                || !string.IsNullOrEmpty(uri.Fragment))
+                return false;
+
+            var host = uri.Host.ToLowerInvariant();
+            if (host.StartsWith("www.", StringComparison.Ordinal))
+                host = host[4..];
+
+            var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            string? code = (host, segments.Length) switch
+            {
+                ("discord.gg", 1) => segments[0],
+                ("discord.com", 2) when segments[0] == "invite" => segments[1],
+                ("discordapp.com", 2) when segments[0] == "invite" => segments[1],
+                _ => null,
+            };
+
+            if (code is null || !Regex.IsMatch(code, "^[A-Za-z0-9-]{2,64}$"))
+                return false;
+
+            normalized = "https://discord.gg/" + code;
+            return true;
+        }
 
         // Trimmed, and empty means no rules at all rather than a blank panel.
         private static string? CleanRules(string? rules)
@@ -612,6 +708,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             BracketGeneratedAt = tournament.BracketGeneratedAt,
             BannerUrl = tournament.BannerUrl,
             Rules = tournament.Rules,
+            DiscordInviteUrl = tournament.DiscordInviteUrl,
             TeamCount = teamCount,
             RegistrationOpen = IsRegistrationOpen(tournament),
             ChampionName = championName,

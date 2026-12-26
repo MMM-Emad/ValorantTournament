@@ -122,7 +122,7 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
         </div>
 
         {/* The card itself is a link; the share button stops the click from
-            navigating and shares/copies this tournament's URL instead. */}
+            navigating and copies this tournament's URL instead. */}
         <button
           type="button"
           aria-label={`Share ${name}`}
@@ -130,7 +130,7 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
           onClick={(e) => {
             e.preventDefault()
             e.stopPropagation()
-            void shareTournament(name, slug)
+            void shareTournament(slug)
           }}
           className="cut-tr absolute right-4 top-4 z-[2] flex h-8 w-8 items-center justify-center bg-ink-deep/60 text-val-white/80 backdrop-blur transition-colors hover:bg-val-red hover:text-white focus-visible:bg-val-red focus-visible:text-white"
         >

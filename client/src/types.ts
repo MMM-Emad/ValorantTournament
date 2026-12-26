@@ -94,6 +94,7 @@ export type Tournament = {
   bracketGeneratedAt: string | null
   bannerUrl: string | null
   rules: string | null
+  discordInviteUrl: string | null
   teamCount: number
   registrationOpen: boolean
   // Winner of the terminal match, set by the API on Finished tournaments.
@@ -132,6 +133,34 @@ export type TournamentResult = {
   isSuccess: boolean
   message: string | null
   tournament: Tournament | null
+}
+
+// The admin players directory. A main admin gets every account; a tournament
+// admin only the players of the tournaments they run, emails included so
+// they can reach their own registrants directly.
+export type PlayerMembership = {
+  tournamentId: number
+  tournamentName: string
+  teamId: number
+  teamName: string
+  role: string
+}
+
+export type PlayerDirectoryEntry = {
+  userId: string
+  userName: string
+  email: string
+  riotId: string
+  discordId: string
+  isMainAdmin: boolean
+  memberships: PlayerMembership[]
+}
+
+export type PlayerDirectory = {
+  isSuccess: boolean
+  message: string | null
+  isMainAdmin: boolean
+  players: PlayerDirectoryEntry[]
 }
 
 export type TeamMember = {

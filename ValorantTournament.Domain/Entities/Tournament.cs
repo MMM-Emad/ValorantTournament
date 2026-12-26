@@ -36,10 +36,17 @@ namespace ValorantTournament.Domain.Entites
         [MaxLength(200)]
         public string? BannerPublicId { get; set; }
 
-        // This tournament's own rules, plain text. Editable by its admins until the
-        // tournament starts; once Running the text players signed up under is fixed.
+        // This tournament's own rules, plain text. Editable by its admins until
+        // registration closes; after that the text players signed up under is fixed.
         [MaxLength(10000)]
         public string? Rules { get; set; }
+
+        // Invite link to this tournament's Discord server, shown to every visitor.
+        // Stored only in the canonical https://discord.gg/<code> form the service
+        // normalises to, and editable at any time: a dead invite has to be
+        // replaceable mid-tournament, unlike the rules.
+        [MaxLength(200)]
+        public string? DiscordInviteUrl { get; set; }
 
         public string CreatedByUserId { get; set; } = null!;
 

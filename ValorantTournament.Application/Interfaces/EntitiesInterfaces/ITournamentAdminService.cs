@@ -1,4 +1,5 @@
-﻿using ValorantTournament.Application.DTOs.TournamentDTOs;
+﻿using ValorantTournament.Application.DTOs.PlayerDTOs;
+using ValorantTournament.Application.DTOs.TournamentDTOs;
 
 namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
 {
@@ -29,6 +30,11 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
 
         // Turns the id of a match, a round or a team into the tournament it belongs to.
         Task<int?> ResolveTournamentIdAsync(TournamentScope scope, int id);
+
+        // The players directory: every account for a main admin, only the
+        // members of teams in the tournaments this user runs otherwise.
+        // Refused (IsSuccess false) for anyone who runs nothing.
+        Task<PlayerDirectoryResponseDTO> ListPlayersAsync(string userId, bool isMainAdmin);
 
         Task<TournamentAdminListResponseDTO> ListAsync(int tournamentId);
         Task<TournamentAdminResponseDTO> AddAsync(int tournamentId, string email, string addedByUserId);

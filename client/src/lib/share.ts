@@ -20,27 +20,13 @@ async function copyLink(url: string) {
   toast.success('Link copied.')
 }
 
-// Native share sheet where the browser has one (mostly phones); everywhere
-// else the link lands on the clipboard with a toast. Dismissing the share
-// sheet is not an error and stays silent; a real share failure still falls
-// back to copying so the click always does something.
-export async function shareLink(title: string, text: string, url: string) {
-  if (typeof navigator.share === 'function') {
-    try {
-      await navigator.share({ title, text, url })
-      return
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return
-    }
-  }
+// The share button copies the tournament link, nothing else: no native share
+// sheet, so the click always lands the link on the clipboard with a toast.
+export async function shareTournament(slug: string) {
+  const url = `${window.location.origin}/tournaments/${slug}`
   try {
     await copyLink(url)
   } catch {
     toast.error('Could not copy the link.')
   }
-}
-
-export function shareTournament(name: string, slug: string) {
-  const url = `${window.location.origin}/tournaments/${slug}`
-  return shareLink(`${name} - Clutched`, `Check out ${name} on Clutched.`, url)
 }

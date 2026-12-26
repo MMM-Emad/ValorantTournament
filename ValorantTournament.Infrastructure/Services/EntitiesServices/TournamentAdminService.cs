@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using ValorantTournament.Application.DTOs.PlayerDTOs;
 using ValorantTournament.Application.DTOs.TournamentDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
@@ -98,6 +99,107 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 default:
                     return null;
             }
+        }
+
+        public async Task<PlayerDirectoryResponseDTO> ListPlayersAsync(string userId, bool isMainAdmin)
+        {
+            // The scope is decided here, never by the caller: a main admin sees
+            // every account, a tournament admin only the players of the
+            // tournaments they run, and anyone else gets nothing. Emails are
+            // included so a tournament admin can reach their own registrants
+            // directly instead of going through a main admin.
+            List<int>? managedIds = null;
+            if (!isMainAdmin)
+            {
+                managedIds = await _context.TournamentAdmins
+                    .AsNoTracking()
+                    .Where(a => a.UserId == userId)
+                    .Select(a => a.TournamentId)
+                    .ToListAsync();
+
+                if (managedIds.Count == 0)
+                    return new PlayerDirectoryResponseDTO
+                    {
+                        Message = "You do not run a tournament, so there are no players to show."
+                    };
+            }
+
+            var membershipQuery = _context.TeamMembers.AsNoTracking().AsQueryable();
+            if (managedIds is not null)
+                membershipQuery = membershipQuery.Where(m => managedIds.Contains(m.TournamentId));
+
+            // One query for every seat in scope, names joined in, so the list
+            // never turns into a query per player. The cap is a backstop
+            // against an unbounded response, far above a real roster count.
+            var seats = await membershipQuery
+                .Join(_context.Teams.AsNoTracking(),
+                    m => m.TeamId, t => t.Id,
+                    (m, t) => new { m.UserId, m.TournamentId, m.TeamId, TeamName = t.Name, t.CaptainUserId })
+                .Join(_context.Tournaments.AsNoTracking(),
+                    x => x.TournamentId, t => t.Id,
+                    (x, t) => new
+                    {
+                        x.UserId,
+                        x.TournamentId,
+                        TournamentName = t.Name,
+                        x.TeamId,
+                        x.TeamName,
+                        x.CaptainUserId,
+                    })
+                .OrderBy(x => x.TournamentName)
+                .ThenBy(x => x.TeamName)
+                .Take(5000)
+                .ToListAsync();
+
+            var usersQuery = _context.Users.AsNoTracking().AsQueryable();
+            if (managedIds is not null)
+            {
+                var memberIds = seats.Select(x => x.UserId).Distinct().ToList();
+                usersQuery = usersQuery.Where(u => memberIds.Contains(u.Id));
+            }
+
+            var users = await usersQuery
+                .OrderBy(u => u.UserName)
+                .Take(2000)
+                .Select(u => new { u.Id, u.UserName, u.Email, u.RiotId, u.DiscordId })
+                .ToListAsync();
+
+            var mainAdminIds = (await _context.UserRoles
+                .Join(_context.Roles, ur => ur.RoleId, r => r.Id, (ur, r) => new { ur.UserId, r.Name })
+                .Where(x => x.Name == "Admin")
+                .Select(x => x.UserId)
+                .ToListAsync()).ToHashSet();
+
+            var seatsByUser = seats
+                .GroupBy(x => x.UserId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            return new PlayerDirectoryResponseDTO
+            {
+                IsSuccess = true,
+                IsMainAdmin = isMainAdmin,
+                Players = users.Select(u => new PlayerDirectoryEntryDTO
+                {
+                    UserId = u.Id,
+                    UserName = u.UserName ?? "Unknown",
+                    Email = u.Email ?? string.Empty,
+                    RiotId = u.RiotId,
+                    DiscordId = u.DiscordId,
+                    IsMainAdmin = mainAdminIds.Contains(u.Id),
+                    Memberships = seatsByUser.TryGetValue(u.Id, out var mine)
+                        ? mine.Select(x => new PlayerMembershipDTO
+                        {
+                            TournamentId = x.TournamentId,
+                            TournamentName = x.TournamentName,
+                            TeamId = x.TeamId,
+                            TeamName = x.TeamName,
+                            // Derived from the team's captain, so a transfer
+                            // shows correctly even if the stored role lags.
+                            Role = x.CaptainUserId == u.Id ? "Captain" : "Player",
+                        }).ToList()
+                        : new List<PlayerMembershipDTO>(),
+                }).ToList(),
+            };
         }
 
         public async Task<TournamentAdminListResponseDTO> ListAsync(int tournamentId)

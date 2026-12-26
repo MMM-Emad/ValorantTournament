@@ -14,8 +14,12 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
         Task<TournamentResponseDTO> SetBannerAsync(int id, IFormFile? banner);
 
         // Rules belong to the tournament: a main admin or one of its own admins may
-        // edit them, and only before the tournament starts.
+        // edit them, and only until registration closes.
         Task<TournamentResponseDTO> UpdateRulesAsync(int id, UpdateTournamentRulesDTO dto, string userId, bool isMainAdmin);
+
+        // The Discord invite is the tournament admin's to fix at any time, so it
+        // has its own endpoint instead of riding the general update.
+        Task<TournamentResponseDTO> UpdateDiscordInviteAsync(int id, UpdateTournamentDiscordDTO dto, string userId, bool isMainAdmin);
         Task<TournamentResponseDTO> DeleteAsync(int id);
 
         // The admin area's list: every tournament for a main admin, only the ones this

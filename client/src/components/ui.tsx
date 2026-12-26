@@ -1,9 +1,11 @@
-import type { ReactNode } from 'react'
+﻿import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 type ButtonProps = {
   children: ReactNode
   to?: string
+  // External link (the tournament Discord invite): a real anchor, new tab.
+  href?: string
   onClick?: () => void
   variant?: 'primary' | 'ghost' | 'quiet'
   size?: 'sm' | 'md' | 'lg'
@@ -46,6 +48,7 @@ function Arrow() {
 export function Button({
   children,
   to,
+  href,
   onClick,
   variant = 'primary',
   size = 'md',
@@ -74,6 +77,14 @@ export function Button({
       <Link to={to} className={cls}>
         {body}
       </Link>
+    )
+  }
+
+  if (href) {
+    return (
+      <a href={href} target="_blank" rel="noreferrer" className={cls}>
+        {body}
+      </a>
     )
   }
 

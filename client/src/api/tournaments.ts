@@ -32,6 +32,7 @@ export type TournamentInput = {
   registrationOpenAt: string
   registrationCloseAt: string
   rules?: string | null
+  discordInviteUrl?: string | null
 }
 
 export async function createTournament(payload: TournamentInput): Promise<Tournament | null> {
@@ -43,10 +44,19 @@ export async function updateTournament(id: number, payload: Omit<TournamentInput
   return put<unknown>(`/api/tournament/${id}`, payload)
 }
 
-// The tournament's own rules. The server locks them once the tournament starts,
+// The tournament's own rules. The server locks them once registration closes,
 // and only a main admin or this tournament's admin may save them.
 export async function updateTournamentRules(id: number, rules: string) {
   const result = await put<TournamentResult>(`/api/tournament/${id}/rules`, { rules })
+  return result?.tournament ?? null
+}
+
+// The tournament's Discord invite. Unlike the rules it stays editable at any
+// time, so a dead link can be replaced mid-tournament. Empty clears it.
+export async function updateTournamentDiscord(id: number, discordInviteUrl: string) {
+  const result = await put<TournamentResult>(`/api/tournament/${id}/discord`, {
+    discordInviteUrl,
+  })
   return result?.tournament ?? null
 }
 

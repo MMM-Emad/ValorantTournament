@@ -184,7 +184,7 @@ namespace ValorantTournament.API.Controllers
         }
 
         // A main admin or this tournament's own admin. The service re-checks scope
-        // and the start lock, so the rule does not rest on the filter alone.
+        // and the registration-close lock, so the rule does not rest on the filter alone.
         [RequireTournamentAdmin(TournamentScope.Tournament)]
         [HttpPut("{id:int}/rules")]
         public async Task<IActionResult> UpdateRules(int id, [FromBody] UpdateTournamentRulesDTO dto)
@@ -212,6 +212,38 @@ namespace ValorantTournament.API.Controllers
             }
 
             var response = ApiResponse.Success(result, "Tournament rules saved");
+            return Ok(response);
+        }
+
+        // A main admin or this tournament's own admin, at any time: unlike the
+        // rules, a dead Discord invite has to be replaceable mid-tournament.
+        [RequireTournamentAdmin(TournamentScope.Tournament)]
+        [HttpPut("{id:int}/discord")]
+        public async Task<IActionResult> UpdateDiscordInvite(int id, [FromBody] UpdateTournamentDiscordDTO dto)
+        {
+            var userId = CurrentUserId;
+
+            if (userId is null)
+            {
+                var unauthorized = ApiResponse.Unauthorized(new List<string> { "You are not authorized. Please log in." });
+                return Unauthorized(unauthorized);
+            }
+
+            var result = await _tournamentService.UpdateDiscordInviteAsync(id, dto, userId, User.IsInRole("Admin"));
+
+            if (!result.IsSuccess)
+            {
+                if (result.Tournament is null && result.Message == "Tournament not found!")
+                {
+                    var notFound = ApiResponse.NotFound(result.Message);
+                    return NotFound(notFound);
+                }
+
+                var badRequest = ApiResponse.BadRequest(new List<string> { result.Message });
+                return BadRequest(badRequest);
+            }
+
+            var response = ApiResponse.Success(result, "Discord invite saved");
             return Ok(response);
         }
 

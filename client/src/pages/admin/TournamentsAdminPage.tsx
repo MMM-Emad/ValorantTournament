@@ -118,6 +118,7 @@ export default function TournamentsAdminPage() {
   const [openAt, setOpenAt] = useState('')
   const [closeAt, setCloseAt] = useState('')
   const [rules, setRules] = useState('')
+  const [discordInvite, setDiscordInvite] = useState('')
   const [bannerFile, setBannerFile] = useState<File | null>(null)
   const [bannerPreview, setBannerPreview] = useState<string | null>(null)
 
@@ -133,6 +134,8 @@ export default function TournamentsAdminPage() {
   const [editCloseAt, setEditCloseAt] = useState('')
   const [editLower, setEditLower] = useState(false)
   const [editRules, setEditRules] = useState('')
+  const [editDiscordInvite, setEditDiscordInvite] = useState('')
+  const [editRulesLocked, setEditRulesLocked] = useState(false)
 
   const adminsSeq = useRef(0)
   const loadAdmins = useCallback(async (tournamentId: number) => {
@@ -249,6 +252,17 @@ export default function TournamentsAdminPage() {
     setEditCloseAt(toLocalInput(tournament.registrationCloseAt))
     setEditLower(tournament.hasLowerBracket)
     setEditRules(tournament.rules ?? '')
+    setEditDiscordInvite(tournament.discordInviteUrl ?? '')
+    // Mirrors the server lock at the moment the form opens; if registration
+    // closes while it sits open, the server refuses with the reason.
+    setEditRulesLocked(
+      !(
+        tournament.status === 'Draft' ||
+        (tournament.status === 'Registration' &&
+          !tournament.bracketGeneratedAt &&
+          Date.now() < new Date(tournament.registrationCloseAt).getTime())
+      ),
+    )
   }
 
   async function onEdit(event: React.FormEvent) {
@@ -262,6 +276,7 @@ export default function TournamentsAdminPage() {
           registrationOpenAt: toIso(editOpenAt),
           registrationCloseAt: toIso(editCloseAt),
           rules: editRules.trim() || null,
+          discordInviteUrl: editDiscordInvite.trim(),
         }),
       'Tournament updated.',
     )
@@ -280,6 +295,7 @@ export default function TournamentsAdminPage() {
         registrationOpenAt: toIso(openAt),
         registrationCloseAt: toIso(closeAt),
         rules: rules.trim() || null,
+        discordInviteUrl: discordInvite.trim() || null,
       })
       // The banner needs the tournament id, so it goes up right after the
       // create, in its own try: a failed banner must not hide a tournament
@@ -301,6 +317,7 @@ export default function TournamentsAdminPage() {
       setName('')
       setLowerBracket(false)
       setRules('')
+      setDiscordInvite('')
       setOpenAt('')
       setCloseAt('')
       setBannerFile(null)
@@ -384,10 +401,20 @@ export default function TournamentsAdminPage() {
               onChange={(e) => setRules(e.target.value)}
               rows={6}
               maxLength={10000}
-              placeholder="One rule per line. Plain text only; editable until the tournament starts."
+              placeholder="One rule per line. Plain text only; editable until registration closes."
               className="mt-2 w-full border border-line bg-ink px-4 py-3 text-sm outline-none placeholder:text-val-muted/50 focus:border-val-red"
             />
           </label>
+
+          <div className="sm:col-span-2">
+            <Field
+              label="Discord invite (optional)"
+              maxLength={200}
+              value={discordInvite}
+              onChange={(e) => setDiscordInvite(e.target.value)}
+              placeholder="discord.gg/your-server"
+            />
+          </div>
 
           <div className="sm:col-span-2">
             <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-val-muted">
@@ -553,9 +580,24 @@ export default function TournamentsAdminPage() {
                         onChange={(e) => setEditRules(e.target.value)}
                         rows={6}
                         maxLength={10000}
-                        className="mt-2 w-full border border-line bg-ink px-4 py-3 text-sm outline-none focus:border-val-red"
+                        disabled={editRulesLocked}
+                        className="mt-2 w-full border border-line bg-ink px-4 py-3 text-sm outline-none focus:border-val-red disabled:opacity-50"
                       />
+                      {editRulesLocked && (
+                        <span className="mt-1 block text-[12px] text-val-muted">
+                          Rules are locked: registration has closed.
+                        </span>
+                      )}
                     </label>
+                    <div className="sm:col-span-2">
+                      <Field
+                        label="Discord invite (optional)"
+                        maxLength={200}
+                        value={editDiscordInvite}
+                        onChange={(e) => setEditDiscordInvite(e.target.value)}
+                        placeholder="discord.gg/your-server"
+                      />
+                    </div>
                     <div className="flex gap-2 sm:col-span-2">
                       <Button type="submit" size="sm" disabled={busy}>
                         Save changes
@@ -572,7 +614,8 @@ export default function TournamentsAdminPage() {
                     </div>
                     <p className="text-[12px] text-val-muted sm:col-span-2">
                       Dates and format lock once the bracket is drawn or the tournament
-                      starts; the server refuses those edits with the reason.
+                      starts, and the rules lock when registration closes; the Discord
+                      invite stays editable. The server refuses locked edits with the reason.
                     </p>
                   </form>
                 )}

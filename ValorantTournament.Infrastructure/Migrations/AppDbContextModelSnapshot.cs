@@ -694,6 +694,10 @@ namespace ValorantTournament.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(450)");
 
+                    b.Property<string>("DiscordInviteUrl")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<bool>("HasLowerBracket")
                         .HasColumnType("bit");
 

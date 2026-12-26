@@ -17,8 +17,14 @@ namespace ValorantTournament.Application.DTOs.TournamentDTOs
 
         public DateTime RegistrationCloseAt { get; set; }
 
-        // Optional at creation; the tournament's admins can fill it in until it starts.
+        // Optional at creation; the tournament's admins can fill it in until
+        // registration closes.
         [MaxLength(10000)]
         public string? Rules { get; set; }
+
+        // Optional invite link to the tournament's Discord server. The service
+        // checks it really is a Discord invite before storing it.
+        [MaxLength(200)]
+        public string? DiscordInviteUrl { get; set; }
     }
 }

@@ -44,6 +44,7 @@ const playerLinks = [
 
 const adminLinks = [
   { to: '/admin/tournaments', label: 'Manage', end: false },
+  { to: '/admin/players', label: 'Players', end: false },
   { to: '/admin/maps', label: 'Maps', end: false },
   { to: '/admin/admins', label: 'Admins', end: false },
 ]
@@ -69,6 +70,7 @@ function pageTitle(pathname: string): string {
     '/forgot-password': 'Forgot password — Clutched',
     '/reset-password': 'Reset password — Clutched',
     '/admin/tournaments': 'Manage tournaments — Clutched',
+    '/admin/players': 'Players — Clutched',
     '/admin/maps': 'Maps — Clutched',
     '/admin/admins': 'Admins — Clutched',
   }
@@ -272,10 +274,10 @@ export default function Layout() {
   const user = useSession()
   const signedIn = Boolean(user)
   const { isMainAdmin, tournamentIds } = useAdminScope()
-  // A tournament admin gets the Manage tab and nothing else: maps, feedback and
-  // adding a main admin stay with a main admin.
+  // A tournament admin gets Manage and Players (scoped to their tournaments
+  // by the API): maps, feedback and adding a main admin stay with a main admin.
   const managesAny = isMainAdmin || tournamentIds.length > 0
-  const staffLinks = isMainAdmin ? adminLinks : adminLinks.slice(0, 1)
+  const staffLinks = isMainAdmin ? adminLinks : adminLinks.slice(0, 2)
   const barPrimaryLinks = signedIn ? [...primaryLinks, invitesLink] : primaryLinks
 
   // Any navigation closes the dropdowns and the mobile menu.
@@ -409,8 +411,10 @@ export default function Layout() {
                 </NavDropdown>
               </div>
             ) : signedIn && managesAny ? (
-              <div className="hidden md:block">
-                <NavItem {...adminLinks[0]} />
+              <div className="hidden items-center gap-4 md:flex lg:gap-6">
+                {staffLinks.map((l) => (
+                  <NavItem key={l.to} {...l} />
+                ))}
               </div>
             ) : null}
 

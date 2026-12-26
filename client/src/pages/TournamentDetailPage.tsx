@@ -13,7 +13,7 @@ import BracketView from '../components/BracketView'
 import { RegistrationCountdown, formatDate, formatOf } from '../components/TournamentCard'
 import { useNow } from '../lib/countdown'
 import { shareTournament } from '../lib/share'
-import { getTournamentBySlug, updateTournamentRules } from '../api/tournaments'
+import { getTournamentBySlug, updateTournamentDiscord, updateTournamentRules } from '../api/tournaments'
 import { listTeams } from '../api/teams'
 import { generateBracket, getBracket, publishBracket } from '../api/bracket'
 import { listMatches } from '../api/matches'
@@ -56,6 +56,10 @@ export default function TournamentDetailPage() {
   const [rulesDraft, setRulesDraft] = useState('')
   const [rulesError, setRulesError] = useState('')
   const [rulesBusy, setRulesBusy] = useState(false)
+  const [discordEditing, setDiscordEditing] = useState(false)
+  const [discordDraft, setDiscordDraft] = useState('')
+  const [discordError, setDiscordError] = useState('')
+  const [discordBusy, setDiscordBusy] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [sectionError, setSectionError] = useState('')
   // Hooks must run before the loading/not-found early returns below, in the
@@ -328,10 +332,15 @@ export default function TournamentDetailPage() {
 
             <div className="flex flex-wrap items-center gap-3">
               <RegisterTeamButton tournament={tournament} signedIn={signedIn} />
+              {tournament.discordInviteUrl && (
+                <Button variant="ghost" size="md" href={tournament.discordInviteUrl}>
+                  Join the Discord
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="md"
-                onClick={() => void shareTournament(tournament.name, tournament.slug)}
+                onClick={() => void shareTournament(tournament.slug)}
               >
                 <ShareIcon />
                 Share
@@ -448,7 +457,7 @@ export default function TournamentDetailPage() {
                         </Button>
                       </div>
                       <p className="text-xs text-val-muted">
-                        Rules lock once the tournament starts, so write them before the first match.
+                        Rules lock once registration closes, so write them before then.
                       </p>
                     </div>
                   ) : (
@@ -472,27 +481,116 @@ export default function TournamentDetailPage() {
                           ))}
                         </ul>
                       )}
-                      {isAdmin &&
-                        (tournament.status === 'Running' || tournament.status === 'Finished' ? (
-                          <p className="text-xs text-val-muted">
-                            Rules are locked: editing closes once the tournament starts.
-                          </p>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => {
-                              setRulesDraft(tournament.rules ?? '')
-                              setRulesError('')
-                              setRulesEditing(true)
-                            }}
-                          >
-                            {tournament.rules ? 'Edit rules' : 'Add rules'}
-                          </Button>
-                        ))}
+                      {isAdmin && (
+                        <RulesEditControl
+                          tournament={tournament}
+                          onEdit={() => {
+                            setRulesDraft(tournament.rules ?? '')
+                            setRulesError('')
+                            setRulesEditing(true)
+                          }}
+                        />
+                      )}
                     </div>
                   )}
                 </Panel>
+
+                {(isAdmin || tournament.discordInviteUrl) && (
+                  <>
+                    <div className="mt-6">
+                      <SectionTitle label="Discord" title="Tournament server" />
+                    </div>
+                    <Panel className="mt-4 p-6">
+                      {discordEditing ? (
+                        <div className="space-y-3">
+                          <input
+                            value={discordDraft}
+                            onChange={(e) => setDiscordDraft(e.target.value)}
+                            maxLength={200}
+                            placeholder="discord.gg/your-server"
+                            className="w-full border border-line bg-ink px-4 py-3 text-sm outline-none placeholder:text-val-muted/50 focus:border-val-red"
+                          />
+                          {discordError && <p className="text-sm text-val-red">{discordError}</p>}
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              size="sm"
+                              disabled={discordBusy}
+                              onClick={async () => {
+                                setDiscordBusy(true)
+                                setDiscordError('')
+                                try {
+                                  const saved = await updateTournamentDiscord(
+                                    tournament.id,
+                                    discordDraft.trim(),
+                                  )
+                                  if (saved) setTournament(saved)
+                                  setDiscordEditing(false)
+                                  toast.success('Discord invite saved.')
+                                } catch (e) {
+                                  setDiscordError(
+                                    e instanceof Error
+                                      ? errorMessage(e)
+                                      : 'Could not save the Discord invite.',
+                                  )
+                                } finally {
+                                  setDiscordBusy(false)
+                                }
+                              }}
+                            >
+                              Save invite
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={discordBusy}
+                              onClick={() => setDiscordEditing(false)}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                          <p className="text-xs text-val-muted">
+                            A discord.gg or discord.com/invite link. It stays editable at any
+                            time, and leaving it empty removes the join button.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-4">
+                          {tournament.discordInviteUrl ? (
+                            <p className="text-sm leading-6 text-val-muted">
+                              Players meet in the tournament Discord server.{' '}
+                              <a
+                                href={tournament.discordInviteUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-val-red underline-offset-4 hover:underline"
+                              >
+                                Join the Discord
+                              </a>
+                            </p>
+                          ) : (
+                            <p className="text-sm leading-6 text-val-muted">
+                              No Discord server linked yet. Add the invite and every visitor
+                              gets a join button in the header.
+                            </p>
+                          )}
+                          {isAdmin && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => {
+                                setDiscordDraft(tournament.discordInviteUrl ?? '')
+                                setDiscordError('')
+                                setDiscordEditing(true)
+                              }}
+                            >
+                              {tournament.discordInviteUrl ? 'Edit Discord invite' : 'Add Discord invite'}
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </Panel>
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -887,6 +985,36 @@ export default function TournamentDetailPage() {
         </div>
       </div>
     </div>
+  )
+}
+
+// Leaf on the shared 1s tick, mirroring the server's rules lock: editable in
+// Draft, or in Registration until the close time passes or the bracket is
+// drawn. The button turns into the lock note the moment registration closes.
+function RulesEditControl({
+  tournament,
+  onEdit,
+}: {
+  tournament: Tournament
+  onEdit: () => void
+}) {
+  const now = useNow()
+  const editable =
+    tournament.status === 'Draft' ||
+    (tournament.status === 'Registration' &&
+      !tournament.bracketGeneratedAt &&
+      now < new Date(tournament.registrationCloseAt).getTime())
+  if (!editable) {
+    return (
+      <p className="text-xs text-val-muted">
+        Rules are locked: editing closed when registration closed.
+      </p>
+    )
+  }
+  return (
+    <Button size="sm" variant="ghost" onClick={onEdit}>
+      {tournament.rules ? 'Edit rules' : 'Add rules'}
+    </Button>
   )
 }
 
