@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using System.Text.RegularExpressions;
 using ValorantTournament.Application.DTOs;
 using ValorantTournament.Application.DTOs.TournamentDTOs;
@@ -20,11 +21,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         private readonly AppDbContext _context;
         private readonly ISaveFileService _files;
+        private readonly ILogger<TournamentService> _logger;
 
-        public TournamentService(AppDbContext context, ISaveFileService files)
+        public TournamentService(AppDbContext context, ISaveFileService files,
+            ILogger<TournamentService> logger)
         {
             _context = context;
             _files = files;
+            _logger = logger;
         }
 
         public async Task<TournamentListResponseDTO> GetAllAsync(string? status)
@@ -322,18 +326,33 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 uploaded = await _files.UploadImageAsync(banner);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // Cloudinary unreachable or misconfigured: the old banner simply stays.
+                _logger.LogError(ex, "Banner upload failed for tournament {TournamentId}", id);
                 return new TournamentResponseDTO { Message = "The banner could not be uploaded. Try again!" };
             }
 
             if (string.IsNullOrWhiteSpace(uploaded.URL))
                 return new TournamentResponseDTO { Message = "The banner could not be uploaded. Try again!" };
 
-            // Replacing is an overwrite: the old Cloudinary asset is left alone.
+            var oldPublicId = tournament.BannerPublicId;
             tournament.BannerUrl = uploaded.URL;
-            await _context.SaveChangesAsync();
+            tournament.BannerPublicId = uploaded.PublicId;
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch
+            {
+                // The row never pointed at the new asset; do not leak it.
+                await DeleteBannerQuietlyAsync(uploaded.PublicId);
+                throw;
+            }
+
+            // The replacement is saved, so the old asset can go.
+            if (oldPublicId is not null && oldPublicId != uploaded.PublicId)
+                await DeleteBannerQuietlyAsync(oldPublicId);
 
             var teamCount = await _context.Teams.CountAsync(t => t.TournamentId == tournament.Id);
 
@@ -411,10 +430,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 await _context.SaveChangesAsync();
             }
 
+            var bannerPublicId = tournament.BannerPublicId;
             _context.Tournaments.Remove(tournament);
             await _context.SaveChangesAsync();
 
             await transaction.CommitAsync();
+
+            // After the commit, so a rolled-back delete keeps its banner.
+            await DeleteBannerQuietlyAsync(bannerPublicId);
 
             return new TournamentResponseDTO { IsSuccess = true, Message = "Tournament deleted successfully" };
         }
@@ -525,6 +548,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var lowered = value.Trim().ToLowerInvariant();
             var dashed = Regex.Replace(lowered, "[^a-z0-9]+", "-");
             return dashed.Trim('-');
+        }
+
+        private async Task DeleteBannerQuietlyAsync(string? publicId)
+        {
+            if (string.IsNullOrWhiteSpace(publicId)) return;
+            try { await _files.DeleteFileAsync(publicId, "image"); }
+            catch (Exception ex)
+            {
+                // Best effort: the tournament state is already correct; a
+                // leaked asset is a cleanup job, not a failed request.
+                _logger.LogWarning(ex, "Could not delete banner asset {PublicId}", publicId);
+            }
         }
 
         private static TournamentDTO ToDTO(

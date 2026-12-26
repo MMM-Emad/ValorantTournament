@@ -168,7 +168,11 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
             //services.AddScoped<IEmailService, EmailService>();
             services.AddScoped<IEmailService, BrevoEmailService>();
             services.AddScoped<IOTPService, OTPService>();
-            services.AddScoped<ISaveFileService, SaveFileService>();
+            // Singleton: the service holds one Cloudinary client (and its
+            // HttpClient) for the process. Scoped meant a fresh client on
+            // every request that touched a controller injecting it — even
+            // plain tournament reads — which is how SNAT ports run out.
+            services.AddSingleton<ISaveFileService, SaveFileService>();
 
             services.AddScoped<IMapService, MapService>();
             services.AddScoped<ITournamentService, TournamentService>();

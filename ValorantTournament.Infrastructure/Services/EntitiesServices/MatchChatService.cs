@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using ValorantTournament.Application.DTOs.ChatDTOs;
 using ValorantTournament.Application.Interfaces;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
@@ -18,11 +19,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         private readonly AppDbContext _context;
         private readonly ISaveFileService _files;
+        private readonly ILogger<MatchChatService> _logger;
 
-        public MatchChatService(AppDbContext context, ISaveFileService files)
+        public MatchChatService(AppDbContext context, ISaveFileService files,
+            ILogger<MatchChatService> logger)
         {
             _context = context;
             _files = files;
+            _logger = logger;
         }
 
         public async Task<bool> CanAccessAsync(int matchId, string userId, bool isAdmin)
@@ -204,7 +208,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         {
             if (string.IsNullOrWhiteSpace(publicId)) return;
             try { await _files.DeleteFileAsync(publicId, "image"); }
-            catch { /* best effort: the refusal matters more than the orphan */ }
+            catch (Exception ex)
+            {
+                // Best effort: the refusal matters more than the orphan.
+                _logger.LogWarning(ex, "Could not delete orphaned screenshot {PublicId}", publicId);
+            }
         }
 
         private async Task<Dictionary<string, string>> NamesAsync(List<string> userIds)
@@ -251,9 +259,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
                 return (uploaded.URL, uploaded.PublicId, null);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // Cloudinary unreachable or misconfigured: the message is simply not sent.
+                _logger.LogError(ex, "Screenshot upload failed");
                 return (null, null, "The screenshot could not be uploaded. Try again.");
             }
         }

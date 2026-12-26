@@ -31,6 +31,11 @@ namespace ValorantTournament.Domain.Entites
         [MaxLength(300)]
         public string? BannerUrl { get; set; }
 
+        // Cloudinary id of the banner, so replacing or deleting the
+        // tournament can remove the old asset instead of leaking it.
+        [MaxLength(200)]
+        public string? BannerPublicId { get; set; }
+
         // This tournament's own rules, plain text. Editable by its admins until the
         // tournament starts; once Running the text players signed up under is fixed.
         [MaxLength(10000)]

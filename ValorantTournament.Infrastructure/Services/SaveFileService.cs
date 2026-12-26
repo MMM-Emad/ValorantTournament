@@ -1,6 +1,7 @@
 ﻿using CloudinaryDotNet;
 using CloudinaryDotNet.Actions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Net;
 using ValorantTournament.Application.DTOs;
@@ -14,9 +15,10 @@ namespace ValorantTournament.Infrastructure.Services
     public class SaveFileService : ISaveFileService
     {
         private readonly Cloudinary _cloudinary;
+        private readonly ILogger<SaveFileService> _logger;
         private const long MaxSize = 10 * 1024 * 1024;
 
-        public SaveFileService(IOptions<CloudinarySettings> options)
+        public SaveFileService(IOptions<CloudinarySettings> options, ILogger<SaveFileService> logger)
         {
             var account = new Account(
                 options.Value.CloudName,
@@ -26,12 +28,13 @@ namespace ValorantTournament.Infrastructure.Services
 
             _cloudinary = new Cloudinary(account);
             _cloudinary.Api.Secure = true;
+            _logger = logger;
         }
 
         public async Task<SaveFileResultDTO> UploadImageAsync(IFormFile file)
         {
             ValidateFile(file, MaxSize);
-            ValidateImage(file);
+            await ValidateImageAsync(file);
 
             // The stream belongs to the request body; Cloudinary reads it during the
             // upload, so it is released straight after instead of waiting for the GC.
@@ -44,8 +47,12 @@ namespace ValorantTournament.Infrastructure.Services
             };
 
             var result = await _cloudinary.UploadAsync(uploadParams);
-            if (result.Error is not null)
-                throw new Exception($"Cloudinary upload failed: {result.Error.Message}");
+            if (result.Error is not null || result.SecureUrl is null)
+            {
+                _logger.LogError("Cloudinary image upload failed: {Error}",
+                    result.Error?.Message ?? "no URL returned");
+                throw new Exception("Cloudinary upload failed.");
+            }
 
             return new SaveFileResultDTO { URL = result.SecureUrl.ToString(), PublicId = result.PublicId };
         }
@@ -63,8 +70,12 @@ namespace ValorantTournament.Infrastructure.Services
             };
 
             var result = await _cloudinary.UploadAsync(uploadParams);
-            if (result.Error is not null)
-                throw new Exception($"Cloudinary upload failed: {result.Error.Message}");
+            if (result.Error is not null || result.SecureUrl is null)
+            {
+                _logger.LogError("Cloudinary raw upload failed: {Error}",
+                    result.Error?.Message ?? "no URL returned");
+                throw new Exception("Cloudinary upload failed.");
+            }
 
             return new SaveFileResultDTO { URL = result.SecureUrl.ToString(), PublicId = result.PublicId };
         }
@@ -87,10 +98,28 @@ namespace ValorantTournament.Infrastructure.Services
         private static readonly HashSet<string> ImageContentTypes =
             new(StringComparer.OrdinalIgnoreCase) { "image/png", "image/jpeg", "image/webp" };
 
-        private static void ValidateImage(IFormFile file)
+        private static async Task ValidateImageAsync(IFormFile file)
         {
             if (!ImageExtensions.Contains(Path.GetExtension(file.FileName))
                 || !ImageContentTypes.Contains(file.ContentType))
+                throw new BadRequestException("Only png, jpg or webp images can be uploaded.");
+
+            // Extension and ContentType are whatever the caller claims; the
+            // header bytes are not. A renamed script or archive stops here
+            // instead of being stored and served back as an "image".
+            var header = new byte[12];
+            int read;
+            using (var stream = file.OpenReadStream())
+                read = await stream.ReadAsync(header.AsMemory(0, header.Length));
+
+            bool png = read >= 8
+                && header.AsSpan(0, 8).SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
+            bool jpeg = read >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF;
+            bool webp = read >= 12
+                && header.AsSpan(0, 4).SequenceEqual("RIFF"u8)
+                && header.AsSpan(8, 4).SequenceEqual("WEBP"u8);
+
+            if (!png && !jpeg && !webp)
                 throw new BadRequestException("Only png, jpg or webp images can be uploaded.");
         }
 

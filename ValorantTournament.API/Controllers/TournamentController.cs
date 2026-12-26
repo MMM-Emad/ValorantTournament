@@ -162,6 +162,7 @@ namespace ValorantTournament.API.Controllers
         // One endpoint for both cases: a banner right after the create, and a replacement later.
         [RequireTournamentAdmin(TournamentScope.Tournament)]
         [HttpPost("{id:int}/banner")]
+        [RequestSizeLimit(6 * 1024 * 1024)]
         public async Task<IActionResult> UploadBanner(int id, [FromForm] TournamentBannerForm form)
         {
             var result = await _tournamentService.SetBannerAsync(id, form.Banner);

@@ -673,6 +673,10 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("BannerPublicId")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<string>("BannerUrl")
                         .HasMaxLength(300)
                         .HasColumnType("nvarchar(300)");

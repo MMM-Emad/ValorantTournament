@@ -51,6 +51,7 @@ namespace ValorantTournament.API.Controllers
         // riding the global per-IP limit.
         [EnableRateLimiting(RateLimitPolicies.ChatUpload)]
         [HttpPost]
+        [RequestSizeLimit(6 * 1024 * 1024)]
         public async Task<IActionResult> Send(int matchId, [FromForm] SendMatchMessageForm form)
         {
             var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, CurrentUserId);
