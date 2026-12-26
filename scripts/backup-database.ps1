@@ -58,6 +58,11 @@
 
 .NOTES
     Scheduling and restore steps are documented in OPS.md at the repo root.
+
+    Azure SQL Database (PaaS) does not support BACKUP TO DISK at all:
+    this script is for a self-managed SQL Server. On Azure SQL use its
+    automated backups / point-in-time restore, plus periodic .bacpac
+    exports if you want a copy outside Azure.
 #>
 [CmdletBinding()]
 param(
@@ -89,7 +94,10 @@ function Write-Log {
 function Invoke-SqlCmd {
     param([string]$Query)
 
-    $arguments = @('-S', $Server, '-b', '-Q', $Query)
+    # -C trusts the server certificate: modern sqlcmd encrypts by default
+    # and fails against Express/self-signed setups without it. -x stops
+    # sqlcmd variable substitution mangling paths containing $(...).
+    $arguments = @('-S', $Server, '-b', '-C', '-x', '-Q', $Query)
     if ($SqlUser) {
         # No -P: sqlcmd reads the password from SQLCMDPASSWORD itself, so it
         # never appears on a command line other processes can inspect.
@@ -130,7 +138,9 @@ try {
     # Escape for T-SQL: ] inside a bracketed identifier, ' inside a string.
     $escapedDatabase = $Database.Replace(']', ']]')
     $escapedPath = $backupPath.Replace("'", "''")
-    $options = if ($NoCompression) { 'CHECKSUM' } else { 'COMPRESSION, CHECKSUM' }
+    # COPY_ONLY so this never disturbs a differential/log backup chain;
+    # INIT so a same-second rerun overwrites instead of appending a set.
+    $options = if ($NoCompression) { 'COPY_ONLY, INIT, CHECKSUM' } else { 'COPY_ONLY, INIT, COMPRESSION, CHECKSUM' }
 
     Write-Log "Backing up [$Database] on $Server to $backupPath"
     $backupQuery = "BACKUP DATABASE [$escapedDatabase] TO DISK = N'$escapedPath' WITH $options;"
@@ -158,8 +168,12 @@ try {
     # Prune only this database's backups, only in this directory, only after
     # a verified backup exists. The file just written is excluded explicitly.
     $cutoff = (Get-Date).AddDays(-$RetentionDays)
+    # Exact timestamp shape only: a plain "$safeDatabase-*.bak" filter
+    # would also match (and prune) another database whose name merely
+    # starts with this one, e.g. Clutched-Archive-20260101-000000.bak.
+    $ownBackupPattern = '^' + [regex]::Escape($safeDatabase) + '-\d{8}-\d{6}\.bak$'
     $expired = @(Get-ChildItem -LiteralPath $BackupDirectory -Filter "$safeDatabase-*.bak" -File |
-        Where-Object { $_.LastWriteTime -lt $cutoff -and $_.FullName -ne $backupFile.FullName })
+        Where-Object { $_.Name -match $ownBackupPattern -and $_.LastWriteTime -lt $cutoff -and $_.FullName -ne $backupFile.FullName })
 
     foreach ($file in $expired) {
         Remove-Item -LiteralPath $file.FullName -Force

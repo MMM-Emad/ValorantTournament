@@ -22,15 +22,16 @@
         public static async Task<HealthCheckResult> EvaluateAsync(
             Func<CancellationToken, Task<bool>> canConnect,
             TimeSpan? timeout = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            Action<Task>? onAbandoned = null)
         {
             var limit = timeout ?? DefaultTimeout;
             var reachable = false;
+            var timeoutSource =
+                CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
             try
             {
-                using var timeoutSource =
-                    CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeoutSource.CancelAfter(limit);
 
                 var check = canConnect(timeoutSource.Token);
@@ -42,18 +43,27 @@
                 if (finished == check)
                 {
                     reachable = await check;
+                    timeoutSource.Dispose();
                 }
                 else
                 {
-                    // Nobody will await the abandoned check now; observe its
-                    // fault so it does not surface later as unobserved.
+                    // The check is still running against the caller's
+                    // DbContext: disposing the token source (or the scope
+                    // behind it) now would pull the rug from under it.
+                    // Both wait for the abandoned task to actually finish.
                     _ = check.ContinueWith(
-                        task => _ = task.Exception,
-                        TaskContinuationOptions.OnlyOnFaulted);
+                        task =>
+                        {
+                            _ = task.Exception;
+                            timeoutSource.Dispose();
+                        },
+                        TaskScheduler.Default);
+                    onAbandoned?.Invoke(check);
                 }
             }
             catch (Exception)
             {
+                timeoutSource.Dispose();
                 // Unreachable, timed out, bad connection string — from the
                 // monitor's side these are all the same answer. The detail
                 // belongs in the server logs, not in a public response.

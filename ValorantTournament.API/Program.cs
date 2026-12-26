@@ -43,7 +43,15 @@ namespace ValorantTournament.API
             var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
 
             if (allowedOrigins is null || allowedOrigins.Length == 0)
+            {
+                // Falling back to localhost in production means the deployed
+                // site is silently CORS-blocked with nothing in the logs.
+                if (!builder.Environment.IsDevelopment())
+                    throw new InvalidOperationException(
+                        "Cors:AllowedOrigins is not configured. Set it to the site's origin(s) in production.");
+
                 allowedOrigins = new[] { "http://localhost:5173", "https://localhost:5173" };
+            }
 
             builder.Services.AddCors(options =>
             {

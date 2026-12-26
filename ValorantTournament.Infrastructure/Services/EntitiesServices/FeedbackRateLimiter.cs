@@ -1,4 +1,4 @@
-namespace ValorantTournament.Infrastructure.Services.EntitiesServices
+﻿namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 {
     // Sliding window per IP for the public contact form: 3 an hour, 10 a day. In memory
     // on purpose - the API runs as a single instance and this must not cost a package
@@ -8,6 +8,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private const int PerHour = 3;
         private const int PerDay = 10;
         private const int SweepThreshold = 512;
+
+        // A sweep is O(n) inside the lock, so it runs at most once a
+        // minute no matter how many distinct IPs arrive; the hard cap
+        // bounds memory when a flood of fresh IPs outruns the sweep.
+        private const int MaxTrackedKeys = 10_000;
+        private static readonly TimeSpan SweepInterval = TimeSpan.FromMinutes(1);
+        private DateTime _lastSweep = DateTime.MinValue;
 
         private static readonly TimeSpan HourWindow = TimeSpan.FromHours(1);
         private static readonly TimeSpan DayWindow = TimeSpan.FromDays(1);
@@ -22,11 +29,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             lock (_gate)
             {
-                if (_hits.Count > SweepThreshold)
+                if (_hits.Count > SweepThreshold && now - _lastSweep >= SweepInterval)
+                {
+                    _lastSweep = now;
                     Sweep(now);
+                }
 
                 if (!_hits.TryGetValue(key, out var hits))
                 {
+                    if (_hits.Count >= MaxTrackedKeys)
+                        return "Too many messages right now. Try again later.";
+
                     hits = new List<DateTime>();
                     _hits[key] = hits;
                 }

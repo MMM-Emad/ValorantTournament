@@ -11,7 +11,17 @@ namespace ValorantTournament.API.Json
     {
         public override DateTime Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
-            var value = reader.GetDateTime();
+            DateTime value;
+            try
+            {
+                value = reader.GetDateTime();
+            }
+            catch (Exception ex) when (ex is FormatException or InvalidOperationException)
+            {
+                // A malformed date in the request body is the caller's
+                // error (400), not a server fault (500).
+                throw new JsonException("The value is not a valid date.", ex);
+            }
             return value.Kind == DateTimeKind.Local
                 ? value.ToUniversalTime()
                 : DateTime.SpecifyKind(value, DateTimeKind.Utc);

@@ -73,6 +73,30 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
                 throw new InvalidOperationException(
                     $"Missing JWT configuration: {string.Join(", ", missingJwt.Select(k => $"JWT:{k}"))}. Set them in user secrets or environment variables.");
 
+            // HS256 with a short key is brute-forceable offline from any
+            // captured token; refuse to start rather than sign with it.
+            if (Encoding.UTF8.GetByteCount(configuration["JWT:Key"]!) < 32)
+                throw new InvalidOperationException(
+                    "JWT:Key must be at least 32 bytes. Use a long random secret.");
+
+            if (env.IsProduction())
+            {
+                // Each of these otherwise fails later, one feature at a time:
+                // no database, no OTP email, no image uploads. Name them all
+                // at startup instead.
+                var missing = new List<string>();
+                if (string.IsNullOrWhiteSpace(ConnectionString))
+                    missing.Add("ConnectionStrings:ValorantTournamentDb");
+                foreach (var key in new[] { "BrevoSettings:ApiKey", "BrevoSettings:SenderEmail",
+                                            "CloudinarySettings:CloudName", "CloudinarySettings:ApiKey",
+                                            "CloudinarySettings:ApiSecret" })
+                    if (string.IsNullOrWhiteSpace(configuration[key]))
+                        missing.Add(key);
+                if (missing.Count > 0)
+                    throw new InvalidOperationException(
+                        $"Missing production configuration: {string.Join(", ", missing)}.");
+            }
+
             services.Configure<JWT>(configuration.GetSection("JWT"));
             services.Configure<ResendSettings>(configuration.GetSection("ResendSettings"));
             services.Configure<CloudinarySettings>(configuration.GetSection("CloudinarySettings"));

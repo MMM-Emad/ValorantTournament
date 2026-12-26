@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ValorantTournament.Infrastructure.Persistence;
 
@@ -38,11 +38,29 @@ namespace ValorantTournament.Infrastructure.Services
             : this(
                 async cancellationToken =>
                 {
-                    using var scope = scopeFactory.CreateScope();
-                    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-                    return await DatabaseHealthCheck.EvaluateAsync(
-                        token => db.Database.CanConnectAsync(token),
-                        cancellationToken: cancellationToken);
+                    var scope = scopeFactory.CreateScope();
+                    var abandoned = false;
+                    try
+                    {
+                        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                        return await DatabaseHealthCheck.EvaluateAsync(
+                            token => db.Database.CanConnectAsync(token),
+                            cancellationToken: cancellationToken,
+                            // A check that outlives the timeout still holds
+                            // this scope's DbContext; dispose only when it
+                            // truly finishes.
+                            onAbandoned: check =>
+                            {
+                                abandoned = true;
+                                _ = check.ContinueWith(
+                                    _ => scope.Dispose(), TaskScheduler.Default);
+                            });
+                    }
+                    finally
+                    {
+                        if (!abandoned)
+                            scope.Dispose();
+                    }
                 },
                 TimeProvider.System,
                 HealthyTtl,

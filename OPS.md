@@ -54,6 +54,10 @@ for usage. Notes:
   running as an account that has `BACKUP DATABASE` permission. If a SQL login
   is used, its password comes from the `SQLCMDPASSWORD` environment variable
   only — never put it in the script or the task command line.
+- **Azure SQL Database (PaaS)** does not support `BACKUP TO DISK`, so this
+  script cannot back it up. There, rely on Azure SQL automated backups /
+  point-in-time restore, and export a `.bacpac` periodically if you want a
+  copy outside Azure.
 - A backup on the same disk as the database is not a backup. Copy the `.bak`
   files somewhere else (another machine, object storage) on a schedule.
 
