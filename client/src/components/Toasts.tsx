@@ -1,4 +1,4 @@
-import { dismissToast, pauseToast, resumeToast, useToasts, type ToastItem } from '../lib/toast'
+﻿import { dismissToast, pauseToast, resumeToast, useToasts, type ToastItem } from '../lib/toast'
 
 function ToastCard({ item }: { item: ToastItem }) {
   const isError = item.tone === 'error'
@@ -36,7 +36,11 @@ export default function Toasts() {
   const toasts = useToasts()
   if (toasts.length === 0) return null
   return (
-    <div className="pointer-events-none fixed inset-x-4 bottom-4 z-50 flex flex-col items-stretch gap-2 sm:inset-x-auto sm:right-5 sm:items-end">
+    // Top-right on desktop, under the sticky navbar: near where the eye
+    // already is after an action, and clear of the chat input and bracket
+    // controls a bottom toast would cover. Mobile keeps the bottom bar,
+    // where a top toast would sit on the header and menu.
+    <div className="pointer-events-none fixed inset-x-4 bottom-4 z-50 flex flex-col items-stretch gap-2 sm:inset-x-auto sm:bottom-auto sm:right-5 sm:top-24 sm:items-end">
       {toasts.map((item) => (
         <ToastCard key={item.id} item={item} />
       ))}

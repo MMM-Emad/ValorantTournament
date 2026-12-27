@@ -5,6 +5,7 @@ import { Button, Chip, EmptyState, SectionTitle, Skeleton, SkeletonRegion, Stat,
 import { useSession } from '../lib/session'
 import { listTournaments } from '../api/tournaments'
 import { errorMessage } from '../lib/api'
+import { useNow } from '../lib/countdown'
 import type { Tournament } from '../types'
 
 const steps = [
@@ -142,12 +143,7 @@ export default function HomePage() {
                         <p className="text-xs uppercase tracking-[0.08em] text-val-muted">Teams</p>
                         <p className="font-display text-2xl tabular">{featured?.teamCount ?? 0}</p>
                       </div>
-                      <div>
-                        <p className="text-xs uppercase tracking-[0.08em] text-val-muted">Closes</p>
-                        <p className="font-display text-2xl tabular">
-                          {formatDate(featured?.registrationCloseAt)}
-                        </p>
-                      </div>
+                      <FeaturedRegistration featured={featured} />
                     </div>
                   </>
                 )}
@@ -261,6 +257,30 @@ export default function HomePage() {
           </div>
         </div>
       </section>
+    </div>
+  )
+}
+
+// Leaf on the shared 1s tick, same rule as the tournament page: once
+// registration has closed the featured card says Closed instead of a
+// deadline nobody can act on. Featured prefers a Running tournament, so
+// without this the home page usually showed a close date in the past.
+function FeaturedRegistration({ featured }: { featured: Tournament | null }) {
+  const now = useNow()
+  const { label, value } = !featured
+    ? { label: 'Closes', value: formatDate(undefined) }
+    : featured.status === 'Running' ||
+        featured.status === 'Finished' ||
+        featured.bracketGeneratedAt ||
+        now >= new Date(featured.registrationCloseAt).getTime()
+      ? { label: 'Registration', value: 'Closed' }
+      : now < new Date(featured.registrationOpenAt).getTime()
+        ? { label: 'Opens', value: formatDate(featured.registrationOpenAt) }
+        : { label: 'Closes', value: formatDate(featured.registrationCloseAt) }
+  return (
+    <div>
+      <p className="text-xs uppercase tracking-[0.08em] text-val-muted">{label}</p>
+      <p className="font-display text-2xl tabular">{value}</p>
     </div>
   )
 }
