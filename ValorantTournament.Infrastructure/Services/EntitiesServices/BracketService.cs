@@ -74,6 +74,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public async Task<BracketResponseDTO> GenerateAsync(int tournamentId, GenerateBracketDTO generateBracketDTO)
         {
+            // Serializable from the first read, not from the first write:
+            // the checks below (status, registration window, published,
+            // pending withdrawal, the registered team list) are the draw's
+            // inputs, and reading them outside the transaction let a
+            // withdrawal approval land between the read and the build —
+            // the leaving team was drawn in, ResolveAsync wrote its
+            // forfeit into the unpublished draft, and redraw locked
+            // forever. Inside, a racing withdrawal either commits first
+            // (and is seen) or waits/conflicts. Early returns dispose the
+            // transaction uncommitted.
+            await using var transaction = await _context.Database
+                .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId);
             if (tournament is null)
                 return new BracketResponseDTO { IsSuccess = false, Message = "Tournament not found." };
@@ -139,9 +152,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var carriedMatchTimes = new Dictionary<(bool, int, int), DateTime?>();
 
             // Everything below writes: the old bracket is torn down and the new one built over about
-            // ten saves. In one transaction, a failure halfway leaves the old bracket in place
-            // instead of half a new one. An early return from here on disposes it uncommitted.
-            await using var transaction = await _context.Database.BeginTransactionAsync();
+            // ten saves. In the transaction above, a failure halfway leaves the old bracket in place
+            // instead of half a new one.
 
             if (existingRounds.Count > 0)
             {
@@ -525,6 +537,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public async Task<BracketResponseDTO> PublishAsync(int tournamentId, string? actorUserId = null)
         {
+            // Serializable against a withdrawal approval racing the publish,
+            // from the first read: one of them must see the other's
+            // committed state, including the status/published checks below.
+            await using var transaction = await _context.Database
+                .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId);
 
             if (tournament is null)
@@ -546,10 +564,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // matches: approving the withdrawal deliberately resolved nothing then,
             // so the admin could still redraw without it. One transaction, so a
             // failure cannot leave a published bracket with the withdrawal unplayed.
-            // Serializable against a withdrawal approval racing the publish:
-            // one of them must see the other's committed state.
-            await using var transaction = await _context.Database
-                .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
 
             // Completeness safety net: a team that became Registered while
             // the draw was being made must not be published out of existence.

@@ -798,6 +798,38 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await using var transaction = await _context.Database
                 .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
 
+            // Re-read the tournament inside the transaction: the entity was
+            // loaded before it, so a finish (or publish) that committed in
+            // between is invisible on it. Serializable holds the row until
+            // commit, so the state read here is the state acted on.
+            var tournamentState = await _context.Tournaments
+                .AsNoTracking()
+                .Where(t => t.Id == team.TournamentId)
+                .Select(t => new { t.Status, t.BracketPublishedAt, t.RowVersion })
+                .FirstOrDefaultAsync();
+            if (tournamentState is null || tournamentState.Status == TournamentStatus.Finished)
+                return new TeamResponseDTO { Message = "This tournament is already finished." };
+
+            // Sync the tracked copy to the fresh row before touching it:
+            // touching writes Status back, and writing the pre-transaction
+            // value would either revert a publish that just landed or lose
+            // on the token for a withdrawal that should simply resolve.
+            // The serializable read holds the row, so nothing can move it
+            // between this sync and the save.
+            team.Tournament.Status = tournamentState.Status;
+            team.Tournament.BracketPublishedAt = tournamentState.BracketPublishedAt;
+            var rowVersion = _context.Entry(team.Tournament).Property(t => t.RowVersion);
+            rowVersion.OriginalValue = tournamentState.RowVersion;
+            rowVersion.CurrentValue = tournamentState.RowVersion;
+
+            // Bump the tournament row's token like every other roster write:
+            // the draw and status changes write that row, so a generate or
+            // finish racing this withdrawal loses with a conflict (or waits
+            // on the serializable locks) instead of drawing a team that is
+            // leaving into a draft and resolving a forfeit into it, which
+            // locked redraw forever.
+            TouchTournament(team.Tournament);
+
             team.Status = TeamStatus.Withdrawn;
             team.WithdrawalApprovedByUserId = adminUserId;
             // Its pending invites die with it instead of holding seats and
@@ -816,13 +848,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // blocked redrawing it without the withdrawn team forever (and could even
             // finish an unpublished two-team tournament). Publishing resolves it then,
             // if the admin publishes this draw instead of redrawing.
-            // Re-read from the database, not the entity loaded before the
-            // transaction: a publish that committed meanwhile must resolve.
-            bool published = await _context.Tournaments
-                .AsNoTracking()
-                .Where(t => t.Id == team.TournamentId)
-                .Select(t => t.BracketPublishedAt)
-                .FirstOrDefaultAsync() is not null;
+            bool published = tournamentState.BracketPublishedAt is not null;
             if (published)
             {
                 await BracketResolver.ResolveAsync(_context, team.TournamentId, adminUserId);
