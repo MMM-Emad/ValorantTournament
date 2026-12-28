@@ -59,9 +59,23 @@ namespace ValorantTournament.API.Hubs
             if (userId is null || TokenExpired(Context.User))
                 return false;
 
+            // The stamp check the watcher runs every 30 seconds belongs at
+            // the door too: without it a token minted before a password
+            // change could join, listen until the first recheck, and
+            // auto-reconnect forever, 30 seconds at a time.
+            if (!await StampMatchesAsync(userId, Context.User))
+                return false;
+
             var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, userId);
 
             if (!await _chat.CanAccessAsync(matchId, userId, canManage, teamId))
+                return false;
+
+            // The client may have disconnected during the checks above;
+            // joining a group and registering a watcher for a dead
+            // connection would leave a zombie rechecking the database
+            // until the token expires.
+            if (Context.ConnectionAborted.IsCancellationRequested)
                 return false;
 
             await Groups.AddToGroupAsync(Context.ConnectionId, GroupName(matchId, teamId));
@@ -84,10 +98,10 @@ namespace ValorantTournament.API.Hubs
             foreach (var key in Watchers.Keys.Where(k => k.StartsWith(Context.ConnectionId + ":", StringComparison.Ordinal)))
             {
                 if (Watchers.TryRemove(key, out var watcher))
-                {
+                    // Cancel only: the watcher task owns disposal in its
+                    // finally, so disposing here could race a task still
+                    // holding the token.
                     watcher.Cancel();
-                    watcher.Dispose();
-                }
             }
 
             return base.OnDisconnectedAsync(exception);
@@ -95,8 +109,16 @@ namespace ValorantTournament.API.Hubs
 
         private void StartWatcher(int matchId, string userId, int? teamId)
         {
+            // Already gone (disconnected during the join checks): a watcher
+            // registered now would never be stopped by OnDisconnectedAsync,
+            // which already ran.
+            if (Context.ConnectionAborted.IsCancellationRequested)
+                return;
+
             var key = WatcherKey(Context.ConnectionId, matchId, teamId);
-            var watcher = new CancellationTokenSource();
+            // Linked to the connection so a disconnect stops the watcher
+            // even if OnDisconnectedAsync somehow misses it.
+            var watcher = CancellationTokenSource.CreateLinkedTokenSource(Context.ConnectionAborted);
             if (!Watchers.TryAdd(key, watcher))
             {
                 watcher.Dispose();
@@ -108,6 +130,9 @@ namespace ValorantTournament.API.Hubs
             var claims = Context.User;
             var token = watcher.Token;
 
+            // No token passed to Task.Run: a pre-cancelled token would keep
+            // the delegate (and its finally, which disposes the source)
+            // from ever running.
             _ = Task.Run(async () =>
             {
                 try
@@ -116,11 +141,12 @@ namespace ValorantTournament.API.Hubs
                     {
                         await Task.Delay(RecheckInterval, token);
 
-                        bool allowed;
+                        WatcherVerdict verdict;
                         try
                         {
-                            allowed = !TokenExpired(claims)
-                                && await StillAllowedAsync(matchId, userId, claims, teamId);
+                            verdict = TokenExpired(claims)
+                                ? WatcherVerdict.ConnectionLost
+                                : await StillAllowedAsync(matchId, userId, claims, teamId);
                         }
                         catch (Exception) when (!token.IsCancellationRequested)
                         {
@@ -130,16 +156,25 @@ namespace ValorantTournament.API.Hubs
                             continue;
                         }
 
-                        if (!allowed)
-                        {
-                            await _hubContext.Groups.RemoveFromGroupAsync(connectionId, GroupName(matchId, teamId));
-                            // Losing any room this connection joined means
-                            // losing the match (captaincy handed over, admin
-                            // removed, team taken out by a revert), so the
-                            // whole connection goes, not just this group.
-                            caller.Abort();
+                        if (token.IsCancellationRequested)
                             return;
+
+                        if (verdict == WatcherVerdict.Allowed)
+                            continue;
+
+                        await _hubContext.Groups.RemoveFromGroupAsync(connectionId, GroupName(matchId, teamId));
+                        if (verdict == WatcherVerdict.ConnectionLost)
+                        {
+                            // The whole match is lost (admin removed, team
+                            // taken out, stamp rotated, token expired): the
+                            // connection goes, not just this group.
+                            caller.Abort();
                         }
+                        // ChannelLost (one private chat, e.g. that team was
+                        // reverted out while an admin still runs the match)
+                        // removes only this group; the shared room and the
+                        // other private chat keep flowing.
+                        return;
                     }
                 }
                 catch (OperationCanceledException)
@@ -149,11 +184,23 @@ namespace ValorantTournament.API.Hubs
                 finally
                 {
                     // Only remove our own entry: a leave+rejoin may have
-                    // registered a newer watcher under the same key.
+                    // registered a newer watcher under the same key. The
+                    // source is disposed here and nowhere else, so a stop
+                    // racing this task can never dispose it under the task.
                     ((ICollection<KeyValuePair<string, CancellationTokenSource>>)Watchers)
                         .Remove(new KeyValuePair<string, CancellationTokenSource>(key, watcher));
+                    watcher.Dispose();
                 }
-            }, token);
+            });
+        }
+
+        private enum WatcherVerdict
+        {
+            Allowed,
+            // This channel only: leave its group, keep the connection.
+            ChannelLost,
+            // The match (or the session) itself: abort the connection.
+            ConnectionLost,
         }
 
         private static string WatcherKey(string connectionId, int matchId, int? teamId) =>
@@ -162,19 +209,23 @@ namespace ValorantTournament.API.Hubs
         private static void StopWatcher(string connectionId, int matchId, int? teamId)
         {
             if (Watchers.TryRemove(WatcherKey(connectionId, matchId, teamId), out var watcher))
-            {
+                // Cancel only; the task's finally disposes (see StartWatcher).
                 watcher.Cancel();
-                watcher.Dispose();
-            }
         }
 
-        private async Task<bool> StillAllowedAsync(int matchId, string userId, ClaimsPrincipal? claims, int? teamId)
+        // The stamp the token was minted under must still be the account's
+        // stamp. A password change or reset rotates it, so a session the
+        // owner meant to kill is recognised even though its access token
+        // has not expired yet. Tokens minted before the claim existed
+        // simply skip this check, at join and in the watcher alike. A
+        // deleted account never matches.
+        private async Task<bool> StampMatchesAsync(string userId, ClaimsPrincipal? claims)
         {
             using var scope = _scopes.CreateScope();
             var users = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
-            // Only the stamp is read here, every 30 seconds per connection:
-            // project it instead of materialising the whole user row. The
-            // row's existence rides along so a deleted account still fails.
+            // Only the stamp is read: project it instead of materialising
+            // the whole user row. The row's existence rides along so a
+            // deleted account still fails.
             var row = await users.Users
                 .AsNoTracking()
                 .Where(u => u.Id == userId)
@@ -183,19 +234,31 @@ namespace ValorantTournament.API.Hubs
             if (row is null)
                 return false;
 
-            // A password change or reset rotates the security stamp. The token
-            // this connection arrived with carries the stamp it was minted
-            // under, so a session the owner meant to kill is recognised here
-            // even though its access token has not expired yet. Tokens minted
-            // before the claim existed simply skip this check.
             var stamp = claims?.FindFirstValue("sst");
-            if (stamp is not null && !string.Equals(stamp, row.SecurityStamp, StringComparison.Ordinal))
-                return false;
+            return stamp is null
+                || string.Equals(stamp, row.SecurityStamp, StringComparison.Ordinal);
+        }
 
+        private async Task<WatcherVerdict> StillAllowedAsync(int matchId, string userId, ClaimsPrincipal? claims, int? teamId)
+        {
+            if (!await StampMatchesAsync(userId, claims))
+                return WatcherVerdict.ConnectionLost;
+
+            using var scope = _scopes.CreateScope();
             var admins = scope.ServiceProvider.GetRequiredService<ITournamentAdminService>();
             var chat = scope.ServiceProvider.GetRequiredService<IMatchChatService>();
             var canManage = await admins.CanManageMatchAsync(matchId, userId);
-            return await chat.CanAccessAsync(matchId, userId, canManage, teamId);
+
+            // Losing the shared room means losing the match. Losing only a
+            // private channel (that team reverted out from under an admin
+            // who still runs the match) must not abort a connection that
+            // legitimately holds the other rooms.
+            if (!await chat.CanAccessAsync(matchId, userId, canManage, null))
+                return WatcherVerdict.ConnectionLost;
+            if (teamId is not null
+                && !await chat.CanAccessAsync(matchId, userId, canManage, teamId))
+                return WatcherVerdict.ChannelLost;
+            return WatcherVerdict.Allowed;
         }
 
         private static bool TokenExpired(ClaimsPrincipal? user)

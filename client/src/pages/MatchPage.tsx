@@ -173,9 +173,17 @@ export default function MatchPage() {
   const loadedMatchId = match?.id ?? null
 
   const chatScopeRef = useRef('')
+  const teamKey = `${match?.teamAId ?? ''}:${match?.teamBId ?? ''}`
+
   useEffect(() => {
-    if (!loadedMatchId || !userId) {
+    // Navigating match -> match keeps this component mounted with the
+    // old match still in state until the new one loads. Until they agree,
+    // show no chat at all: merging would carry the previous match's
+    // private rooms into the new match's tabs.
+    if (!loadedMatchId || !userId || loadedMatchId !== matchId) {
       setChats(null)
+      setChannels([])
+      setUnread([])
       return
     }
 
@@ -188,6 +196,7 @@ export default function MatchPage() {
       setActiveChat('shared')
       setUnread([])
       setChannels([])
+      setChats(null)
     }
 
     let connection: { stop: () => Promise<void> } | null = null
@@ -199,6 +208,16 @@ export default function MatchPage() {
         if (cancelled) return
         setChats((prev) => ({ ...(prev ?? {}), shared: shared.messages }))
         setChannels(shared.channels)
+        // A team reverted out of the match takes its private tab with it;
+        // if that tab was open, fall back to the shared room instead of
+        // showing a room that no longer exists here.
+        if (
+          activeChatRef.current !== 'shared' &&
+          !shared.channels.some((channel) => String(channel.teamId) === activeChatRef.current)
+        ) {
+          activeChatRef.current = 'shared'
+          setActiveChat('shared')
+        }
 
         // Private rooms load alongside; one failing (captaincy moved
         // since the list was made) must not take the shared room down.
@@ -255,7 +274,13 @@ export default function MatchPage() {
       cancelled = true
       void connection?.stop()
     }
-  }, [loadedMatchId, userId, addMessage, mergeMessages, refresh, reconnectNonce])
+    // teamKey: a team arriving into a TBD slot (or swapped by a revert)
+    // changes which private channels exist and which SignalR groups to
+    // join. Depending on the ids reruns this effect — refetch channels,
+    // rejoin groups — instead of missing the new captain's private
+    // messages until a manual refresh. The string is stable across
+    // ordinary refreshes, so this cannot loop.
+  }, [loadedMatchId, matchId, userId, addMessage, mergeMessages, refresh, reconnectNonce, teamKey])
 
   useEffect(() => {
     // Scroll inside the chat box only, and only when the reader is already
