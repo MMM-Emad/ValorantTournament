@@ -52,6 +52,13 @@ namespace ValorantTournament.Infrastructure.Migrations
                 nullable: false,
                 defaultValue: "");
 
+            // The original tags are gone; the column comes back filled
+            // with the empty-string default, which would make the unique
+            // index below fail for any tournament with two teams. Seed a
+            // unique placeholder per team so the Down can complete.
+            migrationBuilder.Sql(
+                "UPDATE [Teams] SET [Tag] = LEFT(CAST([Id] AS nvarchar(10)), 10);");
+
             migrationBuilder.CreateIndex(
                 name: "IX_Teams_TournamentId_Tag",
                 table: "Teams",

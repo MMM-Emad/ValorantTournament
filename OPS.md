@@ -185,22 +185,94 @@ variables, `:` becomes `__` (e.g. `JWT__Key`, `Cors__AllowedOrigins__0`).
 The API refuses to start if the `JWT:*` keys are missing or the duration is
 not positive, and names the missing keys in the startup error.
 
+## Database migrations and legacy data
+
+Editing a migration that a database has already applied does nothing on
+that database — EF only runs migrations missing from
+`__EFMigrationsHistory`. The cleanups inside the migrations below help
+databases that have **not** run them yet (a fresh production database, a
+restore from an old backup); they are not a retroactive fix.
+
+Some migrations create unique indexes over data that older versions of
+the app could have duplicated. Run these checks against the target
+database **before** `dotnet ef database update`; every query must return
+no rows. If one returns rows, resolve them by hand first (merge or
+rename accounts — there is no safe automatic deduplication of user
+accounts), or the migration fails partway with SQL error 1505.
+
+```sql
+-- UniqueUserIdentityIndexes: duplicate emails / Discord / Riot ids.
+-- DiscordId and RiotId are required columns, so legacy empty strings
+-- count as duplicates too.
+SELECT NormalizedEmail, COUNT(*) AS n FROM AspNetUsers
+WHERE NormalizedEmail IS NOT NULL
+GROUP BY NormalizedEmail HAVING COUNT(*) > 1;
+
+SELECT DiscordId, COUNT(*) AS n FROM AspNetUsers
+GROUP BY DiscordId HAVING COUNT(*) > 1;
+
+SELECT RiotId, COUNT(*) AS n FROM AspNetUsers
+GROUP BY RiotId HAVING COUNT(*) > 1;
+
+-- RefreshTokenIndex: duplicate token hashes, or legacy tokens longer
+-- than the new nvarchar(64) column.
+SELECT Token, COUNT(*) AS n FROM RefreshTokenModel
+GROUP BY Token HAVING COUNT(*) > 1;
+
+SELECT COUNT(*) AS too_long FROM RefreshTokenModel WHERE LEN(Token) > 64;
+
+-- UniqueGuestTokenHashIndex: duplicate guest token hashes
+-- (practically impossible — 32 random bytes — but cheap to confirm).
+SELECT GuestTokenHash, COUNT(*) AS n FROM SupportTickets
+WHERE GuestTokenHash IS NOT NULL
+GROUP BY GuestTokenHash HAVING COUNT(*) > 1;
+```
+
+`TournamentAndInviteRowVersion` needs no manual check: its `Up` first
+expires lapsed pending invites and cancels older duplicate pending
+invites (keeping the newest per team/player), so the filtered unique
+index cannot trip over legacy rows. For reference, the duplicates it
+would clean are:
+
+```sql
+SELECT TeamId, InvitedUserId, COUNT(*) AS n FROM TeamInvites
+WHERE Status = 0 AND InvitedUserId IS NOT NULL
+GROUP BY TeamId, InvitedUserId HAVING COUNT(*) > 1;
+```
+
+Rolling back (`dotnet ef database update <earlier-migration>`) is
+destructive for feature migrations in general — dropping a column or
+table drops its data. Two rollbacks delete rows explicitly so they can
+complete at all, and neither can be undone:
+
+- `MatchRoomPrivateChannels` Down deletes every private admin–captain
+  room and its messages (the old schema allows one room per match).
+- `GuestSupportTickets` Down deletes every guest ticket and its
+  messages (guest tickets have no account for the restored non-null
+  `UserId`).
+
+Screenshot assets belonging to deleted messages stay orphaned in
+Cloudinary after either rollback. Take a backup before rolling back,
+same as before migrating.
+
 ## Deploy checklist
 
 1. **Back up the database** before deploying anything that migrates it.
-2. Apply EF migrations against the production database:
+2. Run the migration preflight queries above (duplicate emails, Discord
+   and Riot ids, refresh tokens) and resolve anything they return.
+3. Apply EF migrations against the production database:
    `dotnet ef database update --project ValorantTournament.Infrastructure --startup-project ValorantTournament.API`
    (with the production connection string in the environment).
-3. Set/verify the configuration above on the host, especially
+4. Set/verify the configuration above on the host, especially
    `Cors:AllowedOrigins` (the real client origin),
    `ASPNETCORE_ENVIRONMENT=Production`, and `AllowedHosts` to the real API
    host name (the repo default is `*`, which accepts any `Host` header).
    Confirm the host runs a single API instance (see the warning at the top).
-4. HTTPS: the API redirects HTTP→HTTPS outside Development and trusts
+5. HTTPS: the API redirects HTTP→HTTPS outside Development and trusts
    `X-Forwarded-For`/`X-Forwarded-Proto` from the proxy (Cloudflare / App
    Service front end). That trust is only safe while the API cannot be called
    directly — keep the App Service access restrictions on.
-5. Deploy API and client; confirm the client was built with `VITE_API_URL`
+6. Deploy API and client; confirm the client was built with `VITE_API_URL`
    set to the production API URL (it is baked in at build time and defaults
    to `http://localhost:5002`).
    Host them under one registrable domain if at all possible
@@ -209,7 +281,7 @@ not positive, and names the missing keys in the startup error.
    which Safari (every iOS browser) and Brave treat as a third-party cookie
    and drop, signing those players out on every reload. Same-site hosting
    plus `Auth:CookieSameSite=Lax` removes that whole class of logout.
-6. Smoke-test: `GET https://<api-host>/health` returns 200, the site loads,
+7. Smoke-test: `GET https://<api-host>/health` returns 200, the site loads,
    login works, and a response header shows `X-Correlation-Id`. Then open a
    deep link directly (e.g. `https://<client-host>/tournaments/<slug>`) and
    refresh it: the client is a `BrowserRouter` SPA, so the host must rewrite
@@ -220,5 +292,5 @@ not positive, and names the missing keys in the startup error.
    `client/public/web.config` (IIS / Azure App Service); each platform reads
    only its own file, so they can all stay. On any other host, configure the
    equivalent fallback before announcing the link.
-7. Confirm the uptime monitor and the backup task are still green after the
+8. Confirm the uptime monitor and the backup task are still green after the
    deploy.

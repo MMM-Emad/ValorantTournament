@@ -74,6 +74,22 @@ namespace ValorantTournament.Infrastructure.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            // DESTRUCTIVE: guest tickets have no account, so they cannot
+            // survive UserId becoming non-nullable again. Delete them and
+            // their messages up front so the Down succeeds deterministically
+            // instead of failing on the NOT NULL alter (or silently
+            // reassigning them to the empty-string default). Screenshot
+            // assets of deleted messages stay orphaned in Cloudinary.
+            migrationBuilder.Sql(
+                """
+                DELETE [m]
+                FROM [SupportTicketMessages] AS [m]
+                INNER JOIN [SupportTickets] AS [t] ON [t].[Id] = [m].[SupportTicketId]
+                WHERE [t].[UserId] IS NULL;
+
+                DELETE FROM [SupportTickets] WHERE [UserId] IS NULL;
+                """);
+
             migrationBuilder.DropIndex(
                 name: "IX_SupportTickets_GuestEmail",
                 table: "SupportTickets");
