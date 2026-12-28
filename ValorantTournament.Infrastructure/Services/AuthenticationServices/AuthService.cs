@@ -807,14 +807,25 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         // already-loaded collection is a no-op.
         private async Task LoadRefreshTokensAsync(AppUser user)
         {
-            if (_context.Entry(user).Collection(u => u.RefreshTokens).IsLoaded)
+            var entry = _context.Entry(user);
+            if (entry.Collection(u => u.RefreshTokens).IsLoaded)
                 return;
+            // The Include below only reaches this instance through change-
+            // tracker fixup, so a detached (AsNoTracking) user would stay
+            // silently empty. Fail loudly instead of letting a caller
+            // Clear() or trim a collection that was never loaded.
+            if (entry.State == EntityState.Detached)
+                throw new InvalidOperationException(
+                    "LoadRefreshTokensAsync needs a tracked user; an AsNoTracking instance would never be populated.");
             // Not Collection().LoadAsync(): with auto-include off, EF refuses
             // to project an owned collection without its owner. Querying the
             // owner with Include fixup-populates this tracked instance.
             await _context.Users
                 .Include(u => u.RefreshTokens)
                 .SingleAsync(u => u.Id == user.Id);
+            if (!entry.Collection(u => u.RefreshTokens).IsLoaded)
+                throw new InvalidOperationException(
+                    "Refresh tokens did not load onto the tracked user instance.");
         }
 
         // Bounds on the collection, enforced whenever a session is issued.

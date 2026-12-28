@@ -16,6 +16,11 @@ namespace ValorantTournament.Infrastructure.Persistence
 
         public DateTime CreatedAt { get; set; }
 
+        // NOT auto-included (AutoInclude(false) in AppUserConfiguration):
+        // a plain user query leaves this empty even when rows exist, so
+        // any code that reads or rewrites sessions must Include it (or
+        // call AuthService.LoadRefreshTokensAsync) first. Touching it
+        // unloaded fails silently — Clear() would delete nothing.
         public List<RefreshTokenModel> RefreshTokens { get; set; } = new();
     }
 }
