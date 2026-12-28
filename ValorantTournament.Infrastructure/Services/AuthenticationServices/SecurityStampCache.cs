@@ -33,6 +33,16 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         private readonly Func<DateTimeOffset> _clock;
         private readonly object _pruneLock = new();
 
+        // Bumped on every invalidation. A load that started before an
+        // invalidation may be carrying the pre-rotation stamp (its SELECT
+        // executed before the commit but returned after it); storing that
+        // value would resurrect the old stamp and reject the player's
+        // fresh token for up to the TTL. Loads therefore only store when
+        // the generation is unchanged since they started, and reload once
+        // when it moved. Global rather than per-user: a discarded store
+        // for an unrelated account costs one extra load, nothing more.
+        private long _generation;
+
         public SecurityStampCache(
             TimeSpan? ttl = null,
             int maxEntries = 10_000,
@@ -45,7 +55,11 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
         public int Count => _entries.Count;
 
-        public void Invalidate(string userId) => _entries.TryRemove(userId, out _);
+        public void Invalidate(string userId)
+        {
+            Interlocked.Increment(ref _generation);
+            _entries.TryRemove(userId, out _);
+        }
 
         // True when the token may proceed. A token with no sst claim was
         // minted before the claim existed and skips the check until it
@@ -65,15 +79,26 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             if (_entries.TryGetValue(userId, out var cached) && cached.ExpiresAt > now)
                 return Matches(stampClaim, cached.Stamp);
 
-            var stamp = await loadStamp();
+            for (var attempt = 0; ; attempt++)
+            {
+                var generation = Volatile.Read(ref _generation);
+                var stamp = await loadStamp();
 
-            // Two concurrent misses may both load and store; the values
-            // agree unless the stamp rotated between them, and the TTL
-            // bounds that disagreement. An invalidation racing this load
-            // can likewise be overwritten by the value just read, again
-            // bounded by the TTL.
-            Store(userId, new Entry(stamp, _clock() + _ttl));
-            return Matches(stampClaim, stamp);
+                if (Volatile.Read(ref _generation) == generation)
+                {
+                    Store(userId, new Entry(stamp, _clock() + _ttl));
+                    return Matches(stampClaim, stamp);
+                }
+
+                // An invalidation landed while loading: the value just
+                // read may predate the rotation, so never store it. The
+                // request that raced the change is judged on a fresh
+                // read instead — the old token stays rejected, the new
+                // one passes immediately. One reload is enough; a second
+                // rotation inside it is bounded by the TTL as before.
+                if (attempt == 1)
+                    return Matches(stampClaim, stamp);
+            }
         }
 
         private static bool Matches(string stampClaim, string? currentStamp) =>
@@ -87,10 +112,11 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             _entries[userId] = entry;
         }
 
-        // Bounded memory under an account-creation or token-spray loop:
-        // expired entries go first, then the soonest to expire, until
-        // there is room. Runs only when the cache is full, under a lock
-        // so parallel stores do not sweep repeatedly.
+        // Bounded memory under an account-creation or token-spray loop.
+        // One pass, only when full and under a lock so parallel stores do
+        // not sweep repeatedly: expired entries go, and if that is not
+        // enough room the soonest-to-expire go too, down to 90% so the
+        // next stores do not immediately sweep again.
         private void Prune()
         {
             lock (_pruneLock)
@@ -99,26 +125,25 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     return;
 
                 var now = _clock();
+                var live = new List<(string Key, DateTimeOffset ExpiresAt)>();
                 foreach (var (key, entry) in _entries)
                 {
                     if (entry.ExpiresAt <= now)
                         _entries.TryRemove(key, out _);
+                    else
+                        live.Add((key, entry.ExpiresAt));
                 }
 
-                while (_entries.Count >= _maxEntries)
+                var target = _maxEntries * 9 / 10;
+                if (_entries.Count <= target)
+                    return;
+
+                live.Sort((a, b) => a.ExpiresAt.CompareTo(b.ExpiresAt));
+                foreach (var (key, _) in live)
                 {
-                    string? oldestKey = null;
-                    var oldestExpiry = DateTimeOffset.MaxValue;
-                    foreach (var (key, entry) in _entries)
-                    {
-                        if (entry.ExpiresAt < oldestExpiry)
-                        {
-                            oldestExpiry = entry.ExpiresAt;
-                            oldestKey = key;
-                        }
-                    }
-                    if (oldestKey is null || !_entries.TryRemove(oldestKey, out _))
+                    if (_entries.Count <= target)
                         break;
+                    _entries.TryRemove(key, out _);
                 }
             }
         }
