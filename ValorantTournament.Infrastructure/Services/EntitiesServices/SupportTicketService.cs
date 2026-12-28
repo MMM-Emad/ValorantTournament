@@ -215,6 +215,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 SentAt = now,
             });
             ticket.LastMessageAt = now;
+            // One email per unread stretch: if the guest has not looked
+            // since the last admin reply, they were already told.
+            var guestAlreadyNotified = ticket.UnreadForUser;
             if (fromAdmin)
             {
                 ticket.UnreadForUser = true;
@@ -238,7 +241,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // A guest has no badge to notice: tell them by email, pointing
             // at the original link (only its hash is stored, so no new
             // link can be minted here — resend covers a lost one).
-            if (fromAdmin && ticket.GuestEmail is not null)
+            if (fromAdmin && ticket.GuestEmail is not null && !guestAlreadyNotified)
                 SendGuestEmailInBackground(ticket.GuestEmail,
                     EmailTemplates.GuestTicketAdminReplied(ticket.Title, SupportUrl()));
 
@@ -792,8 +795,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // thousands of 30-day rows from one account and buries the
         // admin queue under them. Runs on close (whoever closed it)
         // and on create, so an existing stack drains too.
-        private async Task TrimClosedTicketsAsync(string userId)
+        private async Task TrimClosedTicketsAsync(string? userId)
         {
+            // Guest tickets have UserId null: without this guard a null
+            // here would match (and delete) every guest ticket.
+            if (string.IsNullOrEmpty(userId)) return;
+
             var excess = await _context.SupportTickets.AsNoTracking()
                 .Where(t => t.UserId == userId && t.Status == TicketStatus.Closed)
                 .OrderByDescending(t => t.ClosedAt)
