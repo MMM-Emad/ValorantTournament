@@ -53,6 +53,25 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
+        // Name/image fix-up. There is deliberately no delete: veto steps
+        // and match maps reference maps, and turning one off retires it.
+        [Authorize(Roles = "Admin")]
+        [HttpPut("{id}")]
+        public async Task<IActionResult> Update(int id, [FromBody] CreateMapDTO updateMapDTO)
+        {
+            var result = await _mapService.UpdateAsync(id, updateMapDTO);
+
+            if (!result.IsSuccess)
+            {
+                if (result.Message == "Map not found!")
+                    return NotFound(ApiResponse.NotFound(result.Message));
+
+                return BadRequest(ApiResponse.BadRequest(new List<string> { result.Message }));
+            }
+
+            return Ok(ApiResponse.Success(result, "Map updated successfully"));
+        }
+
         [Authorize(Roles = "Admin")]
         [HttpPatch("{id}/status")]
         public async Task<IActionResult> SetStatus(int id, [FromBody] UpdateMapStatusDTO updateMapStatusDTO)

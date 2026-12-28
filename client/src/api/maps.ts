@@ -29,3 +29,8 @@ export async function setMapStatus(id: number, isActive: boolean) {
   const { data } = await api.patch<ApiEnvelope<MapResponse | null>>(`/api/map/${id}/status`, { isActive })
   return data
 }
+
+export async function updateMap(id: number, name: string, imageUrl: string) {
+  const { data } = await api.put<ApiEnvelope<MapResponse>>(`/api/map/${id}`, { name, imageUrl })
+  return data
+}

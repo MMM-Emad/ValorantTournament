@@ -99,6 +99,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 if (target.TeamAId != teamId && target.TeamBId != teamId) return false;
 
                 var advanced = target.WinnerTeamId;
+                // The loser of a manual forfeit was dropped into the lower
+                // bracket when the forfeit was given. If that loser later
+                // withdrew, this match unwinds as a withdrawal forfeit —
+                // and the loser used to stay sitting in the lower match
+                // even though the match it lost no longer stands. A bye
+                // has no loser, and a withdrawal forfeit created by the
+                // resolver never placed its loser, so both simply have
+                // nobody to pull out below.
+                var dropped = advanced is null
+                    ? null
+                    : advanced == target.TeamAId ? target.TeamBId : target.TeamAId;
 
                 if (target.TeamAId == teamId) target.TeamAId = null;
                 else target.TeamBId = null;
@@ -110,6 +121,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
                 if (advanced is not null && target.NextMatchId is not null
                     && !await RemoveTeamAsync(context, target.NextMatchId.Value, advanced.Value))
+                    return false;
+
+                if (dropped is not null && target.LoserNextMatchId is not null
+                    && !await RemoveDroppedLoserAsync(context, target.LoserNextMatchId.Value, dropped.Value))
                     return false;
 
                 return true;
@@ -124,6 +139,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 target.Status = MatchStatus.Scheduled;
 
             return true;
+        }
+
+        // Pulls a forfeit loser back out of the lower bracket. Unlike the
+        // winner path, absence is success: a withdrawal forfeit created by
+        // the resolver never placed its loser, so there may be nobody
+        // there to remove. Presence in a played match is still failure —
+        // the caller rolls back rather than commit a half-unwound bracket.
+        private static async Task<bool> RemoveDroppedLoserAsync(AppDbContext context, int matchId, int teamId)
+        {
+            var target = await context.Matches.FirstOrDefaultAsync(m => m.Id == matchId);
+            if (target is null) return true;
+            if (target.TeamAId != teamId && target.TeamBId != teamId) return true;
+            return await RemoveTeamAsync(context, matchId, teamId);
         }
 
         // A match with both teams waits to be played. A match whose feeders have all finished

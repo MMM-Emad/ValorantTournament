@@ -111,6 +111,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (match.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit)
                 return new VetoResponseDTO { IsSuccess = false, Message = "This match is already over." };
 
+            // Serializable from here: counting the active pool and creating
+            // the session must not race an admin toggling a map (MapService
+            // runs serializable and refuses pool changes while a veto is
+            // in progress). One side waits, or deadlocks into a 409 retry,
+            // instead of a veto starting on a pool that changes under it.
+            await using var transaction = await _context.Database
+                .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+
             var existing = await _context.VetoSessions
                 .Include(s => s.Steps)
                 .FirstOrDefaultAsync(s => s.MatchId == matchId);
@@ -213,7 +221,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Include(s => s.Steps)
                 .FirstAsync(s => s.Id == session.Id);
 
-            return new VetoResponseDTO { IsSuccess = true, Message = "The veto has started.", Veto = await BuildDTOAsync(created, match) };
+            var started = new VetoResponseDTO { IsSuccess = true, Message = "The veto has started.", Veto = await BuildDTOAsync(created, match) };
+            await transaction.CommitAsync();
+            return started;
         }
 
         public async Task<VetoResponseDTO> ActAsync(int matchId, int stepNumber, VetoActionDTO vetoActionDTO, string userId, bool isAdmin)

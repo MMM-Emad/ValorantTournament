@@ -8,5 +8,6 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
         Task<MapListResponseDTO> GetActiveAsync();
         Task<MapResponseDTO> CreateAsync(CreateMapDTO createMapDTO);
         Task<MapResponseDTO> SetStatusAsync(int id, UpdateMapStatusDTO updateMapStatusDTO);
+        Task<MapResponseDTO> UpdateAsync(int id, CreateMapDTO updateMapDTO);
     }
 }

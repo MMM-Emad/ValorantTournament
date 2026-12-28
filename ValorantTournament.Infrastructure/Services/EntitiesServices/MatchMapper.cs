@@ -15,7 +15,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             HashSet<int> lockedMatches,
             IReadOnlySet<int>? withdrawnTeamIds = null)
         {
-            var score = scores.TryGetValue(match.Id, out var s) ? s : (TeamAScore: 0, TeamBScore: 0);
+            // The latest log entry is only the score while the match stands
+            // decided (or is mid-series after a map removal). A match
+            // unwound back to Scheduled — or turned into a Bye — still has
+            // its old forfeit/result in the append-only log, and showing
+            // that 2-0 on an empty card said a result existed where none
+            // does. The log itself stays readable in the result history.
+            var score = match.Status is MatchStatus.Done or MatchStatus.Forfeit or MatchStatus.AwaitingResult
+                        && scores.TryGetValue(match.Id, out var s)
+                ? s
+                : (TeamAScore: 0, TeamBScore: 0);
 
             return new MatchDTO
             {

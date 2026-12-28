@@ -1,6 +1,6 @@
 ﻿import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createMap, mapsQuery, setMapStatus } from '../../api/maps'
+import { createMap, mapsQuery, setMapStatus, updateMap } from '../../api/maps'
 import { errorMessage } from '../../lib/api'
 import { toast } from '../../lib/toast'
 import { Button, Field, Panel, Skeleton, SkeletonRegion } from '../../components/ui'
@@ -8,6 +8,18 @@ import type { MapDTO } from '../../types'
 
 function MapCard({ map }: { map: MapDTO }) {
   const queryClient = useQueryClient()
+  const [editing, setEditing] = useState(false)
+  const [name, setName] = useState(map.name)
+  const [imageUrl, setImageUrl] = useState(map.imageUrl)
+  const editMutation = useMutation({
+    mutationFn: () => updateMap(map.id, name.trim(), imageUrl.trim()),
+    onSuccess: (result) => {
+      if (!result.data.isSuccess) return
+      toast.success(`${name.trim()} updated.`)
+      setEditing(false)
+      queryClient.invalidateQueries({ queryKey: ['maps'] })
+    },
+  })
   const mutation = useMutation({
     mutationFn: (isActive: boolean) => setMapStatus(map.id, isActive),
     onSuccess: (_result, isActive) => {
@@ -47,14 +59,77 @@ function MapCard({ map }: { map: MapDTO }) {
 
       <div className="flex items-center justify-between gap-3 px-4 py-3">
         <span className="uppercase tracking-[0.08em]">{map.name}</span>
-        <button
-          onClick={() => mutation.mutate(!map.isActive)}
-          disabled={mutation.isPending}
-          className="text-xs uppercase tracking-[0.08em] text-val-muted transition-colors hover:text-val-red disabled:opacity-40"
-        >
-          {map.isActive ? 'Turn off' : 'Turn on'}
-        </button>
+        <span className="flex items-center gap-4">
+          <button
+            onClick={() => {
+              setName(map.name)
+              setImageUrl(map.imageUrl)
+              setEditing((open) => !open)
+            }}
+            className="text-xs uppercase tracking-[0.08em] text-val-muted transition-colors hover:text-val-red"
+          >
+            Edit
+          </button>
+          <button
+            onClick={() => mutation.mutate(!map.isActive)}
+            disabled={mutation.isPending}
+            className="text-xs uppercase tracking-[0.08em] text-val-muted transition-colors hover:text-val-red disabled:opacity-40"
+          >
+            {map.isActive ? 'Turn off' : 'Turn on'}
+          </button>
+        </span>
       </div>
+
+      {editing && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            editMutation.mutate()
+          }}
+          className="space-y-3 border-t border-line px-4 py-3"
+        >
+          <Field
+            label="Name"
+            required
+            maxLength={60}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <Field
+            label="Image URL"
+            required
+            type="url"
+            pattern="https://.*"
+            title="An https:// link"
+            maxLength={300}
+            value={imageUrl}
+            onChange={(e) => setImageUrl(e.target.value)}
+          />
+          <div className="flex gap-4">
+            <button
+              type="submit"
+              disabled={editMutation.isPending}
+              className="text-xs uppercase tracking-[0.08em] text-val-red transition-colors disabled:opacity-40"
+            >
+              {editMutation.isPending ? 'Saving...' : 'Save'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditing(false)}
+              className="text-xs uppercase tracking-[0.08em] text-val-muted transition-colors hover:text-val-red"
+            >
+              Cancel
+            </button>
+          </div>
+          {(editMutation.isError || (editMutation.data && !editMutation.data.data.isSuccess)) && (
+            <p className="text-xs text-val-red">
+              {editMutation.isError
+                ? errorMessage(editMutation.error)
+                : editMutation.data?.data.message}
+            </p>
+          )}
+        </form>
+      )}
 
       {/* The API refuses an eighth active map, and without this line the card
           simply did nothing when it happened. */}
@@ -140,6 +215,9 @@ export default function MapsPage() {
             <Field
               label="Image URL"
               required
+              type="url"
+              pattern="https://.*"
+              title="An https:// link"
               maxLength={300}
               value={imageUrl}
               onChange={(e) => setImageUrl(e.target.value)}
