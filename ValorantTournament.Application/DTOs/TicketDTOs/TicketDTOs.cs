@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Http;
+﻿using Microsoft.AspNetCore.Http;
 
 namespace ValorantTournament.Application.DTOs.TicketDTOs
 {
@@ -16,6 +16,25 @@ namespace ValorantTournament.Application.DTOs.TicketDTOs
     {
         public string? Body { get; set; }
         public IFormFile? Image { get; set; }
+    }
+
+    // A guest has no account to scope by: name and email are the identity,
+    // the emailed secret link is the credential. Website is the honeypot,
+    // same trap as feedback.
+    public class CreateGuestTicketForm
+    {
+        public string? Name { get; set; }
+        public string? Email { get; set; }
+        public string? Title { get; set; }
+        public string? Body { get; set; }
+        public IFormFile? Image { get; set; }
+        public string? Website { get; set; }
+    }
+
+    public class ResendGuestLinkForm
+    {
+        public string? Email { get; set; }
+        public string? Website { get; set; }
     }
 
     public class TicketMessageDTO
@@ -37,8 +56,10 @@ namespace ValorantTournament.Application.DTOs.TicketDTOs
         public string Status { get; set; } = string.Empty;
         public int? TournamentId { get; set; }
         public string? TournamentName { get; set; }
-        public string UserId { get; set; } = string.Empty;
+        public string? UserId { get; set; }
         public string UserName { get; set; } = string.Empty;
+        public bool IsGuest { get; set; }
+        public string? GuestEmail { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime LastMessageAt { get; set; }
         public DateTime? ClosedAt { get; set; }
@@ -58,6 +79,8 @@ namespace ValorantTournament.Application.DTOs.TicketDTOs
         public int? TournamentId { get; set; }
         public string? TournamentName { get; set; }
         public string UserName { get; set; } = string.Empty;
+        public bool IsGuest { get; set; }
+        public string? GuestEmail { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime LastMessageAt { get; set; }
         public bool UnreadForAdmin { get; set; }
@@ -72,6 +95,10 @@ namespace ValorantTournament.Application.DTOs.TicketDTOs
         // The ticket does not exist, or not for this caller: one generic
         // answer either way, so ids cannot be probed.
         public bool NotFound { get; set; }
+
+        // A guest ticket that just closed was deleted outright; Ticket
+        // carries the last snapshot so the client can say so.
+        public bool Deleted { get; set; }
 
         public TicketDTO? Ticket { get; set; }
     }

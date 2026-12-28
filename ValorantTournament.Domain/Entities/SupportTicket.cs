@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 using ValorantTournament.Domain.Enums;
 
 namespace ValorantTournament.Domain.Entites
@@ -6,11 +6,25 @@ namespace ValorantTournament.Domain.Entites
     // One support conversation per player while it is open. Closed tickets
     // stay readable for 30 days, then the service purges them (with their
     // messages and screenshots) so the table never grows without bound.
+    // A guest ticket (UserId null) is for someone who cannot sign in at
+    // all: it is reached through a secret emailed link, capped in total,
+    // and deleted outright the moment it closes.
     public class SupportTicket
     {
         public int Id { get; set; }
 
-        public string UserId { get; set; } = null!;
+        public string? UserId { get; set; }
+
+        // Guest tickets only: who to answer, and the hash of the secret
+        // link token. The token itself is never stored, only emailed.
+        [MaxLength(60)]
+        public string? GuestName { get; set; }
+
+        [MaxLength(256)]
+        public string? GuestEmail { get; set; }
+
+        [MaxLength(64)]
+        public string? GuestTokenHash { get; set; }
 
         [Required, MaxLength(80)]
         public string Title { get; set; } = null!;
@@ -47,7 +61,8 @@ namespace ValorantTournament.Domain.Entites
 
         public SupportTicket SupportTicket { get; set; } = null!;
 
-        public string SenderUserId { get; set; } = null!;
+        // Null when a guest wrote it; FromAdmin tells the sides apart.
+        public string? SenderUserId { get; set; }
 
         // True when an admin wrote it; the owner is the only other writer,
         // so this is also how the client aligns the thread.

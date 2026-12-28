@@ -1,12 +1,21 @@
+﻿using System.Collections.Concurrent;
+using System.ComponentModel.DataAnnotations;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ValorantTournament.Application.DTOs.TicketDTOs;
 using ValorantTournament.Application.Interfaces;
+using ValorantTournament.Application.Interfaces.EmailVerficaionInterfaces;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Domain.Enums;
 using ValorantTournament.Infrastructure.Persistence;
+using ValorantTournament.Infrastructure.Services.EmailVerficationServices;
 
 namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 {
@@ -14,7 +23,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
     // a capped thread, no realtime and no polling — pages fetch on open and
     // after an action. Closed tickets are purged after 30 days, in small
     // batches on ticket creation and admin list loads, so there is no
-    // background service and the table stays bounded.
+    // background service and the table stays bounded. Guest tickets (for
+    // someone who cannot sign in at all) are capped at 50 open in total,
+    // reached through a secret emailed link, and deleted outright on
+    // close; a guest ticket idle for 14 days is purged the same way.
     public class SupportTicketService : ISupportTicketService
     {
         private const int MaxTitleLength = 80;
@@ -22,19 +34,33 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private const int MaxMessagesPerTicket = 50;
         private const int PageSize = 20;
         private const int PurgeBatch = 50;
+        private const int MaxOpenGuestTickets = 50;
+        private const int MaxGuestNameLength = 60;
         private static readonly TimeSpan ClosedRetention = TimeSpan.FromDays(30);
+        private static readonly TimeSpan GuestIdleRetention = TimeSpan.FromDays(14);
+
+        // Resend-link budget per email, in memory like the OTP budget:
+        // one a minute, five an hour, so the endpoint cannot be used to
+        // mail-bomb an inbox or rotate a victim's link in a loop.
+        private static readonly ConcurrentDictionary<string, List<DateTime>> ResendBudget = new();
+        private static readonly object ResendGate = new();
         private const long MaxImageSize = 5 * 1024 * 1024;
         private static readonly string[] AllowedExtensions = { ".png", ".jpg", ".jpeg", ".webp" };
 
         private readonly AppDbContext _context;
         private readonly ISaveFileService _files;
+        private readonly IServiceScopeFactory _scopeFactory;
+        private readonly IConfiguration _configuration;
         private readonly ILogger<SupportTicketService> _logger;
 
         public SupportTicketService(AppDbContext context, ISaveFileService files,
+            IServiceScopeFactory scopeFactory, IConfiguration configuration,
             ILogger<SupportTicketService> logger)
         {
             _context = context;
             _files = files;
+            _scopeFactory = scopeFactory;
+            _configuration = configuration;
             _logger = logger;
         }
 
@@ -204,6 +230,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 throw;
             }
 
+            // A guest has no badge to notice: tell them by email, pointing
+            // at the original link (only its hash is stored, so no new
+            // link can be minted here — resend covers a lost one).
+            if (fromAdmin && ticket.GuestEmail is not null)
+                SendGuestEmailInBackground(ticket.GuestEmail,
+                    EmailTemplates.GuestTicketAdminReplied(ticket.Title, SupportUrl()));
+
             return new TicketResponseDTO
             {
                 IsSuccess = true,
@@ -219,6 +252,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (ticket.Status == TicketStatus.Closed)
                 return Fail("This ticket is already closed.");
+
+            // A guest ticket leaves nothing behind: closing deletes the
+            // rows and screenshots at once, no retention, no email.
+            if (ticket.UserId is null)
+                return await DeleteGuestTicketAsync(ticket);
 
             ticket.Status = TicketStatus.Closed;
             ticket.ClosedAt = DateTime.UtcNow;
@@ -254,6 +292,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 // Title or owner name; both are indexed columns on the join
                 // side that matters at this scale, and the page is capped.
                 query = query.Where(t => t.Title.Contains(needle) ||
+                    (t.GuestName != null && t.GuestName.Contains(needle)) ||
+                    (t.GuestEmail != null && t.GuestEmail.Contains(needle)) ||
                     _context.Users.Any(u => u.Id == t.UserId && u.UserName!.Contains(needle)));
             }
 
@@ -271,12 +311,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Select(t => new
                 {
                     t.Id, t.Title, t.Category, t.Status, t.TournamentId, t.UserId,
+                    t.GuestName, t.GuestEmail,
                     t.CreatedAt, t.LastMessageAt, t.UnreadForAdmin,
                     MessageCount = t.Messages.Count,
                 })
                 .ToListAsync();
 
-            var names = await NamesAsync(rows.Select(r => r.UserId).Distinct().ToList());
+            var names = await NamesAsync(rows.Where(r => r.UserId is not null)
+                .Select(r => r.UserId!).Distinct().ToList());
             var tournamentNames = await TournamentNamesAsync(
                 rows.Where(r => r.TournamentId is not null).Select(r => r.TournamentId!.Value).Distinct().ToList());
 
@@ -294,7 +336,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     TournamentName = r.TournamentId is null
                         ? null
                         : tournamentNames.GetValueOrDefault(r.TournamentId.Value),
-                    UserName = names.GetValueOrDefault(r.UserId, "Player"),
+                    UserName = r.GuestName ?? names.GetValueOrDefault(r.UserId ?? string.Empty, "Player"),
+                    IsGuest = r.UserId is null,
+                    GuestEmail = r.GuestEmail,
                     CreatedAt = r.CreatedAt,
                     LastMessageAt = r.LastMessageAt,
                     UnreadForAdmin = r.UnreadForAdmin,
@@ -336,6 +380,346 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 OpenCount = await scoped.CountAsync(t => t.Status == TicketStatus.Open)
             };
         }
+
+
+        // ---- Guest tickets -------------------------------------------------
+        // For someone who cannot sign in at all. No account, so the bounds
+        // are the protection: at most 50 open in total, one per email, a
+        // honeypot and the write rate limit, and deletion the moment the
+        // ticket closes. The secret link is the only credential.
+
+        public async Task<TicketResponseDTO> CreateGuestAsync(CreateGuestTicketForm form)
+        {
+            // Honeypot first, same as feedback: a filled trap gets the exact
+            // answer a real ticket gets, and nothing is written or emailed.
+            if (!string.IsNullOrWhiteSpace(form.Website))
+                return new TicketResponseDTO { IsSuccess = true, Message = GuestOpenedMessage };
+
+            await PurgeExpiredAsync();
+
+            var name = form.Name?.Trim();
+            if (string.IsNullOrEmpty(name) || name.Length > MaxGuestNameLength)
+                return Fail($"Tell us your name (at most {MaxGuestNameLength} characters).");
+
+            var email = NormalizeEmail(form.Email);
+            if (email is null)
+                return Fail("That email address does not look right.");
+
+            var title = form.Title?.Trim();
+            if (string.IsNullOrEmpty(title) || title.Length > MaxTitleLength)
+                return Fail($"Give the ticket a title of at most {MaxTitleLength} characters.");
+
+            var bodyError = ValidateBody(form.Body, form.Image, out var body);
+            if (bodyError is not null) return Fail(bodyError);
+
+            if (await _context.SupportTickets.AsNoTracking().AnyAsync(t =>
+                    t.GuestEmail == email && t.Status == TicketStatus.Open))
+                return Fail("You already have an open ticket. Use the link we emailed you, " +
+                    "or ask for a new link below.");
+
+            var (imageUrl, publicId, uploadError) = await SaveImageAsync(form.Image);
+            if (uploadError is not null) return Fail(uploadError);
+
+            var token = NewGuestToken();
+            var now = DateTime.UtcNow;
+            var ticket = new SupportTicket
+            {
+                UserId = null,
+                GuestName = name,
+                GuestEmail = email,
+                GuestTokenHash = HashToken(token),
+                Title = title,
+                Category = TicketCategory.Account,
+                TournamentId = null,
+                Status = TicketStatus.Open,
+                CreatedAt = now,
+                LastMessageAt = now,
+                UnreadForAdmin = true,
+                Messages = new List<SupportTicketMessage>
+                {
+                    new()
+                    {
+                        SenderUserId = null,
+                        FromAdmin = false,
+                        Body = body,
+                        ImageUrl = imageUrl,
+                        ImagePublicId = publicId,
+                        SentAt = now,
+                    }
+                }
+            };
+
+            // The 50 cap is a count, so the count and the insert have to be
+            // one serializable step or two creates at 49 both walk through.
+            await using var transaction = await _context.Database
+                .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            try
+            {
+                var openGuests = await _context.SupportTickets
+                    .CountAsync(t => t.UserId == null && t.Status == TicketStatus.Open);
+                if (openGuests >= MaxOpenGuestTickets)
+                {
+                    await transaction.RollbackAsync();
+                    await DeleteQuietlyAsync(publicId);
+                    return Fail("Guest support is full right now. Please try again later, " +
+                        "or reach us from the contact page.");
+                }
+
+                _context.SupportTickets.Add(ticket);
+                await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
+            }
+            catch (DbUpdateException ex)
+            {
+                await transaction.RollbackAsync();
+                _context.Entry(ticket).State = EntityState.Detached;
+                await DeleteQuietlyAsync(publicId);
+                // A deadlock is the cap race losing, not a duplicate email.
+                if (IsDeadlock(ex))
+                    return Fail("Guest support is busy right now. Please try again in a moment.");
+                return Fail("You already have an open ticket. Use the link we emailed you, " +
+                    "or ask for a new link below.");
+            }
+
+            SendGuestEmailInBackground(email,
+                EmailTemplates.GuestTicketOpened(title, GuestTicketUrl(token)));
+
+            // Success only: the link travels by email, never in a response
+            // a bot or a shared screen could read.
+            return new TicketResponseDTO { IsSuccess = true, Message = GuestOpenedMessage };
+        }
+
+        public async Task<TicketResponseDTO> GetGuestAsync(string token)
+        {
+            var ticket = await LoadGuestAsync(token);
+            if (ticket is null) return NotFound();
+
+            if (ticket.UnreadForUser)
+            {
+                ticket.UnreadForUser = false;
+                await _context.SaveChangesAsync();
+            }
+
+            return new TicketResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Ticket loaded.",
+                Ticket = await ToDTOAsync(ticket),
+            };
+        }
+
+        public async Task<TicketResponseDTO> ReplyGuestAsync(string token, ReplyTicketForm form)
+        {
+            var ticket = await LoadGuestAsync(token);
+            if (ticket is null) return NotFound();
+
+            var bodyError = ValidateBody(form.Body, form.Image, out var body);
+            if (bodyError is not null) return Fail(bodyError);
+
+            var count = await _context.SupportTicketMessages
+                .CountAsync(m => m.SupportTicketId == ticket.Id);
+            if (count >= MaxMessagesPerTicket)
+                return Fail($"This ticket has reached {MaxMessagesPerTicket} messages. " +
+                    "Close it and open a new one.");
+
+            var (imageUrl, publicId, uploadError) = await SaveImageAsync(form.Image);
+            if (uploadError is not null) return Fail(uploadError);
+
+            // Closing deletes a guest ticket, so an admin close during the
+            // upload means the row is simply gone.
+            var stillThere = await _context.SupportTickets.AsNoTracking()
+                .AnyAsync(t => t.Id == ticket.Id && t.Status == TicketStatus.Open);
+            if (!stillThere)
+            {
+                await DeleteQuietlyAsync(publicId);
+                return NotFound();
+            }
+
+            var now = DateTime.UtcNow;
+            _context.SupportTicketMessages.Add(new SupportTicketMessage
+            {
+                SupportTicketId = ticket.Id,
+                SenderUserId = null,
+                FromAdmin = false,
+                Body = body,
+                ImageUrl = imageUrl,
+                ImagePublicId = publicId,
+                SentAt = now,
+            });
+            ticket.LastMessageAt = now;
+            ticket.UnreadForAdmin = true;
+            ticket.UnreadForUser = false;
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch
+            {
+                await DeleteQuietlyAsync(publicId);
+                throw;
+            }
+
+            return new TicketResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Reply sent.",
+                Ticket = await ToDTOAsync(ticket),
+            };
+        }
+
+        public async Task<TicketResponseDTO> CloseGuestAsync(string token)
+        {
+            var ticket = await LoadGuestAsync(token);
+            if (ticket is null) return NotFound();
+            return await DeleteGuestTicketAsync(ticket);
+        }
+
+        public async Task<TicketResponseDTO> ResendGuestLinkAsync(ResendGuestLinkForm form)
+        {
+            // One answer whether or not a ticket exists, like forgot
+            // password: the endpoint must not confirm an open ticket.
+            const string answer = "If an open ticket exists for that email, " +
+                "a new link is on its way.";
+
+            if (!string.IsNullOrWhiteSpace(form.Website))
+                return new TicketResponseDTO { IsSuccess = true, Message = answer };
+
+            var email = NormalizeEmail(form.Email);
+            if (email is null || !TryConsumeResendBudget(email))
+                return new TicketResponseDTO { IsSuccess = true, Message = answer };
+
+            var ticket = await _context.SupportTickets
+                .FirstOrDefaultAsync(t => t.GuestEmail == email && t.Status == TicketStatus.Open);
+            if (ticket is not null)
+            {
+                // Rotating kills the old link the moment the new one is sent.
+                var token = NewGuestToken();
+                ticket.GuestTokenHash = HashToken(token);
+                await _context.SaveChangesAsync();
+                SendGuestEmailInBackground(email,
+                    EmailTemplates.GuestTicketOpened(ticket.Title, GuestTicketUrl(token)));
+            }
+
+            return new TicketResponseDTO { IsSuccess = true, Message = answer };
+        }
+
+        private const string GuestOpenedMessage =
+            "Ticket opened. We emailed you a private link to follow it and reply.";
+
+        // The token is the credential: look its hash up, and a wrong token
+        // answers exactly like a missing ticket.
+        private async Task<SupportTicket?> LoadGuestAsync(string? token)
+        {
+            if (string.IsNullOrWhiteSpace(token) || token.Length > 128) return null;
+            var hash = HashToken(token.Trim());
+            return await _context.SupportTickets
+                .FirstOrDefaultAsync(t => t.UserId == null
+                    && t.Status == TicketStatus.Open
+                    && t.GuestTokenHash == hash);
+        }
+
+        private async Task<TicketResponseDTO> DeleteGuestTicketAsync(SupportTicket ticket)
+        {
+            var snapshot = await ToDTOAsync(ticket);
+            snapshot.Status = TicketStatus.Closed.ToString();
+
+            var publicIds = await _context.SupportTicketMessages.AsNoTracking()
+                .Where(m => m.SupportTicketId == ticket.Id && m.ImagePublicId != null)
+                .Select(m => m.ImagePublicId!)
+                .ToListAsync();
+
+            // Messages cascade from the ticket.
+            await _context.SupportTickets
+                .Where(t => t.Id == ticket.Id)
+                .ExecuteDeleteAsync();
+            _context.Entry(ticket).State = EntityState.Detached;
+
+            foreach (var publicId in publicIds)
+                await DeleteQuietlyAsync(publicId);
+
+            return new TicketResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Ticket closed and deleted.",
+                Deleted = true,
+                Ticket = snapshot,
+            };
+        }
+
+        private static string? NormalizeEmail(string? raw)
+        {
+            var email = raw?.Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(email) || email.Length > 256) return null;
+            return new EmailAddressAttribute().IsValid(email) ? email : null;
+        }
+
+        private static string NewGuestToken() =>
+            Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+                .Replace('+', '-').Replace('/', '_').TrimEnd('=');
+
+        private static string HashToken(string token) =>
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)))
+                .ToLowerInvariant();
+
+        private static bool IsDeadlock(Exception ex)
+        {
+            for (var current = ex; current is not null; current = current.InnerException)
+                if (current is SqlException { Number: 1205 }) return true;
+            return false;
+        }
+
+        private static bool TryConsumeResendBudget(string email)
+        {
+            lock (ResendGate)
+            {
+                var now = DateTime.UtcNow;
+                if (!ResendBudget.TryGetValue(email, out var sends))
+                {
+                    // Bound the map itself: a flood of distinct emails must
+                    // not grow it without limit.
+                    if (ResendBudget.Count > 10000) ResendBudget.Clear();
+                    sends = new List<DateTime>();
+                    ResendBudget[email] = sends;
+                }
+                sends.RemoveAll(t => t < now.AddHours(-1));
+                if (sends.Count >= 5) return false;
+                if (sends.Count > 0 && sends[^1] > now.AddMinutes(-1)) return false;
+                sends.Add(now);
+                return true;
+            }
+        }
+
+        // Best effort in the background, like the password-reset send: the
+        // response never waits on Brevo, and a failure is logged, not
+        // surfaced. The guest can always ask for a fresh link.
+        private void SendGuestEmailInBackground(string email, (string Subject, string Html) mail)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using var scope = _scopeFactory.CreateScope();
+                    var emailService = scope.ServiceProvider.GetRequiredService<IEmailService>();
+                    await emailService.SendEmailAsync(email, mail.Subject, mail.Html);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Sending a guest ticket email failed.");
+                }
+            });
+        }
+
+        private string ClientOrigin()
+        {
+            var origins = _configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
+            var origin = origins?.FirstOrDefault(o => !string.IsNullOrWhiteSpace(o));
+            return (origin ?? "http://localhost:5173").TrimEnd('/');
+        }
+
+        private string GuestTicketUrl(string token) =>
+            $"{ClientOrigin()}/support/guest/{Uri.EscapeDataString(token)}";
+
+        private string SupportUrl() => $"{ClientOrigin()}/support";
 
         // The admin scope, decided here like the players directory: a main
         // admin sees every ticket, a tournament admin only tickets linked
@@ -381,9 +765,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private async Task PurgeExpiredAsync()
         {
             var cutoff = DateTime.UtcNow - ClosedRetention;
+            var guestCutoff = DateTime.UtcNow - GuestIdleRetention;
+            // Long-closed registered tickets, and guest tickets idle for
+            // 14 days (freeing their slot under the guest cap).
             var expired = await _context.SupportTickets
-                .Where(t => t.Status == TicketStatus.Closed && t.ClosedAt != null && t.ClosedAt < cutoff)
-                .OrderBy(t => t.ClosedAt)
+                .Where(t => (t.Status == TicketStatus.Closed && t.ClosedAt != null && t.ClosedAt < cutoff)
+                    || (t.UserId == null && t.Status == TicketStatus.Open && t.LastMessageAt < guestCutoff))
+                .OrderBy(t => t.LastMessageAt)
                 .Take(PurgeBatch)
                 .Select(t => t.Id)
                 .ToListAsync();
@@ -410,8 +798,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .OrderBy(m => m.SentAt)
                 .ThenBy(m => m.Id)
                 .ToListAsync();
-            var names = await NamesAsync(
-                messages.Select(m => m.SenderUserId).Append(ticket.UserId).Distinct().ToList());
+            var names = await NamesAsync(messages
+                .Where(m => m.SenderUserId is not null).Select(m => m.SenderUserId!)
+                .Append(ticket.UserId)
+                .Where(id => id is not null).Select(id => id!)
+                .Distinct().ToList());
             var tournamentName = ticket.TournamentId is null
                 ? null
                 : (await TournamentNamesAsync(new List<int> { ticket.TournamentId.Value }))
@@ -426,7 +817,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 TournamentId = ticket.TournamentId,
                 TournamentName = tournamentName,
                 UserId = ticket.UserId,
-                UserName = names.GetValueOrDefault(ticket.UserId, "Player"),
+                UserName = ticket.GuestName
+                    ?? names.GetValueOrDefault(ticket.UserId ?? string.Empty, "Player"),
+                IsGuest = ticket.UserId is null,
+                GuestEmail = ticket.GuestEmail,
                 CreatedAt = ticket.CreatedAt,
                 LastMessageAt = ticket.LastMessageAt,
                 ClosedAt = ticket.ClosedAt,
@@ -436,8 +830,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 Messages = messages.Select(m => new TicketMessageDTO
                 {
                     Id = m.Id,
-                    SenderUserId = m.SenderUserId,
-                    SenderName = names.GetValueOrDefault(m.SenderUserId, "Player"),
+                    SenderUserId = m.SenderUserId ?? string.Empty,
+                    SenderName = m.FromAdmin
+                        ? "Admin"
+                        : ticket.GuestName
+                            ?? names.GetValueOrDefault(m.SenderUserId ?? string.Empty, "Player"),
                     FromAdmin = m.FromAdmin,
                     Body = m.Body,
                     ImageUrl = m.ImageUrl,

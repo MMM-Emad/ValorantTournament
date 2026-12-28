@@ -1,4 +1,4 @@
-import { api } from '../lib/api'
+﻿import { api } from '../lib/api'
 import type { ApiEnvelope } from '../lib/api'
 import { get } from './http'
 import type { MyTicket, SupportTicket, TicketList } from '../types'
@@ -13,7 +13,12 @@ function changed() {
   window.dispatchEvent(new Event(TICKETS_CHANGED))
 }
 
-type TicketResponse = { isSuccess: boolean; message: string; ticket: SupportTicket }
+type TicketResponse = {
+  isSuccess: boolean
+  message: string
+  deleted?: boolean
+  ticket: SupportTicket
+}
 
 export async function getMyTicket(): Promise<MyTicket> {
   const data = await get<{ open: SupportTicket | null; latestClosed: SupportTicket | null }>(
@@ -67,6 +72,66 @@ export async function getTicket(id: number): Promise<SupportTicket> {
   const data = await get<TicketResponse>(`/api/tickets/${id}`)
   changed()
   return data.ticket
+}
+
+// Guest tickets: no account, the emailed secret link is the credential.
+// Creating one returns no ticket — the link arrives by email only.
+export async function createGuestTicket(input: {
+  name: string
+  email: string
+  title: string
+  body: string
+  image: File | null
+  website: string
+}): Promise<string> {
+  const form = new FormData()
+  form.append('name', input.name)
+  form.append('email', input.email)
+  form.append('title', input.title)
+  if (input.body.trim()) form.append('body', input.body.trim())
+  if (input.image) form.append('image', input.image)
+  if (input.website) form.append('website', input.website)
+  const { data } = await api.post<ApiEnvelope<TicketResponse>>('/api/tickets/guest', form)
+  return data.data.message
+}
+
+export async function getGuestTicket(token: string): Promise<SupportTicket> {
+  const data = await get<TicketResponse>(`/api/tickets/guest/${encodeURIComponent(token)}`)
+  return data.ticket
+}
+
+export async function replyGuestTicket(
+  token: string,
+  body: string,
+  image: File | null,
+): Promise<SupportTicket> {
+  const form = new FormData()
+  if (body.trim()) form.append('body', body.trim())
+  if (image) form.append('image', image)
+  const { data } = await api.post<ApiEnvelope<TicketResponse>>(
+    `/api/tickets/guest/${encodeURIComponent(token)}/reply`,
+    form,
+  )
+  return data.data.ticket
+}
+
+// Closing a guest ticket deletes it outright; the response carries the
+// last snapshot plus the deleted flag.
+export async function closeGuestTicket(
+  token: string,
+): Promise<{ ticket: SupportTicket; deleted: boolean }> {
+  const { data } = await api.post<ApiEnvelope<TicketResponse>>(
+    `/api/tickets/guest/${encodeURIComponent(token)}/close`,
+  )
+  return { ticket: data.data.ticket, deleted: data.data.deleted ?? false }
+}
+
+export async function resendGuestLink(email: string, website: string): Promise<string> {
+  const { data } = await api.post<ApiEnvelope<TicketResponse>>('/api/tickets/guest/resend-link', {
+    email,
+    website: website || undefined,
+  })
+  return data.data.message
 }
 
 export async function openTicketCount(): Promise<number> {

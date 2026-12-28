@@ -449,8 +449,10 @@ export type SupportTicket = {
   status: 'Open' | 'Closed'
   tournamentId: number | null
   tournamentName: string | null
-  userId: string
+  userId: string | null
   userName: string
+  isGuest: boolean
+  guestEmail: string | null
   createdAt: string
   lastMessageAt: string
   closedAt: string | null
@@ -473,6 +475,8 @@ export type TicketListItem = {
   tournamentId: number | null
   tournamentName: string | null
   userName: string
+  isGuest: boolean
+  guestEmail: string | null
   createdAt: string
   lastMessageAt: string
   unreadForAdmin: boolean

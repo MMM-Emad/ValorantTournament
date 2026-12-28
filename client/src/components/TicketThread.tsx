@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+﻿import { useRef, useState } from 'react'
 import { closeTicket, replyTicket } from '../api/tickets'
 import { errorMessage } from '../lib/api'
 import { toast } from '../lib/toast'
@@ -6,17 +6,23 @@ import type { SupportTicket } from '../types'
 import { Button, Chip } from './ui'
 import { formatDate } from './TournamentCard'
 
-// One ticket conversation, shared by the player's Support page and the
-// admin queue. `viewerIsAdmin` only decides which side is "mine" for
-// alignment; the server decides who may read or write at all.
+// One ticket conversation, shared by the player's Support page, the
+// admin queue and the guest's secret-link page. `viewerIsAdmin` only
+// decides which side is "mine" for alignment; the server decides who may
+// read or write at all. Guests reply/close through their token, so those
+// two actions can be injected; a guest ticket deletes outright on close.
 export default function TicketThread({
   ticket,
   viewerIsAdmin,
   onUpdated,
+  onReply,
+  onClose,
 }: {
   ticket: SupportTicket
   viewerIsAdmin: boolean
   onUpdated: (ticket: SupportTicket) => void
+  onReply?: (body: string, image: File | null) => Promise<SupportTicket>
+  onClose?: () => Promise<{ ticket: SupportTicket; deleted: boolean }>
 }) {
   const [body, setBody] = useState('')
   const [image, setImage] = useState<File | null>(null)
@@ -31,7 +37,7 @@ export default function TicketThread({
     setBusy(true)
     setError('')
     try {
-      const updated = await replyTicket(ticket.id, body, image)
+      const updated = onReply ? await onReply(body, image) : await replyTicket(ticket.id, body, image)
       setBody('')
       setImage(null)
       if (fileRef.current) fileRef.current.value = ''
@@ -46,14 +52,16 @@ export default function TicketThread({
 
   async function close() {
     if (busy) return
-    if (!window.confirm('Close this ticket? It stays readable for 30 days, then it is deleted.'))
-      return
+    const confirmText = ticket.isGuest
+      ? 'Close this guest ticket? It is deleted completely, right away — there is no undo.'
+      : 'Close this ticket? It stays readable for 30 days, then it is deleted.'
+    if (!window.confirm(confirmText)) return
     setBusy(true)
     setError('')
     try {
-      const updated = await closeTicket(ticket.id)
+      const updated = onClose ? (await onClose()).ticket : await closeTicket(ticket.id)
       onUpdated(updated)
-      toast.success('Ticket closed.')
+      toast.success(ticket.isGuest ? 'Ticket closed and deleted.' : 'Ticket closed.')
     } catch (e) {
       setError(errorMessage(e))
     } finally {
@@ -69,10 +77,16 @@ export default function TicketThread({
           <p className="mt-1.5 text-[13px] text-val-muted">
             {ticket.category}
             {ticket.tournamentName ? ` · ${ticket.tournamentName}` : ''}
-            {viewerIsAdmin ? ` · ${ticket.userName}` : ''} · opened {formatDate(ticket.createdAt)}
+            {viewerIsAdmin
+              ? ` · ${ticket.userName}${ticket.isGuest ? ` (guest${ticket.guestEmail ? `, ${ticket.guestEmail}` : ''})` : ''}`
+              : ''}{' '}
+            · opened {formatDate(ticket.createdAt)}
           </p>
         </div>
-        <Chip tone={open ? 'soon' : 'done'}>{ticket.status}</Chip>
+        <span className="flex gap-2">
+          {ticket.isGuest && <Chip tone="muted">Guest</Chip>}
+          <Chip tone={open ? 'soon' : 'done'}>{ticket.status}</Chip>
+        </span>
       </div>
 
       <div className="mt-6 space-y-3">

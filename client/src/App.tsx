@@ -22,6 +22,7 @@ import AdminsPage from './pages/admin/AdminsPage'
 import PlayersPage from './pages/admin/PlayersPage'
 import TicketsPage from './pages/admin/TicketsPage'
 import SupportPage from './pages/SupportPage'
+import GuestTicketPage from './pages/GuestTicketPage'
 import FeedbackPage from './pages/FeedbackPage'
 import { AdminScopeProvider } from './lib/adminScope'
 
@@ -60,14 +61,10 @@ export default function App() {
           }
         />
 
-        <Route
-          path="support"
-          element={
-            <ProtectedRoute>
-              <SupportPage />
-            </ProtectedRoute>
-          }
-        />
+        {/* Support is public: signed out it is the guest ticket form for
+            someone who cannot get into their account at all. */}
+        <Route path="support" element={<SupportPage />} />
+        <Route path="support/guest/:token" element={<GuestTicketPage />} />
 
         <Route
           path="invites"

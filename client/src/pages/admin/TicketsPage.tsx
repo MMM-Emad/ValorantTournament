@@ -1,4 +1,4 @@
-import { useState } from 'react'
+﻿import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getTicket, listTickets } from '../../api/tickets'
 import TicketThread from '../../components/TicketThread'
@@ -36,7 +36,14 @@ export default function TicketsPage() {
   })
 
   function applyUpdated(ticket: SupportTicket) {
-    queryClient.setQueryData(['ticket', ticket.id], ticket)
+    // A closed guest ticket was deleted outright: drop the selection
+    // instead of showing a thread that no longer exists.
+    if (ticket.isGuest && ticket.status === 'Closed') {
+      setSelectedId(null)
+      queryClient.removeQueries({ queryKey: ['ticket', ticket.id] })
+    } else {
+      queryClient.setQueryData(['ticket', ticket.id], ticket)
+    }
     void queryClient.invalidateQueries({ queryKey: ['tickets'] })
   }
 
@@ -53,7 +60,8 @@ export default function TicketsPage() {
         <div>
           <h1 className="text-5xl">Tickets</h1>
           <p className="mt-2 text-sm text-val-muted">
-            Player support conversations, open ones first.
+            Player and guest support conversations, open ones first. Closing a guest ticket
+            deletes it completely.
           </p>
         </div>
         {data && (
@@ -75,7 +83,7 @@ export default function TicketsPage() {
         <input
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
-          placeholder="Search title or player name"
+          placeholder="Search title, player name or guest email"
           className="min-w-64 flex-1 border border-line bg-ink px-4 py-3 text-sm outline-none placeholder:text-val-muted/50 focus:border-val-red"
         />
         <Button size="sm" variant="ghost" type="submit">
@@ -135,10 +143,12 @@ export default function TicketsPage() {
                 <span className="min-w-0 flex-1 truncate text-sm font-semibold text-val-white">
                   {item.title}
                 </span>
+                {item.isGuest && <Chip tone="muted">Guest</Chip>}
                 <Chip tone={item.status === 'Open' ? 'soon' : 'done'}>{item.status}</Chip>
               </span>
               <span className="mt-1.5 block text-[13px] text-val-muted">
-                {item.userName} · {item.category}
+                {item.userName}
+                {item.isGuest && item.guestEmail ? ` (${item.guestEmail})` : ''} · {item.category}
                 {item.tournamentName ? ` · ${item.tournamentName}` : ''} · {item.messageCount}{' '}
                 {item.messageCount === 1 ? 'message' : 'messages'} · last activity{' '}
                 {formatDate(item.lastMessageAt)}

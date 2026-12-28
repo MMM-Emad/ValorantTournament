@@ -1,4 +1,4 @@
-using ValorantTournament.Application.DTOs.TicketDTOs;
+﻿using ValorantTournament.Application.DTOs.TicketDTOs;
 
 namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
 {
@@ -11,5 +11,14 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
         Task<TicketListResponseDTO> ListForAdminAsync(string userId, bool isMainAdmin, int page, string? search);
         Task<TicketResponseDTO> GetForAdminAsync(int ticketId, string userId, bool isMainAdmin);
         Task<TicketCountDTO> OpenCountAsync(string userId, bool isMainAdmin);
+
+        // Guest tickets: no account, a secret emailed link instead. The
+        // token is the credential; a wrong one answers like a missing
+        // ticket. Closing deletes the ticket completely.
+        Task<TicketResponseDTO> CreateGuestAsync(CreateGuestTicketForm form);
+        Task<TicketResponseDTO> GetGuestAsync(string token);
+        Task<TicketResponseDTO> ReplyGuestAsync(string token, ReplyTicketForm form);
+        Task<TicketResponseDTO> CloseGuestAsync(string token);
+        Task<TicketResponseDTO> ResendGuestLinkAsync(ResendGuestLinkForm form);
     }
 }

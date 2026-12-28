@@ -532,6 +532,18 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("GuestEmail")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("GuestName")
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
+                    b.Property<string>("GuestTokenHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<DateTime>("LastMessageAt")
                         .HasColumnType("datetime2");
 
@@ -553,16 +565,21 @@ namespace ValorantTournament.Infrastructure.Migrations
                         .HasColumnType("bit");
 
                     b.Property<string>("UserId")
-                        .IsRequired()
                         .HasColumnType("nvarchar(450)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("GuestEmail")
+                        .IsUnique()
+                        .HasFilter("[Status] = 0 AND [GuestEmail] IS NOT NULL");
+
+                    b.HasIndex("GuestTokenHash");
 
                     b.HasIndex("TournamentId");
 
                     b.HasIndex("UserId")
                         .IsUnique()
-                        .HasFilter("[Status] = 0");
+                        .HasFilter("[Status] = 0 AND [UserId] IS NOT NULL");
 
                     b.HasIndex("Status", "LastMessageAt");
 
@@ -593,7 +610,6 @@ namespace ValorantTournament.Infrastructure.Migrations
                         .HasColumnType("nvarchar(300)");
 
                     b.Property<string>("SenderUserId")
-                        .IsRequired()
                         .HasColumnType("nvarchar(450)");
 
                     b.Property<DateTime>("SentAt")
@@ -1312,8 +1328,7 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasOne("ValorantTournament.Infrastructure.Persistence.AppUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("ValorantTournament.Domain.Entites.SupportTicketMessage", b =>
@@ -1321,8 +1336,7 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasOne("ValorantTournament.Infrastructure.Persistence.AppUser", null)
                         .WithMany()
                         .HasForeignKey("SenderUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("ValorantTournament.Domain.Entites.SupportTicket", "SupportTicket")
                         .WithMany("Messages")

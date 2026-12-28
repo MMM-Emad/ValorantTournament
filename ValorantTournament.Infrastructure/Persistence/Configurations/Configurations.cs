@@ -404,13 +404,23 @@ namespace ValorantTournament.Infrastructure.Persistence
         public void Configure(EntityTypeBuilder<SupportTicket> b)
         {
             b.Property(x => x.Title).HasMaxLength(80).IsRequired();
+            b.Property(x => x.GuestName).HasMaxLength(60);
+            b.Property(x => x.GuestEmail).HasMaxLength(256);
+            b.Property(x => x.GuestTokenHash).HasMaxLength(64);
 
             // One open ticket per player, enforced by the database: the
             // service check gives the friendly message, this index wins
             // the race between two simultaneous creates. Status 0 is Open.
+            // Guests get the same rule keyed by email instead of account.
             b.HasIndex(x => x.UserId)
              .IsUnique()
-             .HasFilter("[Status] = 0");
+             .HasFilter("[Status] = 0 AND [UserId] IS NOT NULL");
+            b.HasIndex(x => x.GuestEmail)
+             .IsUnique()
+             .HasFilter("[Status] = 0 AND [GuestEmail] IS NOT NULL");
+
+            // Guest access is by token hash lookup.
+            b.HasIndex(x => x.GuestTokenHash);
 
             // The admin queue reads open first, then recent activity; the
             // purge scans closed rows by close time. One index serves both.
@@ -420,6 +430,7 @@ namespace ValorantTournament.Infrastructure.Persistence
             b.HasOne<AppUser>()
              .WithMany()
              .HasForeignKey(x => x.UserId)
+             .IsRequired(false)
              .OnDelete(DeleteBehavior.Restrict);
 
             // A deleted tournament unlinks its tickets instead of blocking
@@ -451,6 +462,7 @@ namespace ValorantTournament.Infrastructure.Persistence
             b.HasOne<AppUser>()
              .WithMany()
              .HasForeignKey(x => x.SenderUserId)
+             .IsRequired(false)
              .OnDelete(DeleteBehavior.Restrict);
         }
     }

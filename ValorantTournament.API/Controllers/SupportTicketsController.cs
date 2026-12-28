@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Security.Claims;
@@ -97,6 +97,55 @@ namespace ValorantTournament.API.Controllers
             var isMainAdmin = await _tournamentAdmins.IsMainAdminAsync(CurrentUserId);
             var result = await _tickets.OpenCountAsync(CurrentUserId, isMainAdmin);
             return Ok(ApiResponse.Success(result));
+        }
+
+
+        // Guest tickets: no account, for someone who cannot sign in at
+        // all. The emailed secret link is the credential, the service
+        // caps them at 50 open, and closing deletes the ticket outright.
+        [AllowAnonymous]
+        [EnableRateLimiting(RateLimitPolicies.TicketWrite)]
+        [HttpPost("guest")]
+        [RequestSizeLimit(6 * 1024 * 1024)]
+        public async Task<IActionResult> CreateGuest([FromForm] CreateGuestTicketForm form)
+        {
+            var result = await _tickets.CreateGuestAsync(form);
+            return Respond(result, created: true);
+        }
+
+        [AllowAnonymous]
+        [HttpGet("guest/{token}")]
+        public async Task<IActionResult> GetGuest(string token)
+        {
+            var result = await _tickets.GetGuestAsync(token);
+            return Respond(result);
+        }
+
+        [AllowAnonymous]
+        [EnableRateLimiting(RateLimitPolicies.TicketWrite)]
+        [HttpPost("guest/{token}/reply")]
+        [RequestSizeLimit(6 * 1024 * 1024)]
+        public async Task<IActionResult> ReplyGuest(string token, [FromForm] ReplyTicketForm form)
+        {
+            var result = await _tickets.ReplyGuestAsync(token, form);
+            return Respond(result);
+        }
+
+        [AllowAnonymous]
+        [HttpPost("guest/{token}/close")]
+        public async Task<IActionResult> CloseGuest(string token)
+        {
+            var result = await _tickets.CloseGuestAsync(token);
+            return Respond(result);
+        }
+
+        [AllowAnonymous]
+        [EnableRateLimiting(RateLimitPolicies.TicketWrite)]
+        [HttpPost("guest/resend-link")]
+        public async Task<IActionResult> ResendGuestLink([FromBody] ResendGuestLinkForm form)
+        {
+            var result = await _tickets.ResendGuestLinkAsync(form);
+            return Respond(result);
         }
 
         private IActionResult Respond(TicketResponseDTO result, bool created = false)

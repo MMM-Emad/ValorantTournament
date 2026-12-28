@@ -1,18 +1,24 @@
-import { useRef, useState } from 'react'
+﻿import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { createTicket, getMyTicket } from '../api/tickets'
+import { createGuestTicket, createTicket, getMyTicket, resendGuestLink } from '../api/tickets'
 import { listTournaments } from '../api/tournaments'
 import TicketThread from '../components/TicketThread'
 import { Button, Panel, PanelSkeleton, SectionTitle, SkeletonRegion } from '../components/ui'
 import { errorMessage } from '../lib/api'
+import { useSession } from '../lib/session'
 import { toast } from '../lib/toast'
 import type { MyTicket, SupportTicket, TicketCategory } from '../types'
 
 const categories: TicketCategory[] = ['Account', 'Tournament', 'Match', 'Other']
 
+export default function SupportPage() {
+  const user = useSession()
+  return user ? <PlayerSupport /> : <GuestSupport />
+}
+
 // One open ticket per player: the page is either that conversation, or the
 // form to start one (with the last closed ticket readable underneath).
-export default function SupportPage() {
+function PlayerSupport() {
   const queryClient = useQueryClient()
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['my-ticket'],
@@ -211,6 +217,211 @@ export default function SupportPage() {
           </div>
         </Panel>
       )}
+    </div>
+  )
+}
+
+// Signed out: for someone who cannot get into their account at all. One
+// open guest ticket per email, 50 open in total, reached through a secret
+// link we email — closing deletes it completely.
+function GuestSupport() {
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [title, setTitle] = useState('')
+  const [body, setBody] = useState('')
+  const [image, setImage] = useState<File | null>(null)
+  const [website, setWebsite] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [formError, setFormError] = useState('')
+  const [sent, setSent] = useState('')
+  const [resendEmail, setResendEmail] = useState('')
+  const [resendBusy, setResendBusy] = useState(false)
+  const [resendNote, setResendNote] = useState('')
+  const fileRef = useRef<HTMLInputElement | null>(null)
+
+  const inputClass =
+    'w-full border border-line bg-ink px-4 py-3 text-sm outline-none placeholder:text-val-muted/50 focus:border-val-red'
+  const labelClass = 'text-xs font-semibold uppercase tracking-[0.08em] text-val-muted'
+
+  async function submit() {
+    if (busy) return
+    setBusy(true)
+    setFormError('')
+    try {
+      const message = await createGuestTicket({
+        name: name.trim(),
+        email: email.trim(),
+        title: title.trim(),
+        body,
+        image,
+        website,
+      })
+      setSent(message)
+      toast.success('Ticket opened. Check your email for your private link.')
+    } catch (e) {
+      setFormError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resend() {
+    if (resendBusy || !resendEmail.trim()) return
+    setResendBusy(true)
+    setResendNote('')
+    try {
+      setResendNote(await resendGuestLink(resendEmail.trim(), website))
+    } catch (e) {
+      setResendNote(errorMessage(e))
+    } finally {
+      setResendBusy(false)
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-3xl px-5 py-14">
+      <SectionTitle label="Get help" title="Support" />
+      <p className="mt-6 max-w-xl text-sm leading-relaxed text-val-muted">
+        Cannot sign in or create your account? Open a guest ticket. We email you a private link
+        to follow it and reply — no account needed. One open ticket per email, and closing it
+        deletes it completely.
+      </p>
+
+      {sent ? (
+        <Panel className="mt-10 p-6 sm:p-8">
+          <h2 className="text-3xl">Check your email</h2>
+          <p className="mt-4 text-sm leading-relaxed text-val-muted">{sent}</p>
+          <p className="mt-2 text-sm leading-relaxed text-val-muted">
+            The link in that email is the only way back into your ticket, so keep it private. An
+            admin replies there, and we email you when they do.
+          </p>
+        </Panel>
+      ) : (
+        <Panel className="mt-10 p-6 sm:p-8">
+          <h2 className="text-3xl">Open a guest ticket</h2>
+          <div className="mt-6 space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block">
+                <span className={labelClass}>Your name</span>
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  maxLength={60}
+                  placeholder="How should we call you?"
+                  className={`${inputClass} mt-2`}
+                />
+              </label>
+              <label className="block">
+                <span className={labelClass}>Email</span>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  maxLength={256}
+                  placeholder="you@example.com"
+                  className={`${inputClass} mt-2`}
+                />
+              </label>
+            </div>
+            <label className="block">
+              <span className={labelClass}>Title</span>
+              <input
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                maxLength={80}
+                placeholder="Short summary of the problem"
+                className={`${inputClass} mt-2`}
+              />
+            </label>
+            <label className="block">
+              <span className={labelClass}>Message</span>
+              <textarea
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                rows={5}
+                maxLength={2000}
+                placeholder="What happens when you try to sign in or register?"
+                className={`${inputClass} mt-2`}
+              />
+            </label>
+            {/* Honeypot: hidden from people, so anything in it came from a bot. */}
+            <div className="hidden" aria-hidden="true">
+              <label>
+                <span>Leave this field empty</span>
+                <input
+                  type="text"
+                  name="clutched_hp_field"
+                  tabIndex={-1}
+                  autoComplete="new-password"
+                  value={website}
+                  onChange={(e) => setWebsite(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="cursor-pointer text-xs font-semibold uppercase tracking-[0.08em] text-val-muted transition-colors hover:text-val-white">
+                {image ? image.name : 'Attach screenshot'}
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => setImage(e.target.files?.[0] ?? null)}
+                />
+              </label>
+              {image && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImage(null)
+                    if (fileRef.current) fileRef.current.value = ''
+                  }}
+                  className="text-xs font-semibold uppercase tracking-[0.08em] text-val-red hover:underline"
+                >
+                  Remove
+                </button>
+              )}
+              <span className="ml-auto">
+                <Button
+                  size="sm"
+                  disabled={busy || !name.trim() || !email.trim() || !title.trim() || (!body.trim() && !image)}
+                  onClick={() => void submit()}
+                >
+                  Open ticket
+                </Button>
+              </span>
+            </div>
+            {formError && <p className="text-sm text-val-red">{formError}</p>}
+          </div>
+        </Panel>
+      )}
+
+      <Panel className="mt-6 p-6 sm:p-8">
+        <h2 className="text-2xl">Lost your ticket link?</h2>
+        <p className="mt-3 text-sm leading-relaxed text-val-muted">
+          Enter the email you opened the ticket with and we will send a fresh link. The old link
+          stops working.
+        </p>
+        <div className="mt-4 flex flex-wrap gap-3">
+          <input
+            type="email"
+            value={resendEmail}
+            onChange={(e) => setResendEmail(e.target.value)}
+            maxLength={256}
+            placeholder="you@example.com"
+            className={`${inputClass} min-w-64 flex-1`}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={resendBusy || !resendEmail.trim()}
+            onClick={() => void resend()}
+          >
+            Send a new link
+          </Button>
+        </div>
+        {resendNote && <p className="mt-3 text-sm text-val-muted">{resendNote}</p>}
+      </Panel>
     </div>
   )
 }

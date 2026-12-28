@@ -96,6 +96,12 @@ export default function LoginPage() {
           Create an account
         </Link>
       </p>
+      <p className="mt-2 text-xs text-val-muted">
+        Problem signing in?{' '}
+        <Link to="/support" className="text-val-red underline-offset-4 hover:underline">
+          Open a support ticket
+        </Link>
+      </p>
     </AuthShell>
   )
 }

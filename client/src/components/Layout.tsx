@@ -63,6 +63,7 @@ function pageTitle(pathname: string): string {
   if (/^\/matches\/[^/]+\/veto/.test(pathname)) return 'Map veto — Clutched'
   if (pathname.startsWith('/matches/')) return 'Match — Clutched'
   if (/^\/tournaments\/[^/]+/.test(pathname)) return 'Tournament — Clutched'
+  if (pathname.startsWith('/support/guest/')) return 'Support ticket — Clutched'
   const titles: Record<string, string> = {
     '/tournaments': 'Tournaments — Clutched',
     '/team': 'My team — Clutched',
@@ -393,7 +394,13 @@ export default function Layout() {
             { to: '/register', label: 'Create account' },
           ],
         },
-    { title: 'Help', links: [{ to: '/contact', label: 'Contact' }] },
+    {
+      title: 'Help',
+      links: [
+        { to: '/support', label: 'Support' },
+        { to: '/contact', label: 'Contact' },
+      ],
+    },
     ...(managesAny
       ? [{ title: 'Admin', links: staffLinks.map((l) => ({ to: l.to, label: l.label })) }]
       : []),
@@ -541,9 +548,12 @@ export default function Layout() {
                     </button>
                   </>
                 ) : (
-                  <Button to="/login" size="sm" variant="ghost">
-                    Sign in
-                  </Button>
+                  <>
+                    <NavItem {...supportLink} onClick={() => setOpen(false)} />
+                    <Button to="/login" size="sm" variant="ghost">
+                      Sign in
+                    </Button>
+                  </>
                 )}
               </MobileGroup>
             </div>
