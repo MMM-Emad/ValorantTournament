@@ -1,7 +1,7 @@
 ﻿import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr'
 import type { HubConnection } from '@microsoft/signalr'
 import { CHAT_HUB_URL } from '../api/chat'
-import { onIdentityChange, tokenStore } from './session'
+import { onIdentityChange, session, tokenStore } from './session'
 import { refreshAccessToken } from './api'
 import type { ChatMessage } from '../types'
 
@@ -24,16 +24,20 @@ export type MatchRoomHandlers = {
 // which is exactly the pattern token-theft detection watches for. Reuse the
 // in-memory token while it still has a minute of life; refresh only when it
 // is missing or about to expire.
-function tokenStillFresh(token: string | null): token is string {
-  if (!token) return false
+function tokenClaims(token: string | null): { exp?: number; sst?: string } | null {
+  if (!token) return null
   try {
-    const payload = JSON.parse(
+    return JSON.parse(
       atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')),
-    ) as { exp?: number }
-    return typeof payload.exp === 'number' && payload.exp * 1000 - Date.now() > 60_000
+    ) as { exp?: number; sst?: string }
   } catch {
-    return false
+    return null
   }
+}
+
+function tokenStillFresh(token: string | null): token is string {
+  const payload = tokenClaims(token)
+  return typeof payload?.exp === 'number' && payload.exp * 1000 - Date.now() > 60_000
 }
 
 export async function connectMatchRoom(
@@ -91,8 +95,29 @@ export async function connectMatchRoom(
 
   handlers.onStatus?.('connecting')
   try {
-    await connection.start()
-    await join()
+    try {
+      await connection.start()
+      await join()
+    } catch (firstError) {
+      // A token minted before a password or email change is still fresh
+      // by expiry, so the factory above keeps offering it and the server
+      // refuses it for its stale security stamp. If this session is the
+      // one that survived the change, its refresh cookie mints a token
+      // with the new stamp: force one refresh and retry once. A session
+      // that was signed out gets no token back and stays offline, which
+      // is the point of the refusal.
+      if (!session.get()) throw firstError
+      const staleStamp = tokenClaims(tokenStore.get())?.sst
+      const fresh = await refreshAccessToken()
+      // Only a changed stamp can turn this refusal around; a plain
+      // permission refusal would just rotate the cookie per click.
+      if (!fresh || tokenClaims(fresh)?.sst === staleStamp) throw firstError
+      // A refused join leaves the socket connected; a refused negotiate
+      // leaves it disconnected. Stop first so start works either way.
+      await connection.stop().catch(() => undefined)
+      await connection.start()
+      await join()
+    }
     handlers.onRejoined?.()
   } catch (e) {
     // A refused join used to leak the open socket and leave the page stuck on

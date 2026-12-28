@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
+﻿using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -154,6 +155,52 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
                         }
 
                         return Task.CompletedTask;
+                    },
+
+                    // The stamp the token was minted under must still be
+                    // the account's stamp, as the hub already required at
+                    // join. Without this a token minted before a password
+                    // change kept working on REST until it expired, while
+                    // the player was told other sessions had been signed
+                    // out. The cache keeps it off the database on the hot
+                    // path (see SecurityStampCache); tokens minted before
+                    // the claim existed skip the check until they expire.
+                    // This also runs for the SignalR negotiate, which is
+                    // fine: the same refusal, one step earlier.
+                    OnTokenValidated = async context =>
+                    {
+                        var stamp = context.Principal?.FindFirstValue("sst");
+                        if (stamp is null)
+                            return;
+
+                        var userId = context.Principal?.FindFirstValue("uid")
+                            ?? context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+                        if (userId is null)
+                        {
+                            context.Fail("Session is no longer valid.");
+                            return;
+                        }
+
+                        var db = context.HttpContext.RequestServices
+                            .GetRequiredService<AppDbContext>();
+                        var valid = await SecurityStampCache.Shared.ValidateAsync(
+                            userId, stamp, async () =>
+                            {
+                                // Only the stamp: project it instead of
+                                // materialising the whole user row. The
+                                // row's existence rides along so a deleted
+                                // account still fails.
+                                var row = await db.Users
+                                    .AsNoTracking()
+                                    .Where(u => u.Id == userId)
+                                    .Select(u => new { u.SecurityStamp })
+                                    .SingleOrDefaultAsync();
+                                return row is null
+                                    ? null
+                                    : row.SecurityStamp ?? string.Empty;
+                            });
+                        if (!valid)
+                            context.Fail("Session is no longer valid.");
                     },
 
                     // fires when no token is provided, or the token is invalid/expired

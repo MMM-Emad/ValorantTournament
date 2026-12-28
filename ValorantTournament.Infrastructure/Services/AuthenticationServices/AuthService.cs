@@ -545,6 +545,11 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
 
+            // The reset rotated the stamp and deleted every refresh
+            // token; invalidate the cached stamp so access tokens minted
+            // before it fail REST validation immediately too.
+            SecurityStampCache.InvalidateUser(user.Id);
+
             return response;
         }
 

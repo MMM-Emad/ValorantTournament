@@ -1,0 +1,126 @@
+using System.Collections.Concurrent;
+
+namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
+{
+    // The hub has always checked the sst claim; REST did not, so an access
+    // token minted before a password change kept working until it expired
+    // even though the player was told other sessions had been signed out.
+    // OnTokenValidated now runs the same check, and this cache keeps it
+    // from becoming a database query on every request: the account's
+    // current stamp is remembered for a minute, so the hot path is a
+    // dictionary hit.
+    //
+    // Staleness is bounded two ways. The TTL caps it at a minute even if
+    // nothing invalidates, and the operations that rotate the stamp
+    // (password change, password reset, email change) invalidate their
+    // entry after committing, which makes the kill near-instant on this
+    // instance. The site runs as a single instance (see OPS.md), so a
+    // process-local cache is the whole story; a second instance would
+    // still be bounded by the TTL.
+    public sealed class SecurityStampCache
+    {
+        public static SecurityStampCache Shared { get; } = new();
+
+        // Convenience for the stamp-rotating call sites, which have no
+        // cache instance of their own.
+        public static void InvalidateUser(string userId) => Shared.Invalidate(userId);
+
+        private sealed record Entry(string? Stamp, DateTimeOffset ExpiresAt);
+
+        private readonly ConcurrentDictionary<string, Entry> _entries = new();
+        private readonly TimeSpan _ttl;
+        private readonly int _maxEntries;
+        private readonly Func<DateTimeOffset> _clock;
+        private readonly object _pruneLock = new();
+
+        public SecurityStampCache(
+            TimeSpan? ttl = null,
+            int maxEntries = 10_000,
+            Func<DateTimeOffset>? clock = null)
+        {
+            _ttl = ttl ?? TimeSpan.FromSeconds(60);
+            _maxEntries = Math.Max(1, maxEntries);
+            _clock = clock ?? (() => DateTimeOffset.UtcNow);
+        }
+
+        public int Count => _entries.Count;
+
+        public void Invalidate(string userId) => _entries.TryRemove(userId, out _);
+
+        // True when the token may proceed. A token with no sst claim was
+        // minted before the claim existed and skips the check until it
+        // expires, exactly as in the hub. loadStamp returns the account's
+        // current stamp (empty string for a null stamp, matching how the
+        // claim is minted), or null when the account no longer exists —
+        // a deleted account never matches. It runs only on a cache miss.
+        public async Task<bool> ValidateAsync(
+            string userId,
+            string? stampClaim,
+            Func<Task<string?>> loadStamp)
+        {
+            if (stampClaim is null)
+                return true;
+
+            var now = _clock();
+            if (_entries.TryGetValue(userId, out var cached) && cached.ExpiresAt > now)
+                return Matches(stampClaim, cached.Stamp);
+
+            var stamp = await loadStamp();
+
+            // Two concurrent misses may both load and store; the values
+            // agree unless the stamp rotated between them, and the TTL
+            // bounds that disagreement. An invalidation racing this load
+            // can likewise be overwritten by the value just read, again
+            // bounded by the TTL.
+            Store(userId, new Entry(stamp, _clock() + _ttl));
+            return Matches(stampClaim, stamp);
+        }
+
+        private static bool Matches(string stampClaim, string? currentStamp) =>
+            currentStamp is not null
+            && string.Equals(stampClaim, currentStamp, StringComparison.Ordinal);
+
+        private void Store(string userId, Entry entry)
+        {
+            if (!_entries.ContainsKey(userId) && _entries.Count >= _maxEntries)
+                Prune();
+            _entries[userId] = entry;
+        }
+
+        // Bounded memory under an account-creation or token-spray loop:
+        // expired entries go first, then the soonest to expire, until
+        // there is room. Runs only when the cache is full, under a lock
+        // so parallel stores do not sweep repeatedly.
+        private void Prune()
+        {
+            lock (_pruneLock)
+            {
+                if (_entries.Count < _maxEntries)
+                    return;
+
+                var now = _clock();
+                foreach (var (key, entry) in _entries)
+                {
+                    if (entry.ExpiresAt <= now)
+                        _entries.TryRemove(key, out _);
+                }
+
+                while (_entries.Count >= _maxEntries)
+                {
+                    string? oldestKey = null;
+                    var oldestExpiry = DateTimeOffset.MaxValue;
+                    foreach (var (key, entry) in _entries)
+                    {
+                        if (entry.ExpiresAt < oldestExpiry)
+                        {
+                            oldestExpiry = entry.ExpiresAt;
+                            oldestKey = key;
+                        }
+                    }
+                    if (oldestKey is null || !_entries.TryRemove(oldestKey, out _))
+                        break;
+                }
+            }
+        }
+    }
+}

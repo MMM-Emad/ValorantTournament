@@ -18,6 +18,7 @@ namespace ValorantTournament.API.Hubs
         private readonly ITournamentAdminService _tournamentAdmins;
         private readonly IServiceScopeFactory _scopes;
         private readonly IHubContext<MatchChatHub> _hubContext;
+        private readonly ILogger<MatchChatHub> _logger;
 
         // Joining is not a lifetime pass. A connection that stays open while its
         // owner loses the room — tournament admin removed, a revert taking their
@@ -34,12 +35,14 @@ namespace ValorantTournament.API.Hubs
             IMatchChatService chat,
             ITournamentAdminService tournamentAdmins,
             IServiceScopeFactory scopes,
-            IHubContext<MatchChatHub> hubContext)
+            IHubContext<MatchChatHub> hubContext,
+            ILogger<MatchChatHub> logger)
         {
             _chat = chat;
             _tournamentAdmins = tournamentAdmins;
             _scopes = scopes;
             _hubContext = hubContext;
+            _logger = logger;
         }
 
         // The shared room (and veto updates) ride the match group; each
@@ -162,19 +165,43 @@ namespace ValorantTournament.API.Hubs
                         if (verdict == WatcherVerdict.Allowed)
                             continue;
 
-                        await _hubContext.Groups.RemoveFromGroupAsync(connectionId, GroupName(matchId, teamId));
-                        if (verdict == WatcherVerdict.ConnectionLost)
+                        try
                         {
-                            // The whole match is lost (admin removed, team
-                            // taken out, stamp rotated, token expired): the
-                            // connection goes, not just this group.
-                            caller.Abort();
+                            await _hubContext.Groups.RemoveFromGroupAsync(connectionId, GroupName(matchId, teamId));
+                            if (verdict == WatcherVerdict.ConnectionLost)
+                            {
+                                // The whole match is lost (admin removed, team
+                                // taken out, stamp rotated, token expired): the
+                                // connection goes, not just this group.
+                                caller.Abort();
+                            }
+                            // ChannelLost (one private chat, e.g. that team was
+                            // reverted out while an admin still runs the match)
+                            // removes only this group; the shared room and the
+                            // other private chat keep flowing.
+                            return;
                         }
-                        // ChannelLost (one private chat, e.g. that team was
-                        // reverted out while an admin still runs the match)
-                        // removes only this group; the shared room and the
-                        // other private chat keep flowing.
-                        return;
+                        catch (Exception ex) when (!token.IsCancellationRequested)
+                        {
+                            // The removal itself failed transiently. Dying
+                            // here would leave the connection receiving with
+                            // no revocation check — exactly what the guard
+                            // above exists to prevent — so log and let the
+                            // next tick recompute the verdict and retry.
+                            // Group removal is idempotent, and an Abort
+                            // that threw leaves a connection the next tick
+                            // will try to abort again.
+                            _logger.LogWarning(ex,
+                                "Removing connection {ConnectionId} from match {MatchId} room (team {TeamId}, verdict {Verdict}) failed; retrying next recheck.",
+                                connectionId, matchId, teamId, verdict);
+                            continue;
+                        }
+                        catch (Exception) when (token.IsCancellationRequested)
+                        {
+                            // The connection went away mid-removal; nothing
+                            // left to revoke.
+                            return;
+                        }
                     }
                 }
                 catch (OperationCanceledException)

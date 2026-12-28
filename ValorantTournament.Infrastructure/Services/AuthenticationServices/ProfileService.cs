@@ -370,6 +370,13 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 await _context.SaveChangesAsync();
                 await transaction.CommitAsync();
 
+                // The stamp just rotated: drop the cached copy so other
+                // sessions' access tokens fail REST validation now, not
+                // up to a cache TTL from now. This session's next call
+                // 401s once, refreshes off its surviving cookie, and
+                // retries with a token carrying the new stamp.
+                SecurityStampCache.InvalidateUser(user.Id);
+
                 return new ProfileResponseDTO
                 {
                     IsSuccess = true,
@@ -484,6 +491,10 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             });
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
+
+            // SetEmailAsync rotated the stamp; same invalidation as a
+            // password change so other sessions die on REST at once.
+            SecurityStampCache.InvalidateUser(user.Id);
 
             // Tell the old address. If this change was not the owner's, that
             // inbox is the one place they will hear about it. Best effort: the
