@@ -879,7 +879,9 @@ export default function TournamentDetailPage() {
                                   <span className="mx-2 text-val-muted">
                                     {match.status === 'Done' || match.status === 'Forfeit'
                                       ? `${match.teamAScore} - ${match.teamBScore}`
-                                      : 'vs'}
+                                      : match.teamAMapWins + match.teamBMapWins > 0
+                                        ? `${match.teamAMapWins} - ${match.teamBMapWins}`
+                                        : 'vs'}
                                   </span>
                                   <span className={match.winnerTeamId === match.teamBId && match.winnerTeamId !== null ? 'text-val-white' : 'text-val-white/75'}>
                                     {match.teamBName ?? 'TBD'}

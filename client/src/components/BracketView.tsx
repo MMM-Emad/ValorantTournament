@@ -67,6 +67,12 @@ function Side({
 
 function MatchCard({ match, connector }: { match: Match; connector: boolean }) {
   const played = match.status === 'Done' || match.status === 'Forfeit'
+  // A live series shows map wins: teamAScore/teamBScore are the decided
+  // result from the log and stay 0-0 until the series ends, so reading
+  // them mid-series froze the card at whatever a map removal last logged.
+  const live = !played && match.teamAMapWins + match.teamBMapWins > 0
+  const scoreA = played ? match.teamAScore : match.teamAMapWins
+  const scoreB = played ? match.teamBScore : match.teamBMapWins
   const empty = !match.teamAName && !match.teamBName
 
   const body = (
@@ -93,16 +99,16 @@ function MatchCard({ match, connector }: { match: Match; connector: boolean }) {
       <div className="mt-2 divide-y divide-line-soft/70 border-t border-line-soft/70">
         <Side
           name={match.teamAName}
-          score={match.teamAScore}
+          score={scoreA}
           winner={played && match.winnerTeamId === match.teamAId}
-          played={played || match.teamAScore > 0 || match.teamBScore > 0}
+          played={played || live}
           placeholder={match.status === 'Bye' ? 'BYE' : 'TBD'}
         />
         <Side
           name={match.teamBName}
-          score={match.teamBScore}
+          score={scoreB}
           winner={played && match.winnerTeamId === match.teamBId}
-          played={played || match.teamAScore > 0 || match.teamBScore > 0}
+          played={played || live}
           placeholder={match.status === 'Bye' ? 'BYE' : 'TBD'}
         />
       </div>

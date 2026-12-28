@@ -408,6 +408,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public async Task<MatchResponseDTO> RevertResultAsync(int matchId, RevertMatchDTO revertMatchDTO, string adminUserId)
         {
+            // The transaction starts before anything is read. The match and
+            // the withdrawn set used to be loaded first, so a withdrawal
+            // landing between those reads and the transaction slipped past
+            // the guards below and the revert committed over it. Serializable
+            // from the first read closes that window; clearing the tracker
+            // first means an entity an earlier step in this request loaded
+            // cannot hand back pre-transaction state.
+            await using var transaction = await _context.Database
+                .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            _context.ChangeTracker.Clear();
+
             var match = await _context.Matches.FirstOrDefaultAsync(m => m.Id == matchId);
 
             if (match is null)
@@ -426,43 +437,34 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Message = "Both teams withdrew from this match, so there is no result to revert."
                 };
 
-            // A forfeit caused by a withdrawal is not the admin's to undo directly:
-            // the team is still out, so the bracket pass at the end of this method
-            // would forfeit the match straight back and write another log entry,
-            // leaving the admin with a revert that silently did nothing. Correcting
-            // an earlier result still works: that pulls the survivor back out of
-            // this match and the bracket recomputes. A played result (Done) with a
-            // withdrawn team in it can be reverted normally.
             var withdrawnIds = await WithdrawnTeamIdsAsync(match.TournamentId);
-            // A played result involving a team that has since withdrawn
-            // cannot be reverted either: reopening it hands it straight to
-            // the resolver, which forfeits it on the spot and destroys the
-            // entered scores the admin meant to correct.
-            if (match.Status == MatchStatus.Done
-                && ((match.TeamAId is not null && withdrawnIds.Contains(match.TeamAId.Value))
-                    || (match.TeamBId is not null && withdrawnIds.Contains(match.TeamBId.Value))))
+            // No decided match with a withdrawn team on either side can be
+            // reverted directly, matching MatchMapper.CanRevert. Reopening
+            // a played result hands it to the resolver, which forfeits it
+            // on the spot and destroys the entered scores. Reopening a
+            // withdrawal forfeit just forfeits it straight back. And when
+            // a manual forfeit's winner has since withdrawn, reopening
+            // flips the win to the team that never showed up. Correcting
+            // an earlier result still works: that pulls the survivor back
+            // out of this match and the bracket recomputes.
+            if ((match.TeamAId is not null && withdrawnIds.Contains(match.TeamAId.Value))
+                || (match.TeamBId is not null && withdrawnIds.Contains(match.TeamBId.Value)))
                 return new MatchResponseDTO
                 {
                     IsSuccess = false,
-                    Message = "A team in this match has withdrawn, so its played result can no longer be reverted."
+                    Message = match.Status == MatchStatus.Done
+                        ? "A team in this match has withdrawn, so its played result can no longer be reverted."
+                        : "A team in this match has withdrawn, so this forfeit stands. " +
+                          "Revert an earlier result instead if the wrong team advanced."
                 };
 
-            if (BracketResolver.IsWithdrawalForfeit(match, withdrawnIds))
-                return new MatchResponseDTO
-                {
-                    IsSuccess = false,
-                    Message = "A team in this match has withdrawn, so this forfeit stands. " +
-                              "Revert an earlier result instead if the wrong team advanced."
-                };
-
-            // The lock check, the downstream veto cleanup and the unwind itself are
-            // one transaction. They used to run before it began, so a veto started
-            // (or a result entered) downstream in between survived a revert that
-            // then committed over it. Serializable, because under READ COMMITTED
-            // a downstream map result entered between the lock check and the
-            // cleanup was read by the cleanup and deleted with the veto.
-            await using var transaction = await _context.Database
-                .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            // The lock check, the downstream veto cleanup and the unwind
+            // itself are inside the same transaction, so a veto started
+            // (or a result entered) downstream cannot survive a revert
+            // that commits over it. Serializable, because under READ
+            // COMMITTED a downstream map result entered between the lock
+            // check and the cleanup was read by the cleanup and deleted
+            // with the veto.
 
             var lockMessage = await LockMessageAsync(match);
             if (lockMessage is not null)

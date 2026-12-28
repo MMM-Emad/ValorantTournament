@@ -16,12 +16,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             IReadOnlySet<int>? withdrawnTeamIds = null)
         {
             // The latest log entry is only the score while the match stands
-            // decided (or is mid-series after a map removal). A match
-            // unwound back to Scheduled — or turned into a Bye — still has
-            // its old forfeit/result in the append-only log, and showing
+            // decided. Mid-series it can be stale: removing the last map
+            // writes a partial-score log row, and later map entries write
+            // no log until the series ends, so an AwaitingResult match
+            // would keep showing that partial score (2-0 at a live 2-2).
+            // Live series read TeamAMapWins/TeamBMapWins instead. A match
+            // unwound back to Scheduled — or turned into a Bye — likewise
+            // still has its old result in the append-only log, and showing
             // that 2-0 on an empty card said a result existed where none
             // does. The log itself stays readable in the result history.
-            var score = match.Status is MatchStatus.Done or MatchStatus.Forfeit or MatchStatus.AwaitingResult
+            var score = match.Status is MatchStatus.Done or MatchStatus.Forfeit
                         && scores.TryGetValue(match.Id, out var s)
                 ? s
                 : (TeamAScore: 0, TeamBScore: 0);
@@ -58,8 +62,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 ConfirmedAt = match.ConfirmedAt,
                 ResultLocked = lockedMatches.Contains(match.Id),
                 // Mirrors RevertResultAsync's refusals so the UI never offers
-                // a revert the server always rejects (withdrawal forfeit, or
-                // a played result with a since-withdrawn team).
+                // a revert the server always rejects (any decided match with
+                // a since-withdrawn team on either side).
                 CanRevert = match.WinnerTeamId is not null
                     && match.Status is MatchStatus.Done or MatchStatus.Forfeit
                     && !lockedMatches.Contains(match.Id)
