@@ -18,26 +18,44 @@ namespace ValorantTournament.API
             // from the proxy, and the real scheme and client IP travel in the X-Forwarded-*
             // headers. Without this the app answers every call with a redirect to https the
             // browser can never satisfy, and the rate limiter sees one address for everybody.
+            // How many proxy hops to unwrap from X-Forwarded-For. There is
+            // no safe default to guess: trusting one hop too many lets any
+            // caller forge the leftmost entry and walk around every per-IP
+            // limit (rate limiting, login delay, feedback), while trusting
+            // one too few leaves a proxy's address as the client IP and
+            // every player behind it shares one bucket. So outside
+            // Development the value must be set explicitly for the actual
+            // deployment — 1 for a single proxy (App Service alone, nginx,
+            // IIS), 2 for Cloudflare in front of App Service — and startup
+            // refuses to guess. Development defaults to the safe 1.
+            var forwardLimit = builder.Configuration.GetValue<int?>("ForwardedHeaders:ForwardLimit");
+            if (forwardLimit is null)
+            {
+                if (!builder.Environment.IsDevelopment())
+                    throw new InvalidOperationException(
+                        "ForwardedHeaders:ForwardLimit is not configured. Set it to the number of " +
+                        "proxy hops in front of the API (1 for a single proxy such as App Service " +
+                        "alone, 2 for Cloudflare in front of App Service). Trusting a hop too many " +
+                        "lets callers forge X-Forwarded-For and bypass every per-IP limit.");
+                forwardLimit = 1;
+            }
+            if (forwardLimit is < 1 or > 5)
+                throw new InvalidOperationException(
+                    $"ForwardedHeaders:ForwardLimit is {forwardLimit}; it must be between 1 and 5, " +
+                    "the number of proxy hops actually in front of the API.");
+
             builder.Services.Configure<ForwardedHeadersOptions>(options =>
             {
                 options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
 
                 // The hop addresses are not known ahead of time (Cloudflare rotates them and the
-                // app only ever sees App Service's front end), so trust the hop. That is safe
+                // app only ever sees App Service's front end), so trust the hops. That is safe
                 // only while the app is reachable through the proxy alone: keep the App Service
-                // access restrictions on so nothing can call it directly and forge the header.
+                // access restrictions on (with Cloudflare, allow Cloudflare's IP ranges only)
+                // so nothing can call the origin directly and forge the header.
                 options.KnownIPNetworks.Clear();
                 options.KnownProxies.Clear();
-
-                // Cloudflare in front of App Service is two hops. The default
-                // limit of 1 unwraps only App Service and leaves the Cloudflare
-                // edge address as the client IP, so every player behind that
-                // edge shares one rate-limit bucket and one login-delay pair.
-                // Set ForwardedHeaders:ForwardLimit=1 if there is no Cloudflare
-                // (or other CDN) in front: trusting one hop too many lets a
-                // caller forge the leftmost X-Forwarded-For entry.
-                options.ForwardLimit =
-                    builder.Configuration.GetValue<int?>("ForwardedHeaders:ForwardLimit") ?? 2;
+                options.ForwardLimit = forwardLimit.Value;
             });
 
             var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();

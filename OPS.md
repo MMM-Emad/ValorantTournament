@@ -171,7 +171,7 @@ variables, `:` becomes `__` (e.g. `JWT__Key`, `Cors__AllowedOrigins__0`).
 | `JWT:Audience` | Token audience, validated on every request |
 | `JWT:DurationInMinutes` | Access-token lifetime; must be a positive number |
 | `Cors:AllowedOrigins` | Array of exact client origins (scheme + host, no trailing slash). Unset falls back to localhost:5173 — wrong in production. The first entry is also the base of guest support-ticket links emailed to guests |
-| `ForwardedHeaders:ForwardLimit` | Proxy hops in front of the API. Default 2 (Cloudflare + App Service); set 1 with no CDN, or client IPs — and every per-IP limit — are wrong |
+| `ForwardedHeaders:ForwardLimit` | **Required outside Development** (startup refuses to guess). Proxy hops in front of the API: `1` for a single proxy (App Service alone, nginx, IIS), `2` for Cloudflare in front of App Service. Too high lets any caller forge `X-Forwarded-For` and bypass every per-IP limit; too low leaves a proxy address as the client IP. With `2`, also restrict the App Service origin to Cloudflare IPs (see deploy checklist) |
 | `Auth:CookieSameSite` | `None` (default, cross-site client/API) or `Lax`. Set `Lax` once client and API share one registrable domain — see the deploy checklist |
 | `BrevoSettings:ApiKey` | Brevo transactional email (OTP codes) |
 | `BrevoSettings:SenderEmail` | From address for OTP email |
@@ -268,10 +268,19 @@ same as before migrating.
    `ASPNETCORE_ENVIRONMENT=Production`, and `AllowedHosts` to the real API
    host name (the repo default is `*`, which accepts any `Host` header).
    Confirm the host runs a single API instance (see the warning at the top).
+   Set `ForwardedHeaders:ForwardLimit` to the actual proxy-hop count — it
+   is required outside Development and the API will not start without it:
+   `1` for App Service (or nginx/IIS) alone, `2` only for Cloudflare in
+   front of App Service.
 5. HTTPS: the API redirects HTTP→HTTPS outside Development and trusts
    `X-Forwarded-For`/`X-Forwarded-Proto` from the proxy (Cloudflare / App
    Service front end). That trust is only safe while the API cannot be called
-   directly — keep the App Service access restrictions on.
+   directly — keep the App Service access restrictions on. With Cloudflare
+   in front (`ForwardedHeaders:ForwardLimit=2`) that means Azure IP Access
+   Restrictions allowing **Cloudflare's IP ranges only**: if the App
+   Service origin answers direct calls, anyone can forge the forwarded
+   headers and every per-IP limit (rate limiting, login delay, feedback)
+   is bypassable, whatever the limit is set to.
 6. Deploy API and client; confirm the client was built with `VITE_API_URL`
    set to the production API URL (it is baked in at build time and defaults
    to `http://localhost:5002`).

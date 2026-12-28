@@ -49,7 +49,8 @@ namespace ValorantTournament.API.Controllers
             // The cookie names the session making the request, so it can survive
             // while every other session is revoked.
             var result = await _profileService.ChangePasswordAsync(
-                CurrentUserId!, changeDTO, Request.Cookies["refreshToken"]);
+                CurrentUserId!, changeDTO, Request.Cookies["refreshToken"],
+                HttpContext.RequestAborted);
             return Respond(result);
         }
 
@@ -58,7 +59,8 @@ namespace ValorantTournament.API.Controllers
         [HttpPost("email/request-change")]
         public async Task<IActionResult> RequestEmailChange([FromBody] RequestEmailChangeDTO requestDTO)
         {
-            var result = await _profileService.RequestEmailChangeAsync(CurrentUserId!, requestDTO);
+            var result = await _profileService.RequestEmailChangeAsync(
+                CurrentUserId!, requestDTO, HttpContext.RequestAborted);
             return Respond(result);
         }
 

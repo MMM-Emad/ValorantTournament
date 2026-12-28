@@ -29,18 +29,130 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
         // Wrong current-password guesses from a stolen session get the same
         // progressive delay login uses, shared across both endpoints that
-        // check it, instead of the bare 30/minute rate limit.
-        private static readonly ConcurrentDictionary<string, int> CurrentPasswordFailures = new();
-
-        private static async Task DelayAfterWrongCurrentPasswordAsync(string userId)
+        // check it, instead of the bare 30/minute rate limit. The state
+        // mirrors AuthService's login attempts: a per-account gate plus a
+        // cooldown, because a delay served after the check alone does not
+        // slow parallel guesses down at all — sixty of them fired at once
+        // all checked immediately and merely answered late together. The
+        // cooldown is waited out holding nothing (no gate, and in
+        // ChangePasswordAsync no transaction either: the delay used to run
+        // inside an open SQL transaction, so thirty wrong guesses pinned
+        // thirty pooled connections for up to eight seconds).
+        private sealed class CurrentPasswordAttemptState
         {
-            var failures = CurrentPasswordFailures.AddOrUpdate(userId, 1, (_, n) => n + 1);
-            var seconds = Math.Min(8, 1 << Math.Min(failures - 1, 3));
-            await Task.Delay(TimeSpan.FromSeconds(seconds));
+            public readonly SemaphoreSlim Gate = new(1, 1);
+            public int Failures;
+            public DateTime CooldownUntilUtc;
+            public DateTime LastFailureUtc;
         }
 
-        private static void CurrentPasswordAccepted(string userId) =>
-            CurrentPasswordFailures.TryRemove(userId, out _);
+        private static readonly ConcurrentDictionary<string, CurrentPasswordAttemptState>
+            CurrentPasswordAttempts = new();
+
+        private static TimeSpan WrongCurrentPasswordDelay(int failures) =>
+            TimeSpan.FromSeconds(Math.Min(8, 1 << Math.Min(failures - 1, 3)));
+
+        // Entries are dropped on success; this sweeps what guessing leaves
+        // behind once there are enough to be worth a pass. An entry whose
+        // cooldown has passed, whose gate is free and which has been idle
+        // an hour carries nothing worth keeping; if that is not enough to
+        // get under the cap, expired-cooldown entries go regardless of
+        // idleness (their failure count resetting under that much pressure
+        // is the same trade login pruning makes).
+        private static void PruneCurrentPasswordAttempts()
+        {
+            if (CurrentPasswordAttempts.Count < 10_000) return;
+
+            var now = DateTime.UtcNow;
+            foreach (var (key, state) in CurrentPasswordAttempts)
+            {
+                if (state.CooldownUntilUtc <= now
+                    && state.Gate.CurrentCount == 1
+                    && state.LastFailureUtc <= now.AddHours(-1))
+                    CurrentPasswordAttempts.TryRemove(key, out _);
+            }
+            if (CurrentPasswordAttempts.Count < 10_000) return;
+            foreach (var (key, state) in CurrentPasswordAttempts)
+            {
+                if (state.CooldownUntilUtc <= now && state.Gate.CurrentCount == 1)
+                    CurrentPasswordAttempts.TryRemove(key, out _);
+            }
+        }
+
+        // Verifies the current password under the per-account gate and, on
+        // success, runs `verified` still holding it, so the change that
+        // follows cannot race another guess or another change. A wrong
+        // password sets the cooldown, releases the gate, and only then
+        // serves the progressive delay — holding no gate, no transaction
+        // and no connection. Callers whose follow-up work is slow (sending
+        // the email-change code) return from `verified` immediately and do
+        // that work after this returns, outside the gate.
+        private async Task<ProfileResponseDTO> WithVerifiedCurrentPasswordAsync(
+            string userId,
+            string currentPassword,
+            CancellationToken cancellationToken,
+            Func<AppUser, Task<ProfileResponseDTO>> verified)
+        {
+            var attempt = CurrentPasswordAttempts.GetOrAdd(
+                userId, _ => new CurrentPasswordAttemptState());
+            PruneCurrentPasswordAttempts();
+
+            while (true)
+            {
+                var cooldown = attempt.CooldownUntilUtc - DateTime.UtcNow;
+                if (cooldown > TimeSpan.Zero)
+                    await Task.Delay(cooldown, cancellationToken);
+
+                await attempt.Gate.WaitAsync(cancellationToken);
+                var gateHeld = true;
+                try
+                {
+                    // A parallel guess may have failed while this one waited
+                    // for the gate and pushed the cooldown out; wait that
+                    // out too, or guesses burst through together.
+                    if (attempt.CooldownUntilUtc > DateTime.UtcNow)
+                        continue;
+
+                    // Loaded inside the gate: a copy fetched before a
+                    // cooldown wait could carry a password hash another
+                    // request has since replaced.
+                    var user = await _userManager.FindByIdAsync(userId);
+                    if (user is null)
+                        return Fail("Account not found.");
+
+                    if (!await _userManager.CheckPasswordAsync(user, currentPassword))
+                    {
+                        attempt.Failures++;
+                        attempt.LastFailureUtc = DateTime.UtcNow;
+                        var delay = WrongCurrentPasswordDelay(attempt.Failures);
+                        attempt.CooldownUntilUtc = DateTime.UtcNow + delay;
+
+                        // Release before delaying: the slow answer is for
+                        // this caller only, nobody else waits behind it —
+                        // but the cooldown above makes the next guess wait
+                        // before it is even checked.
+                        attempt.Gate.Release();
+                        gateHeld = false;
+                        await Task.Delay(delay, cancellationToken);
+                        return Fail("Current password is incorrect.");
+                    }
+
+                    attempt.Failures = 0;
+                    attempt.CooldownUntilUtc = DateTime.MinValue;
+                    CurrentPasswordAttempts.TryRemove(userId, out _);
+                    return await verified(user);
+                }
+                finally
+                {
+                    // The wrong-password path releases early, before its
+                    // delay, and by the time it returns another attempt may
+                    // hold the gate — releasing on CurrentCount alone would
+                    // release theirs.
+                    if (gateHeld)
+                        attempt.Gate.Release();
+                }
+            }
+        }
 
         private static bool TryReserveEmailChangeSend(string userId)
         {
@@ -184,85 +296,102 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         }
 
         public async Task<ProfileResponseDTO> ChangePasswordAsync(
-            string userId, ChangeProfilePasswordDTO changeDTO, string? currentRefreshToken)
+            string userId, ChangeProfilePasswordDTO changeDTO, string? currentRefreshToken,
+            CancellationToken cancellationToken = default)
         {
-            var user = await _userManager.FindByIdAsync(userId);
-            if (user is null)
-                return Fail("Account not found.");
-
             if (changeDTO.NewPassword == changeDTO.CurrentPassword)
                 return Fail("The new password is the same as the current one.");
 
-            await using var transaction = await _context.Database.BeginTransactionAsync();
-
-            var result = await _userManager.ChangePasswordAsync(user, changeDTO.CurrentPassword, changeDTO.NewPassword);
-            if (!result.Succeeded)
+            // The current password is verified first, under the gate and
+            // outside any transaction, so a wrong guess never opens one.
+            // Only the verified path below opens the transaction, for the
+            // change and the session surgery that must land with it.
+            // Identity re-checks the current password inside
+            // ChangePasswordAsync; that second PBKDF2 on the success path
+            // is the price of keeping its validation and stamp rotation.
+            return await WithVerifiedCurrentPasswordAsync(
+                userId, changeDTO.CurrentPassword, cancellationToken, async user =>
             {
-                var wrongCurrent = result.Errors.Any(e => e.Code == "PasswordMismatch");
-                if (wrongCurrent)
-                    await DelayAfterWrongCurrentPasswordAsync(user.Id);
-                return Fail(wrongCurrent ? "Current password is incorrect." : IdentityErrors(result));
-            }
-            CurrentPasswordAccepted(user.Id);
+                await using var transaction = await _context.Database.BeginTransactionAsync();
 
-            user.Password = changeDTO.NewPassword;
+                var result = await _userManager.ChangePasswordAsync(
+                    user, changeDTO.CurrentPassword, changeDTO.NewPassword);
+                if (!result.Succeeded)
+                {
+                    // The pre-check passed, so this is a new-password policy
+                    // failure (or the password changed outside the gate, via
+                    // reset, in between) — not a guessing path, so no delay.
+                    await transaction.RollbackAsync();
+                    var wrongCurrent = result.Errors.Any(e => e.Code == "PasswordMismatch");
+                    return Fail(wrongCurrent
+                        ? "Current password is incorrect."
+                        : IdentityErrors(result));
+                }
 
-            // Every other session goes: changing the password is what a player does
-            // when they think somebody else is in the account, and a stolen refresh
-            // cookie would otherwise keep minting access tokens for seven days. The
-            // session making this request keeps working, recognised by its cookie.
-            var currentHash = string.IsNullOrEmpty(currentRefreshToken)
-                ? null
-                : AuthService.HashToken(currentRefreshToken);
+                user.Password = changeDTO.NewPassword;
 
-            // Removed, not revoked. A revoked-but-unexpired token that comes back is
-            // what the refresh endpoint reads as a stolen cookie, and it answers by
-            // revoking every session the account has - this one included. So a laptop
-            // signed out by a password change would take this session down with it the
-            // next time it tried to refresh. A deleted row is unknown to that check.
-            // Tokens are not auto-included; without this load the RemoveAll
-            // below would silently remove nothing. (Include query, not
-            // Collection().LoadAsync(), which EF refuses for owned types
-            // with auto-include off; fixup fills this tracked instance.)
-            await _context.Users
-                .Include(u => u.RefreshTokens)
-                .SingleAsync(u => u.Id == user.Id);
-            user.RefreshTokens?.RemoveAll(t => currentHash is null || t.Token != currentHash);
+                // Every other session goes: changing the password is what a player does
+                // when they think somebody else is in the account, and a stolen refresh
+                // cookie would otherwise keep minting access tokens for seven days. The
+                // session making this request keeps working, recognised by its cookie.
+                var currentHash = string.IsNullOrEmpty(currentRefreshToken)
+                    ? null
+                    : AuthService.HashToken(currentRefreshToken);
 
-            // The event is logged, never the values.
-            _context.UserProfileChangeLogs.Add(new UserProfileChangeLog
-            {
-                UserId = user.Id,
-                Field = "Password",
-                OldValue = null,
-                NewValue = null,
-                CreatedAt = DateTime.UtcNow
+                // Removed, not revoked. A revoked-but-unexpired token that comes back is
+                // what the refresh endpoint reads as a stolen cookie, and it answers by
+                // revoking every session the account has - this one included. So a laptop
+                // signed out by a password change would take this session down with it the
+                // next time it tried to refresh. A deleted row is unknown to that check.
+                // Tokens are not auto-included; without this load the RemoveAll
+                // below would silently remove nothing. (Include query, not
+                // Collection().LoadAsync(), which EF refuses for owned types
+                // with auto-include off; fixup fills this tracked instance.)
+                await _context.Users
+                    .Include(u => u.RefreshTokens)
+                    .SingleAsync(u => u.Id == user.Id);
+                user.RefreshTokens?.RemoveAll(t => currentHash is null || t.Token != currentHash);
+
+                // The event is logged, never the values.
+                _context.UserProfileChangeLogs.Add(new UserProfileChangeLog
+                {
+                    UserId = user.Id,
+                    Field = "Password",
+                    OldValue = null,
+                    NewValue = null,
+                    CreatedAt = DateTime.UtcNow
+                });
+                await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
+
+                return new ProfileResponseDTO
+                {
+                    IsSuccess = true,
+                    Message = "Password changed. Other sessions have been signed out."
+                };
             });
-            await _context.SaveChangesAsync();
-            await transaction.CommitAsync();
-
-            return new ProfileResponseDTO
-            {
-                IsSuccess = true,
-                Message = "Password changed. Other sessions have been signed out."
-            };
         }
 
-        public async Task<ProfileResponseDTO> RequestEmailChangeAsync(string userId, RequestEmailChangeDTO requestDTO)
+        public async Task<ProfileResponseDTO> RequestEmailChangeAsync(
+            string userId, RequestEmailChangeDTO requestDTO,
+            CancellationToken cancellationToken = default)
         {
-            var user = await _userManager.FindByIdAsync(userId);
-            if (user is null)
-                return Fail("Account not found.");
-
             // An open session on a shared machine is not proof of ownership:
             // whoever holds it could move the account to their own inbox and
-            // reset the password into it. The current password is.
-            if (!await _userManager.CheckPasswordAsync(user, requestDTO.CurrentPassword))
-            {
-                await DelayAfterWrongCurrentPasswordAsync(user.Id);
-                return Fail("Current password is incorrect.");
-            }
-            CurrentPasswordAccepted(user.Id);
+            // reset the password into it. The current password is. Verified
+            // under the same gate/cooldown as a password change; the code
+            // send below runs after the gate is released, so a slow mail
+            // provider never blocks the account's other attempts.
+            AppUser? verifiedUser = null;
+            var verification = await WithVerifiedCurrentPasswordAsync(
+                userId, requestDTO.CurrentPassword, cancellationToken, user =>
+                {
+                    verifiedUser = user;
+                    return Task.FromResult(new ProfileResponseDTO { IsSuccess = true });
+                });
+            if (!verification.IsSuccess)
+                return verification;
+            var user = verifiedUser!;
 
             var newEmail = requestDTO.NewEmail.Trim();
             var problem = await NewEmailProblemAsync(user, newEmail);

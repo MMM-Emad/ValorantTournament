@@ -12,9 +12,11 @@ namespace ValorantTournament.Application.Interfaces.AuthenticationInterfaces
 
         // currentRefreshToken is the plain cookie value of the session making the
         // request, so that session survives while every other one is revoked.
-        Task<ProfileResponseDTO> ChangePasswordAsync(string userId, ChangeProfilePasswordDTO changeDTO, string? currentRefreshToken);
+        Task<ProfileResponseDTO> ChangePasswordAsync(string userId, ChangeProfilePasswordDTO changeDTO, string? currentRefreshToken,
+            CancellationToken cancellationToken = default);
 
-        Task<ProfileResponseDTO> RequestEmailChangeAsync(string userId, RequestEmailChangeDTO requestDTO);
+        Task<ProfileResponseDTO> RequestEmailChangeAsync(string userId, RequestEmailChangeDTO requestDTO,
+            CancellationToken cancellationToken = default);
         Task<ProfileResponseDTO> ConfirmEmailChangeAsync(string userId, ConfirmEmailChangeDTO confirmDTO, string? currentRefreshToken);
 
         // Null when no such user exists, so the admin endpoint can answer 404.
