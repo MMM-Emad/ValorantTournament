@@ -72,8 +72,7 @@ export function RegistrationCountdown({
 }
 
 export default function TournamentCard({ tournament }: { tournament: Tournament }) {
-  const { id, name, slug, status, teamCount, registrationCloseAt, bannerUrl, championName } =
-    tournament
+  const { id, name, slug, status, teamCount, bannerUrl, championName } = tournament
   const hue = HUE_PALETTE[id % HUE_PALETTE.length]
 
   return (
@@ -144,12 +143,7 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
           {formatOf(tournament)}
         </p>
 
-        <div className="mt-5 flex items-center justify-between border-t border-line-soft pt-4 text-xs uppercase tracking-[0.08em]">
-          <span className="text-val-muted">
-            {status === 'Registration' || status === 'Draft' ? 'Registration closes' : 'Started'}
-          </span>
-          <span className="tabular text-val-white/80">{formatDate(registrationCloseAt)}</span>
-        </div>
+        <CardRegistrationDate tournament={tournament} />
 
         <div className="mt-auto pt-5">
           <div className="flex items-end justify-between">
@@ -181,6 +175,32 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
           )}
         </div>
       </div>
+    </div>
+  )
+}
+
+// Leaf on the shared 1s tick, same rule as the tournament page and the home
+// featured card: once registration has closed the card says Closed instead
+// of a deadline in the past, and a started tournament dates from the bracket
+// draw, not from when registration closed.
+function CardRegistrationDate({ tournament }: { tournament: Tournament }) {
+  const now = useNow()
+  const { label, value } =
+    tournament.status === 'Running' || tournament.status === 'Finished'
+      ? {
+          label: 'Started',
+          value: formatDate(tournament.bracketGeneratedAt ?? tournament.registrationCloseAt),
+        }
+      : tournament.bracketGeneratedAt ||
+          now >= new Date(tournament.registrationCloseAt).getTime()
+        ? { label: 'Registration', value: 'Closed' }
+        : now < new Date(tournament.registrationOpenAt).getTime()
+          ? { label: 'Registration opens', value: formatDate(tournament.registrationOpenAt) }
+          : { label: 'Registration closes', value: formatDate(tournament.registrationCloseAt) }
+  return (
+    <div className="mt-5 flex items-center justify-between border-t border-line-soft pt-4 text-xs uppercase tracking-[0.08em]">
+      <span className="text-val-muted">{label}</span>
+      <span className="tabular text-val-white/80">{value}</span>
     </div>
   )
 }
