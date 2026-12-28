@@ -139,8 +139,14 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
                     attempt.Failures = 0;
                     attempt.CooldownUntilUtc = DateTime.MinValue;
+                    // Remove only after the verified work finishes, still
+                    // holding the gate: removing first would let a parallel
+                    // request create a fresh state and run alongside the
+                    // successful change, breaking one-at-a-time per account
+                    // at exactly the success moment.
+                    var response = await verified(user);
                     CurrentPasswordAttempts.TryRemove(userId, out _);
-                    return await verified(user);
+                    return response;
                 }
                 finally
                 {
