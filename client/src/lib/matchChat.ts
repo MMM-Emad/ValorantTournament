@@ -40,6 +40,30 @@ function tokenStillFresh(token: string | null): token is string {
   return typeof payload?.exp === 'number' && payload.exp * 1000 - Date.now() > 60_000
 }
 
+// tokenStillFresh trusts the device clock. A clock running minutes behind
+// UTC still calls the token fresh after the server has dropped the socket
+// for expiry, so every automatic reconnect offered the same dead token
+// and the room stayed offline for good. A reconnect therefore forces one
+// refresh of the token that was current when the connection dropped,
+// whatever the clock says. Module-level so match + veto connections (and
+// the negotiate/upgrade pair of factory calls) share one refresh, with a
+// 15s dedupe so a failed refresh is retried on a later reconnect attempt
+// instead of on every factory call.
+let reconnectStaleToken: string | null | undefined
+let forcedRefresh: Promise<string | null> | null = null
+let lastForcedRefreshAt = 0
+
+function refreshForReconnect(): Promise<string | null> {
+  if (forcedRefresh) return forcedRefresh
+  if (Date.now() - lastForcedRefreshAt < 15_000)
+    return Promise.resolve(tokenStore.get())
+  lastForcedRefreshAt = Date.now()
+  forcedRefresh = refreshAccessToken().finally(() => {
+    forcedRefresh = null
+  })
+  return forcedRefresh
+}
+
 export async function connectMatchRoom(
   matchId: number,
   handlers: MatchRoomHandlers,
@@ -55,6 +79,11 @@ export async function connectMatchRoom(
       // so refresh when the token is stale — but not on every ask.
       accessTokenFactory: async () => {
         const current = tokenStore.get()
+        if (reconnectStaleToken !== undefined && current === reconnectStaleToken) {
+          const fresh = await refreshForReconnect()
+          if (fresh && fresh !== current) reconnectStaleToken = undefined
+          return fresh ?? current ?? ''
+        }
         if (tokenStillFresh(current)) return current
         return (await refreshAccessToken()) ?? current ?? ''
       },
@@ -76,7 +105,10 @@ export async function connectMatchRoom(
 
   // A reconnect is a brand new connection on the server, so the group has to be joined again.
   // Without this the room goes quiet for good after any network blip or API restart.
-  connection.onreconnecting(() => handlers.onStatus?.('reconnecting'))
+  connection.onreconnecting(() => {
+    reconnectStaleToken = tokenStore.get()
+    handlers.onStatus?.('reconnecting')
+  })
   connection.onreconnected(async () => {
     try {
       await join()

@@ -63,9 +63,17 @@ export default function VetoPage() {
         if (seq !== loadSeq.current) return
         // 403 is "not your veto", not "no veto yet": keep them apart so
         // the Start button is not offered to people the server refuses.
+        // 403/404 are definitive even on a silent refresh — an admin
+        // reset deletes the session, and keeping the last step on screen
+        // left captains staring at a ghost veto until a manual refresh.
+        // Only transient failures keep what is shown.
         const status = (err as { response?: { status?: number } })?.response?.status
-        setVetoForbidden(status === 403)
-        if (!silent) setVeto(null)
+        if (status === 403 || isNotFound(err)) {
+          setVetoForbidden(status === 403)
+          setVeto(null)
+        } else if (!silent) {
+          setVeto(null)
+        }
       }
     } catch (err) {
       // A silent refresh failing must not tear the page (and its live

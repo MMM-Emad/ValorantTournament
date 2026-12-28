@@ -122,8 +122,15 @@ export default function MatchPage() {
         setVeto(vetoResult.veto)
         setVetoForbidden(false)
       } catch (err) {
+        // Definitive answers clear the summary even on this silent
+        // refresh: after an admin reset the veto is gone (404), and a
+        // 403 means it is no longer ours to see. Transient failures
+        // keep the last summary instead of flickering it away.
         const status = (err as { response?: { status?: number } })?.response?.status
-        if (status === 403) setVetoForbidden(true)
+        if (status === 403 || isNotFound(err)) {
+          setVetoForbidden(status === 403)
+          setVeto(null)
+        }
       }
     } catch {
       // A live refresh is best effort; the page keeps what it already shows.
