@@ -21,9 +21,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 {
     // Support tickets, kept deliberately light: one open ticket per player,
     // a capped thread, no realtime and no polling — pages fetch on open and
-    // after an action. Closed tickets are purged after 30 days, in small
-    // batches on ticket creation and admin list loads, so there is no
-    // background service and the table stays bounded. Guest tickets (for
+    // after an action. A player keeps at most three closed tickets (the
+    // create-close-create loop cannot stack rows or bury the admin queue),
+    // and those are purged after 30 days, in small batches on ticket
+    // creation and admin list loads, so there is no background service
+    // and the table stays bounded. Guest tickets (for
     // someone who cannot sign in at all) are capped at 50 open in total,
     // reached through a secret emailed link, and deleted outright on
     // close; a guest ticket idle for 14 days is purged the same way.
@@ -35,6 +37,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private const int PageSize = 20;
         private const int PurgeBatch = 50;
         private const int MaxOpenGuestTickets = 50;
+        private const int MaxClosedTicketsPerUser = 3;
         private const int MaxGuestNameLength = 60;
         private static readonly TimeSpan ClosedRetention = TimeSpan.FromDays(30);
         private static readonly TimeSpan GuestIdleRetention = TimeSpan.FromDays(14);
@@ -97,6 +100,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         public async Task<TicketResponseDTO> CreateAsync(string userId, CreateTicketForm form)
         {
             await PurgeExpiredAsync();
+            // Trim any closed stack built up before the cap existed.
+            await TrimClosedTicketsAsync(userId);
 
             var title = form.Title?.Trim();
             if (string.IsNullOrEmpty(title) || title.Length > MaxTitleLength)
@@ -264,11 +269,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             ticket.UnreadForAdmin = false;
             ticket.UnreadForUser = false;
             await _context.SaveChangesAsync();
+            await TrimClosedTicketsAsync(ticket.UserId);
 
             return new TicketResponseDTO
             {
                 IsSuccess = true,
-                Message = "Ticket closed. It stays readable for 30 days.",
+                Message = "Ticket closed. Your newest three closed tickets stay readable for up to 30 days.",
                 Ticket = await ToDTOAsync(ticket),
             };
         }
@@ -719,7 +725,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private string GuestTicketUrl(string token) =>
             $"{ClientOrigin()}/support/guest/{Uri.EscapeDataString(token)}";
 
-        private string SupportUrl() => $"{ClientOrigin()}/support";
+        // Straight to the resend form: the reply email carries no ticket
+        // link (only its hash is stored), so land the guest on the one
+        // action that gets them back in.
+        private string SupportUrl() => $"{ClientOrigin()}/support?resend=1";
 
         // The admin scope, decided here like the players directory: a main
         // admin sees every ticket, a tournament admin only tickets linked
@@ -775,16 +784,38 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Take(PurgeBatch)
                 .Select(t => t.Id)
                 .ToListAsync();
-            if (expired.Count == 0) return;
+            await DeleteTicketsAsync(expired);
+        }
+
+        // Keep only the newest few closed tickets per player. Without
+        // this, create-close-create at the write rate limit stacks
+        // thousands of 30-day rows from one account and buries the
+        // admin queue under them. Runs on close (whoever closed it)
+        // and on create, so an existing stack drains too.
+        private async Task TrimClosedTicketsAsync(string userId)
+        {
+            var excess = await _context.SupportTickets.AsNoTracking()
+                .Where(t => t.UserId == userId && t.Status == TicketStatus.Closed)
+                .OrderByDescending(t => t.ClosedAt)
+                .ThenByDescending(t => t.Id)
+                .Skip(MaxClosedTicketsPerUser)
+                .Select(t => t.Id)
+                .ToListAsync();
+            await DeleteTicketsAsync(excess);
+        }
+
+        private async Task DeleteTicketsAsync(List<int> ids)
+        {
+            if (ids.Count == 0) return;
 
             var publicIds = await _context.SupportTicketMessages.AsNoTracking()
-                .Where(m => expired.Contains(m.SupportTicketId) && m.ImagePublicId != null)
+                .Where(m => ids.Contains(m.SupportTicketId) && m.ImagePublicId != null)
                 .Select(m => m.ImagePublicId!)
                 .ToListAsync();
 
             // Messages cascade from the ticket.
             await _context.SupportTickets
-                .Where(t => expired.Contains(t.Id))
+                .Where(t => ids.Contains(t.Id))
                 .ExecuteDeleteAsync();
 
             foreach (var publicId in publicIds)

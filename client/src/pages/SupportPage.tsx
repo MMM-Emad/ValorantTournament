@@ -1,4 +1,5 @@
-﻿import { useRef, useState } from 'react'
+﻿import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createGuestTicket, createTicket, getMyTicket, resendGuestLink } from '../api/tickets'
 import { listTournaments } from '../api/tournaments'
@@ -80,8 +81,8 @@ function PlayerSupport() {
     <div className="mx-auto max-w-3xl px-5 py-14">
       <SectionTitle label="Get help" title="Support" />
       <p className="mt-6 max-w-xl text-sm leading-relaxed text-val-muted">
-        One open ticket at a time. An admin replies in the same conversation, and a closed ticket
-        stays readable for 30 days before it is deleted.
+        One open ticket at a time. An admin replies in the same conversation. Your newest three
+        closed tickets stay readable for up to 30 days before they are deleted.
       </p>
 
       {isLoading && (
@@ -238,6 +239,17 @@ function GuestSupport() {
   const [resendBusy, setResendBusy] = useState(false)
   const [resendNote, setResendNote] = useState('')
   const fileRef = useRef<HTMLInputElement | null>(null)
+  const resendRef = useRef<HTMLInputElement | null>(null)
+  const [searchParams] = useSearchParams()
+
+  // The admin-reply email lands here with ?resend=1: put the guest
+  // straight on the resend form instead of making them hunt for it.
+  useEffect(() => {
+    if (searchParams.get('resend') === '1') {
+      resendRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      resendRef.current?.focus({ preventScroll: true })
+    }
+  }, [searchParams])
 
   const inputClass =
     'w-full border border-line bg-ink px-4 py-3 text-sm outline-none placeholder:text-val-muted/50 focus:border-val-red'
@@ -404,6 +416,7 @@ function GuestSupport() {
         </p>
         <div className="mt-4 flex flex-wrap gap-3">
           <input
+            ref={resendRef}
             type="email"
             value={resendEmail}
             onChange={(e) => setResendEmail(e.target.value)}

@@ -419,8 +419,11 @@ namespace ValorantTournament.Infrastructure.Persistence
              .IsUnique()
              .HasFilter("[Status] = 0 AND [GuestEmail] IS NOT NULL");
 
-            // Guest access is by token hash lookup.
-            b.HasIndex(x => x.GuestTokenHash);
+            // Guest access is by token hash lookup. Unique: one hash,
+            // one ticket, enforced rather than assumed.
+            b.HasIndex(x => x.GuestTokenHash)
+             .IsUnique()
+             .HasFilter("[GuestTokenHash] IS NOT NULL");
 
             // The admin queue reads open first, then recent activity; the
             // purge scans closed rows by close time. One index serves both.

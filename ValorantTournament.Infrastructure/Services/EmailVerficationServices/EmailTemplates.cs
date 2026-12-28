@@ -70,16 +70,19 @@
                 link,
                 outro: "If you did not open this ticket, you can ignore this email.");
 
-        // No link here on purpose: only the hash is stored, so the guest
-        // reuses the original link, or asks for a fresh one on /support.
+        // No ticket link here on purpose: only the hash is stored, so
+        // the guest reuses the original link from the first email. The
+        // button lands on /support?resend=1, which focuses the resend
+        // form for anyone who lost that first email.
         public static (string Subject, string Html) GuestTicketAdminReplied(string title, string supportUrl) =>
             LinkEmail(
                 subject: "An admin replied to your Clutched ticket",
                 heading: "Admin replied",
                 intro: $"An admin replied to your ticket \"{System.Net.WebUtility.HtmlEncode(title)}\". " +
-                    "Open it with the private link from our first email. " +
-                    "Lost the link? Ask for a new one on the support page.",
-                button: "Go to support",
+                    "Open it with the private ticket link from our first email — " +
+                    "that link still works. Lost that email? Use the button below " +
+                    "to ask for a fresh link.",
+                button: "Send me a fresh link",
                 supportUrl,
                 outro: "If you did not open this ticket, you can ignore this email.");
 

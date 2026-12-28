@@ -573,7 +573,9 @@ namespace ValorantTournament.Infrastructure.Migrations
                         .IsUnique()
                         .HasFilter("[Status] = 0 AND [GuestEmail] IS NOT NULL");
 
-                    b.HasIndex("GuestTokenHash");
+                    b.HasIndex("GuestTokenHash")
+                        .IsUnique()
+                        .HasFilter("[GuestTokenHash] IS NOT NULL");
 
                     b.HasIndex("TournamentId");
 

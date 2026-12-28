@@ -54,7 +54,7 @@ export default function TicketThread({
     if (busy) return
     const confirmText = ticket.isGuest
       ? 'Close this guest ticket? It is deleted completely, right away — there is no undo.'
-      : 'Close this ticket? It stays readable for 30 days, then it is deleted.'
+      : 'Close this ticket? Your newest three closed tickets stay readable for up to 30 days.'
     if (!window.confirm(confirmText)) return
     setBusy(true)
     setError('')
@@ -182,7 +182,8 @@ export default function TicketThread({
         </div>
       ) : (
         <p className="mt-6 border-t border-line-soft pt-5 text-sm text-val-muted">
-          This ticket is closed and read-only. It is deleted 30 days after closing
+          This ticket is closed and read-only. It is deleted 30 days after closing, or sooner
+          once three newer closed tickets replace it
           {ticket.closedAt ? ` (closed ${formatDate(ticket.closedAt)})` : ''}.
         </p>
       )}
