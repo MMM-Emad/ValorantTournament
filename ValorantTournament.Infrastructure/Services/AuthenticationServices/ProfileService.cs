@@ -220,6 +220,13 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // revoking every session the account has - this one included. So a laptop
             // signed out by a password change would take this session down with it the
             // next time it tried to refresh. A deleted row is unknown to that check.
+            // Tokens are not auto-included; without this load the RemoveAll
+            // below would silently remove nothing. (Include query, not
+            // Collection().LoadAsync(), which EF refuses for owned types
+            // with auto-include off; fixup fills this tracked instance.)
+            await _context.Users
+                .Include(u => u.RefreshTokens)
+                .SingleAsync(u => u.Id == user.Id);
             user.RefreshTokens?.RemoveAll(t => currentHash is null || t.Token != currentHash);
 
             // The event is logged, never the values.
@@ -324,6 +331,13 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             var currentHash = string.IsNullOrEmpty(currentRefreshToken)
                 ? null
                 : AuthService.HashToken(currentRefreshToken);
+            // Tokens are not auto-included; without this load the RemoveAll
+            // below would silently remove nothing. (Include query, not
+            // Collection().LoadAsync(), which EF refuses for owned types
+            // with auto-include off; fixup fills this tracked instance.)
+            await _context.Users
+                .Include(u => u.RefreshTokens)
+                .SingleAsync(u => u.Id == user.Id);
             user.RefreshTokens?.RemoveAll(t => currentHash is null || t.Token != currentHash);
             _context.UserProfileChangeLogs.Add(new UserProfileChangeLog
             {

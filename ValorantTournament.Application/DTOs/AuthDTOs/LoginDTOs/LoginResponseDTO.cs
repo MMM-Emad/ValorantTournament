@@ -15,6 +15,12 @@ namespace ValorantTournament.Application.DTOs.AuthDTOs.LoginDTOs
 
         [JsonIgnore]
         public string? RefreshToken { get; set; }
+
+        // Set when reuse of a revoked token was confirmed: the cookie the
+        // caller presented is dead for good, so the controller deletes it
+        // instead of leaving it to be presented again. Never serialized.
+        [JsonIgnore]
+        public bool ClearRefreshCookie { get; set; }
         public DateTime RefreshTokenExpiration { get; set; }
     }
 }

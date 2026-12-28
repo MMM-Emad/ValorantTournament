@@ -27,6 +27,13 @@ namespace ValorantTournament.Infrastructure.Persistence
                 tokens.Property(t => t.Token).HasMaxLength(64);
                 tokens.HasIndex(t => t.Token).IsUnique();
             });
+            // Owned collections are eager-loaded by default, so every user
+            // query (FindById/FindByEmail, the hub's 30-second recheck)
+            // dragged every session row along. Tokens load only where a
+            // flow actually reads them: Include in refresh/revoke, an
+            // explicit collection load before login/reset/profile session
+            // surgery. Anywhere else RefreshTokens is simply empty.
+            b.Navigation(x => x.RefreshTokens).AutoInclude(false);
         }
     }
 

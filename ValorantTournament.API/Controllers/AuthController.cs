@@ -113,6 +113,8 @@ namespace ValorantTournament.API.Controllers
             }
 
             var result = await _authService.LoginWithRefreshTokenAsync(token);
+            if (result.ClearRefreshCookie)
+                Response.Cookies.Delete("refreshToken", CookieOptions());
             if (!result.IsAuthenticated)
             {
                 response = ApiResponse.Unauthorized(new List<string> { result.Message }, HttpStatusCode.Unauthorized);

@@ -328,7 +328,10 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 // Reload inside the gate: whatever another tab rotated a moment
                 // ago has to be visible here, or this request writes over it.
                 _context.ChangeTracker.Clear();
+                // Tokens are not auto-included any more; this flow reads and
+                // rewrites the whole collection, so load it explicitly.
                 var user = await _userManager.Users
+                    .Include(u => u.RefreshTokens)
                     .SingleOrDefaultAsync(u => u.RefreshTokens.Any(rf => rf.Token == tokenHash));
 
                 if (user is null)
@@ -348,15 +351,25 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     if (refreshToken.RevokedOn is not null && !refreshToken.IsExpired &&
                         refreshToken.RevokedOn < DateTime.UtcNow.AddSeconds(-30))
                     {
-                        foreach (var active in user.RefreshTokens.Where(t => t.IsActive))
-                            active.RevokedOn = DateTime.UtcNow;
+                        // Deleted, not revoked — the trap token included. Revoking
+                        // the active rows left this one in place as a live trap
+                        // for its full seven days: whoever held the old cookie
+                        // could present it every minute and throw the owner out
+                        // of every new session, and a secondary device waking up
+                        // late did the same by accident. Once reuse is confirmed
+                        // the trap has done its job; presenting it again must
+                        // read as simply unknown.
+                        user.RefreshTokens.Clear();
 
                         var revokeResult = await _userManager.UpdateAsync(user);
                         if (revokeResult.Succeeded)
-                            _logger.LogWarning("Refresh token reuse detected for user {UserId}; all sessions revoked.", user.Id);
+                        {
+                            _logger.LogWarning("Refresh token reuse detected for user {UserId}; all sessions deleted.", user.Id);
+                            loginResponse.ClearRefreshCookie = true;
+                        }
                         else
                             _logger.LogError(
-                                "Refresh token reuse detected for user {UserId} but revoking sessions failed: {Errors}",
+                                "Refresh token reuse detected for user {UserId} but deleting sessions failed: {Errors}",
                                 user.Id, string.Join(", ", revokeResult.Errors.Select(e => e.Description)));
                     }
 
@@ -370,7 +383,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 // Generate New RefreshToken and Append It to The User
                 var (plainToken, newRefreshToken) = GenerateRefreshToken();
                 user.RefreshTokens.Add(newRefreshToken);
-                PruneExpiredTokens(user);
+                TrimRefreshTokens(user);
 
                 // The new cookie is only worth handing out if the token behind it
                 // was actually saved. On failure answer 401 with no cookie: the
@@ -506,6 +519,9 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // revoked row presented again reads as a stolen cookie, so an
             // old device refreshing after the owner signs back in would take
             // the new session down with it. A deleted row is simply unknown.
+            // Loaded first: tokens are not auto-included, and Clear() on an
+            // unloaded collection deletes nothing.
+            await LoadRefreshTokensAsync(user);
             user.RefreshTokens.Clear();
 
             // A reset changes the account like anything else, and the trail is what
@@ -645,6 +661,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             {
                 _context.ChangeTracker.Clear();
                 var user = await _userManager.Users
+                    .Include(u => u.RefreshTokens)
                     .SingleOrDefaultAsync(u => u.RefreshTokens.Any(rf => rf.Token == tokenHash));
 
                 if (user is null)
@@ -785,10 +802,60 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             });
         }
 
-        // Expired rows are dead weight; revoked-but-unexpired ones stay, because reuse
-        // detection above needs to recognise them.
-        private static void PruneExpiredTokens(AppUser user) =>
-            user.RefreshTokens?.RemoveAll(t => t.IsExpired);
+        // Tokens are not auto-included (see AppUserConfiguration), so a flow
+        // that reads or rewrites the collection loads it first. Loading an
+        // already-loaded collection is a no-op.
+        private async Task LoadRefreshTokensAsync(AppUser user)
+        {
+            if (_context.Entry(user).Collection(u => u.RefreshTokens).IsLoaded)
+                return;
+            // Not Collection().LoadAsync(): with auto-include off, EF refuses
+            // to project an owned collection without its owner. Querying the
+            // owner with Include fixup-populates this tracked instance.
+            await _context.Users
+                .Include(u => u.RefreshTokens)
+                .SingleAsync(u => u.Id == user.Id);
+        }
+
+        // Bounds on the collection, enforced whenever a session is issued.
+        // Without them a login/refresh loop stacked rows for the tokens'
+        // full seven days, and every user query paid for all of them.
+        private const int MaxActiveRefreshTokens = 10;
+        private const int MaxRevokedRefreshTokens = 20;
+        private static readonly TimeSpan RevokedTokenRetention = TimeSpan.FromHours(24);
+
+        // Expired rows are dead weight. Revoked-but-unexpired ones stay for
+        // reuse detection, but only the newest few and only for a day: a
+        // stolen cookie presented after that reads as unknown instead of
+        // killing every session, which is the price of a bounded table.
+        // Active rows beyond the cap are the oldest sessions; deleting one
+        // signs that device out, and its cookie later reads as unknown,
+        // never as theft. The token just issued is the newest, so rotation
+        // and its grace window are never trimmed away.
+        private static void TrimRefreshTokens(AppUser user)
+        {
+            var now = DateTime.UtcNow;
+            user.RefreshTokens.RemoveAll(t => t.IsExpired);
+
+            var excessActive = user.RefreshTokens
+                .Where(t => t.IsActive)
+                .OrderByDescending(t => t.CreatedOn)
+                .Skip(MaxActiveRefreshTokens)
+                .ToList();
+            foreach (var token in excessActive)
+                user.RefreshTokens.Remove(token);
+
+            var excessRevoked = user.RefreshTokens
+                .Where(t => t.RevokedOn is not null)
+                .OrderByDescending(t => t.RevokedOn)
+                .Skip(MaxRevokedRefreshTokens)
+                .Concat(user.RefreshTokens
+                    .Where(t => t.RevokedOn is not null && t.RevokedOn < now - RevokedTokenRetention))
+                .Distinct()
+                .ToList();
+            foreach (var token in excessRevoked)
+                user.RefreshTokens.Remove(token);
+        }
 
         private static async Task SendPasswordResetOtpAsync(
             string email, IOTPService otpService, IEmailService emailService)
@@ -820,9 +887,12 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         {
             var jwtSecurityToken = await CreateJwtToken(user);
 
+            // The caps below need the existing rows; tokens are not
+            // auto-included, and login/register load the user without them.
+            await LoadRefreshTokensAsync(user);
             var (plainToken, newRefreshToken) = GenerateRefreshToken();
             user.RefreshTokens.Add(newRefreshToken);
-            PruneExpiredTokens(user);
+            TrimRefreshTokens(user);
             EnsureSucceeded(await _userManager.UpdateAsync(user), "save the new session");
 
             return (new JwtSecurityTokenHandler().WriteToken(jwtSecurityToken), jwtSecurityToken.ValidTo, plainToken, newRefreshToken.ExpiresOn);

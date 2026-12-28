@@ -3,6 +3,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Infrastructure.Persistence;
 
@@ -171,8 +172,15 @@ namespace ValorantTournament.API.Hubs
         {
             using var scope = _scopes.CreateScope();
             var users = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
-            var user = await users.FindByIdAsync(userId);
-            if (user is null)
+            // Only the stamp is read here, every 30 seconds per connection:
+            // project it instead of materialising the whole user row. The
+            // row's existence rides along so a deleted account still fails.
+            var row = await users.Users
+                .AsNoTracking()
+                .Where(u => u.Id == userId)
+                .Select(u => new { u.SecurityStamp })
+                .SingleOrDefaultAsync();
+            if (row is null)
                 return false;
 
             // A password change or reset rotates the security stamp. The token
@@ -181,7 +189,7 @@ namespace ValorantTournament.API.Hubs
             // even though its access token has not expired yet. Tokens minted
             // before the claim existed simply skip this check.
             var stamp = claims?.FindFirstValue("sst");
-            if (stamp is not null && !string.Equals(stamp, user.SecurityStamp, StringComparison.Ordinal))
+            if (stamp is not null && !string.Equals(stamp, row.SecurityStamp, StringComparison.Ordinal))
                 return false;
 
             var admins = scope.ServiceProvider.GetRequiredService<ITournamentAdminService>();
