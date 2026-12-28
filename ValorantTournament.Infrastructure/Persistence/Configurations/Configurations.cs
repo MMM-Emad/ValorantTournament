@@ -398,4 +398,60 @@ namespace ValorantTournament.Infrastructure.Persistence
              .OnDelete(DeleteBehavior.Restrict);
         }
     }
+
+    public class SupportTicketConfiguration : IEntityTypeConfiguration<SupportTicket>
+    {
+        public void Configure(EntityTypeBuilder<SupportTicket> b)
+        {
+            b.Property(x => x.Title).HasMaxLength(80).IsRequired();
+
+            // One open ticket per player, enforced by the database: the
+            // service check gives the friendly message, this index wins
+            // the race between two simultaneous creates. Status 0 is Open.
+            b.HasIndex(x => x.UserId)
+             .IsUnique()
+             .HasFilter("[Status] = 0");
+
+            // The admin queue reads open first, then recent activity; the
+            // purge scans closed rows by close time. One index serves both.
+            b.HasIndex(x => new { x.Status, x.LastMessageAt });
+            b.HasIndex(x => x.TournamentId);
+
+            b.HasOne<AppUser>()
+             .WithMany()
+             .HasForeignKey(x => x.UserId)
+             .OnDelete(DeleteBehavior.Restrict);
+
+            // A deleted tournament unlinks its tickets instead of blocking
+            // the delete or taking support history with it.
+            b.HasOne<Tournament>()
+             .WithMany()
+             .HasForeignKey(x => x.TournamentId)
+             .IsRequired(false)
+             .OnDelete(DeleteBehavior.SetNull);
+        }
+    }
+
+    public class SupportTicketMessageConfiguration : IEntityTypeConfiguration<SupportTicketMessage>
+    {
+        public void Configure(EntityTypeBuilder<SupportTicketMessage> b)
+        {
+            b.Property(x => x.Body).HasMaxLength(2000);
+            b.Property(x => x.ImageUrl).HasMaxLength(300);
+            b.Property(x => x.ImagePublicId).HasMaxLength(200);
+
+            b.HasIndex(x => new { x.SupportTicketId, x.SentAt });
+
+            // Purging a ticket takes its thread with it.
+            b.HasOne(x => x.SupportTicket)
+             .WithMany(t => t.Messages)
+             .HasForeignKey(x => x.SupportTicketId)
+             .OnDelete(DeleteBehavior.Cascade);
+
+            b.HasOne<AppUser>()
+             .WithMany()
+             .HasForeignKey(x => x.SenderUserId)
+             .OnDelete(DeleteBehavior.Restrict);
+        }
+    }
 }

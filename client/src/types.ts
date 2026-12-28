@@ -429,3 +429,61 @@ export type FeedbackListResponse = {
   totalCount: number
   totalPages: number
 }
+
+export type TicketCategory = 'Account' | 'Tournament' | 'Match' | 'Other'
+
+export type TicketMessage = {
+  id: number
+  senderUserId: string
+  senderName: string
+  fromAdmin: boolean
+  body: string | null
+  imageUrl: string | null
+  sentAt: string
+}
+
+export type SupportTicket = {
+  id: number
+  title: string
+  category: TicketCategory
+  status: 'Open' | 'Closed'
+  tournamentId: number | null
+  tournamentName: string | null
+  userId: string
+  userName: string
+  createdAt: string
+  lastMessageAt: string
+  closedAt: string | null
+  unreadForAdmin: boolean
+  unreadForUser: boolean
+  messageCount: number
+  messages: TicketMessage[]
+}
+
+export type MyTicket = {
+  open: SupportTicket | null
+  latestClosed: SupportTicket | null
+}
+
+export type TicketListItem = {
+  id: number
+  title: string
+  category: TicketCategory
+  status: 'Open' | 'Closed'
+  tournamentId: number | null
+  tournamentName: string | null
+  userName: string
+  createdAt: string
+  lastMessageAt: string
+  unreadForAdmin: boolean
+  messageCount: number
+}
+
+export type TicketList = {
+  items: TicketListItem[]
+  page: number
+  pageSize: number
+  totalCount: number
+  totalPages: number
+  openCount: number
+}

@@ -68,4 +68,17 @@
         System = 2
     }
 
+    public enum TicketCategory
+    {
+        Account = 0,
+        Tournament = 1,
+        Match = 2,
+        Other = 3
+    }
+
+    public enum TicketStatus
+    {
+        Open = 0,
+        Closed = 1
+    }
 }

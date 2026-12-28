@@ -1,0 +1,69 @@
+using System.ComponentModel.DataAnnotations;
+using ValorantTournament.Domain.Enums;
+
+namespace ValorantTournament.Domain.Entites
+{
+    // One support conversation per player while it is open. Closed tickets
+    // stay readable for 30 days, then the service purges them (with their
+    // messages and screenshots) so the table never grows without bound.
+    public class SupportTicket
+    {
+        public int Id { get; set; }
+
+        public string UserId { get; set; } = null!;
+
+        [Required, MaxLength(80)]
+        public string Title { get; set; } = null!;
+
+        public TicketCategory Category { get; set; } = TicketCategory.Other;
+
+        // Optional link: a tournament admin only sees tickets linked to a
+        // tournament they run, so this is also the scoping key.
+        public int? TournamentId { get; set; }
+
+        public TicketStatus Status { get; set; } = TicketStatus.Open;
+
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+        public DateTime LastMessageAt { get; set; } = DateTime.UtcNow;
+
+        public DateTime? ClosedAt { get; set; }
+
+        // Simple unread flags, flipped on reply and cleared on view. No
+        // per-message read rows: one boolean per side is all the badge and
+        // the list dot need.
+        public bool UnreadForAdmin { get; set; }
+
+        public bool UnreadForUser { get; set; }
+
+        public List<SupportTicketMessage> Messages { get; set; } = new();
+    }
+
+    public class SupportTicketMessage
+    {
+        public int Id { get; set; }
+
+        public int SupportTicketId { get; set; }
+
+        public SupportTicket SupportTicket { get; set; } = null!;
+
+        public string SenderUserId { get; set; } = null!;
+
+        // True when an admin wrote it; the owner is the only other writer,
+        // so this is also how the client aligns the thread.
+        public bool FromAdmin { get; set; }
+
+        [MaxLength(2000)]
+        public string? Body { get; set; }
+
+        [MaxLength(300)]
+        public string? ImageUrl { get; set; }
+
+        // Cloudinary id, kept so the purge can delete the asset with the row
+        // instead of leaking it.
+        [MaxLength(200)]
+        public string? ImagePublicId { get; set; }
+
+        public DateTime SentAt { get; set; } = DateTime.UtcNow;
+    }
+}

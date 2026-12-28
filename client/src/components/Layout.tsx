@@ -2,6 +2,7 @@
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { logout } from '../api/auth'
 import { listMyInvites } from '../api/teams'
+import { openTicketCount, TICKETS_CHANGED } from '../api/tickets'
 import { session, useSession } from '../lib/session'
 import { useAdminScope } from '../lib/adminScope'
 import { Button } from './ui'
@@ -40,11 +41,15 @@ const profileLink = { to: '/profile', label: 'Profile', end: false }
 const playerLinks = [
   { to: '/invites', label: 'Invites', end: false },
   { to: '/profile', label: 'Profile', end: false },
+  { to: '/support', label: 'Support', end: false },
 ]
+
+const supportLink = { to: '/support', label: 'Support', end: false }
 
 const adminLinks = [
   { to: '/admin/tournaments', label: 'Manage', end: false },
   { to: '/admin/players', label: 'Players', end: false },
+  { to: '/admin/tickets', label: 'Tickets', end: false },
   { to: '/admin/maps', label: 'Maps', end: false },
   { to: '/admin/admins', label: 'Admins', end: false },
 ]
@@ -65,12 +70,14 @@ function pageTitle(pathname: string): string {
     '/profile': 'Profile — Clutched',
     '/contact': 'Contact — Clutched',
     '/feedback': 'Feedback — Clutched',
+    '/support': 'Support — Clutched',
     '/login': 'Sign in — Clutched',
     '/register': 'Register — Clutched',
     '/forgot-password': 'Forgot password — Clutched',
     '/reset-password': 'Reset password — Clutched',
     '/admin/tournaments': 'Manage tournaments — Clutched',
     '/admin/players': 'Players — Clutched',
+    '/admin/tickets': 'Tickets — Clutched',
     '/admin/maps': 'Maps — Clutched',
     '/admin/admins': 'Admins — Clutched',
   }
@@ -263,6 +270,7 @@ export default function Layout() {
   const [open, setOpen] = useState(false)
   const [openMenu, setOpenMenu] = useState<'admin' | 'account' | null>(null)
   const [inviteCount, setInviteCount] = useState(0)
+  const [ticketCount, setTicketCount] = useState(0)
   const [sherlockOpen, setSherlockOpen] = useState(false)
   const sherlockWrapRef = useRef<HTMLDivElement | null>(null)
   const sherlockButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -274,10 +282,11 @@ export default function Layout() {
   const user = useSession()
   const signedIn = Boolean(user)
   const { isMainAdmin, tournamentIds } = useAdminScope()
-  // A tournament admin gets Manage and Players (scoped to their tournaments
-  // by the API): maps, feedback and adding a main admin stay with a main admin.
+  // A tournament admin gets Manage, Players and Tickets (scoped to their
+  // tournaments by the API): maps, feedback and adding a main admin stay
+  // with a main admin.
   const managesAny = isMainAdmin || tournamentIds.length > 0
-  const staffLinks = isMainAdmin ? adminLinks : adminLinks.slice(0, 2)
+  const staffLinks = isMainAdmin ? adminLinks : adminLinks.slice(0, 3)
   const barPrimaryLinks = signedIn ? [...primaryLinks, invitesLink] : primaryLinks
 
   // Any navigation closes the dropdowns and the mobile menu.
@@ -326,6 +335,28 @@ export default function Layout() {
       window.removeEventListener(INVITES_CHANGED, load)
     }
   }, [userId])
+
+  // Open-ticket badge for staff: fetched once when the account or scope
+  // changes, then only when a ticket action fires TICKETS_CHANGED. No polling.
+  useEffect(() => {
+    if (!userId || !managesAny) return
+    let alive = true
+    const load = () => {
+      openTicketCount()
+        .then((count) => {
+          if (alive && session.get()?.id === userId) setTicketCount(count)
+        })
+        .catch(() => {
+          if (alive) setTicketCount(0)
+        })
+    }
+    load()
+    window.addEventListener(TICKETS_CHANGED, load)
+    return () => {
+      alive = false
+      window.removeEventListener(TICKETS_CHANGED, load)
+    }
+  }, [userId, managesAny])
 
   const closeSherlock = () => {
     setSherlockOpen(false)
@@ -413,7 +444,11 @@ export default function Layout() {
             ) : signedIn && managesAny ? (
               <div className="hidden items-center gap-4 md:flex lg:gap-6">
                 {staffLinks.map((l) => (
-                  <NavItem key={l.to} {...l} />
+                  <NavItem
+                    key={l.to}
+                    {...l}
+                    badge={l.to === '/admin/tickets' && managesAny ? ticketCount : undefined}
+                  />
                 ))}
               </div>
             ) : null}
@@ -431,6 +466,7 @@ export default function Layout() {
                 onOpenChange={(next) => setOpenMenu(next ? 'account' : null)}
               >
                 <MenuLink to={profileLink.to} label={profileLink.label} onSelect={() => setOpenMenu(null)} />
+                <MenuLink to={supportLink.to} label={supportLink.label} onSelect={() => setOpenMenu(null)} />
                 <button
                   type="button"
                   role="menuitem"
@@ -482,7 +518,12 @@ export default function Layout() {
               {signedIn && managesAny && (
                 <MobileGroup title="Admin">
                   {staffLinks.map((l) => (
-                    <NavItem key={l.to} {...l} onClick={() => setOpen(false)} />
+                    <NavItem
+                      key={l.to}
+                      {...l}
+                      badge={l.to === '/admin/tickets' && managesAny ? ticketCount : undefined}
+                      onClick={() => setOpen(false)}
+                    />
                   ))}
                 </MobileGroup>
               )}
@@ -490,6 +531,7 @@ export default function Layout() {
                 {signedIn ? (
                   <>
                     <NavItem {...profileLink} onClick={() => setOpen(false)} />
+                    <NavItem {...supportLink} onClick={() => setOpen(false)} />
                     <button
                       type="button"
                       onClick={() => void signOut()}

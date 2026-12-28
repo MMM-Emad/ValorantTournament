@@ -20,6 +20,8 @@ import TournamentsAdminPage from './pages/admin/TournamentsAdminPage'
 import MapsPage from './pages/admin/MapsPage'
 import AdminsPage from './pages/admin/AdminsPage'
 import PlayersPage from './pages/admin/PlayersPage'
+import TicketsPage from './pages/admin/TicketsPage'
+import SupportPage from './pages/SupportPage'
 import FeedbackPage from './pages/FeedbackPage'
 import { AdminScopeProvider } from './lib/adminScope'
 
@@ -54,6 +56,15 @@ export default function App() {
           element={
             <ProtectedRoute>
               <ProfilePage />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="support"
+          element={
+            <ProtectedRoute>
+              <SupportPage />
             </ProtectedRoute>
           }
         />
@@ -113,6 +124,14 @@ export default function App() {
           element={
             <ProtectedRoute staffOnly>
               <PlayersPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="admin/tickets"
+          element={
+            <ProtectedRoute staffOnly>
+              <TicketsPage />
             </ProtectedRoute>
           }
         />

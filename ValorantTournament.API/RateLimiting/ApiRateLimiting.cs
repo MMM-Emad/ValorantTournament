@@ -21,6 +21,11 @@ namespace ValorantTournament.API.RateLimiting
         // Posting a message or a screenshot into a match room. Every one of these can
         // carry a 10MB image to Cloudinary, so it gets its own budget.
         public const string ChatUpload = "chat-upload";
+
+        // Opening or replying to a support ticket. Each can carry a
+        // screenshot to Cloudinary, like chat, but support is not a
+        // conversation at chat speed.
+        public const string TicketWrite = "ticket-write";
     }
 
     public static class ApiRateLimiting
@@ -50,6 +55,9 @@ namespace ValorantTournament.API.RateLimiting
         // 50 a minute per player in a match room: fast enough for a heated
         // post-match argument, still far below the global budget for a loop.
         private const int ChatUploadPermitsPerMinute = 50;
+
+        // 20 a minute per player: plenty for a support thread, far below a loop.
+        private const int TicketWritePermitsPerMinute = 20;
 
         private static readonly TimeSpan WindowLength = TimeSpan.FromMinutes(1);
 
@@ -113,6 +121,17 @@ namespace ValorantTournament.API.RateLimiting
                             QueueLimit = 0
                         }));
 
+                // Per player, like chat uploads.
+                options.AddPolicy(RateLimitPolicies.TicketWrite, context =>
+                    RateLimitPartition.GetFixedWindowLimiter(
+                        "ticket-write:" + ClientKey(context),
+                        _ => new FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = TicketWritePermitsPerMinute,
+                            Window = WindowLength,
+                            QueueLimit = 0
+                        }));
+
                 options.OnRejected = async (rejected, cancellationToken) =>
                 {
                     var context = rejected.HttpContext;
@@ -152,6 +171,7 @@ namespace ValorantTournament.API.RateLimiting
                 RateLimitPolicies.Session => "Too many session requests. Wait a minute and try again.",
                 RateLimitPolicies.TeamWrite => "Too many team actions. Wait a minute and try again.",
                 RateLimitPolicies.ChatUpload => "Too many messages at once. Wait a minute and try again.",
+                RateLimitPolicies.TicketWrite => "Too many ticket messages at once. Wait a minute and try again.",
                 _ => "Too many requests from this network. Wait a minute and try again."
             };
         }

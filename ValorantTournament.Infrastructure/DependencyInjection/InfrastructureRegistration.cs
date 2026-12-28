@@ -214,6 +214,7 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
             services.AddSingleton(sp => new CachedDatabaseHealthCheck(
                 sp.GetRequiredService<IServiceScopeFactory>()));
             services.AddScoped<IFeedbackService, FeedbackService>();
+            services.AddScoped<ISupportTicketService, SupportTicketService>();
 
             return services;
         }
