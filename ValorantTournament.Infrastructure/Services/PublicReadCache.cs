@@ -21,6 +21,11 @@ namespace ValorantTournament.Infrastructure.Services
     // Single-instance by design, like the OTP and rate-limit state: a
     // second instance would hold its own cache and its own version, and
     // could serve up to TTL-stale reads after a write on the other.
+    //
+    // READ-ONLY CONTRACT: the cached DTO is the SAME object handed to
+    // every request until it expires. Callers must never mutate it
+    // (result.X = ... would pollute the cache for every visitor).
+    // Serialize it or copy what you need; do not edit it in place.
     internal static class PublicReadCache
     {
         private static long _version;

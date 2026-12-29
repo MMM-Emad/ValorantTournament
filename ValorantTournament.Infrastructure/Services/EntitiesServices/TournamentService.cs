@@ -100,7 +100,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 $"tournament:slug:{(slug ?? string.Empty).Trim().ToLowerInvariant()}",
                 () => GetBySlugCoreAsync(slug));
 
-        private async Task<TournamentResponseDTO> GetBySlugCoreAsync(string slug)
+        private async Task<TournamentResponseDTO> GetBySlugCoreAsync(string? slug)
         {
             var clean = (slug ?? string.Empty).Trim().ToLowerInvariant();
 

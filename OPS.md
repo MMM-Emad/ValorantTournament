@@ -7,11 +7,15 @@ it covers only what an operator needs, not how the code works.
 > **⚠ Run exactly ONE API instance.** OTP codes and their send budgets
 > (`OTPService`, in-memory cache), the feedback rate limiter
 > (`FeedbackRateLimiter`), the progressive login delay and refresh gates
-> (`AuthService`), the per-IP rate-limit partitions and the SignalR groups
-> (no backplane) all live in process memory. A second instance breaks them
-> silently: a reset code issued by instance A is unknown to instance B,
-> login guessing splits its delay across instances, and chat/veto pushes
-> only reach clients connected to the instance that sent them. Do not
+> (`AuthService`), the per-IP rate-limit partitions, the SignalR groups
+> (no backplane) and the public-read cache (`PublicReadCache`, 15-second
+> entries for tournament/bracket/team/map reads) all live in process
+> memory. A second instance breaks them silently: a reset code issued by
+> instance A is unknown to instance B, login guessing splits its delay
+> across instances, chat/veto pushes only reach clients connected to the
+> instance that sent them, and the cache's invalidation version stamp is
+> per-process, so instance B keeps serving public reads up to 15 seconds
+> stale after a write on instance A. Do not
 > scale out (no multiple App Service instances / replicas) until those
 > move to shared storage (database/Redis) and SignalR gets a backplane.
 

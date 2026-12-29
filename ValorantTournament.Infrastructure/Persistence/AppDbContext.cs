@@ -34,7 +34,10 @@ namespace ValorantTournament.Infrastructure.Persistence
         // that touches tournament-shaped data bumps the cache version so
         // the next public read reloads. Identity writes — refresh-token
         // rotation on every login and refresh — must not, or the cache
-        // would flush exactly when the crowd arrives.
+        // would flush exactly when the crowd arrives. AppUser is absent
+        // for the same reason: a renamed player's old UserName can show
+        // in the cached public team list for up to the 15s TTL. That is
+        // accepted; bumping on identity writes would flush constantly.
         private bool TouchesPublicData() => ChangeTracker.Entries().Any(e =>
             e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted
             && e.Entity is Tournament or Team or TeamMember or TeamInvite
