@@ -35,11 +35,11 @@ export default function VetoPage() {
   // every load meant a listTeams call per veto step.
   const myTeamFor = useRef<{ key: string; teamId: number | null; at: number } | null>(null)
 
-  const load = useCallback(async (silent = false) => {
+  const load = useCallback(async (silent = false, prefetched?: Awaited<ReturnType<typeof getMatch>>) => {
     const seq = ++loadSeq.current
     if (!silent) setLoading(true)
     try {
-      const result = await getMatch(matchId)
+      const result = prefetched ?? (await getMatch(matchId))
       if (seq !== loadSeq.current) return
       setMatch(result.match)
 
@@ -113,7 +113,7 @@ export default function VetoPage() {
       const result = await getMatch(matchId)
       setMatch(result.match)
       if (result.match && (!result.match.isLocked || canManage(result.match.tournamentId)))
-        void load(true)
+        void load(true, result)
     } catch {
       // Best effort; MatchLock re-arms and checks again.
     }

@@ -126,9 +126,9 @@ export default function MatchPage() {
     void load()
   }, [load])
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (prefetched?: Awaited<ReturnType<typeof getMatch>>) => {
     try {
-      const result = await getMatch(matchId)
+      const result = prefetched ?? (await getMatch(matchId))
       setMatch(result.match)
       if (result.match?.isLocked && !canManage(result.match.tournamentId)) return
       try {
@@ -159,7 +159,7 @@ export default function MatchPage() {
       const result = await getMatch(matchId)
       setMatch(result.match)
       if (result.match && (!result.match.isLocked || canManage(result.match.tournamentId)))
-        void refresh()
+        void refresh(result)
     } catch {
       // Best effort; MatchLock re-arms and checks again.
     }
