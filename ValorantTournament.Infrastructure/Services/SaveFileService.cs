@@ -88,7 +88,54 @@ namespace ValorantTournament.Infrastructure.Services
             };
 
             var result = await _cloudinary.DestroyAsync(deletionParams);
-            return result.StatusCode == HttpStatusCode.OK;
+            var deleted = result.StatusCode == HttpStatusCode.OK;
+            if (!deleted)
+                _logger.LogWarning(
+                    "Cloudinary delete failed for {PublicId}: {Status} {Error}",
+                    publicId, result.StatusCode, result.Error?.Message);
+            return deleted;
+        }
+
+        public async Task<IReadOnlyList<string>> DeleteFilesAsync(
+            IReadOnlyCollection<string> publicIds, string resourceType)
+        {
+            var ids = publicIds
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Distinct()
+                .ToList();
+            if (ids.Count == 0) return Array.Empty<string>();
+
+            var type = resourceType == "raw" ? ResourceType.Raw : ResourceType.Image;
+            var failed = new List<string>();
+            // The admin API takes at most 100 public ids per call.
+            foreach (var chunk in ids.Chunk(100))
+            {
+                try
+                {
+                    var result = await _cloudinary.DeleteResourcesAsync(type, chunk);
+                    foreach (var id in chunk)
+                    {
+                        // "deleted" and "not_found" both mean the asset is
+                        // gone; anything else (or a missing entry) is a
+                        // failure the caller should hear about.
+                        if (result.Deleted is null
+                            || !result.Deleted.TryGetValue(id, out var state)
+                            || (state != "deleted" && state != "not_found"))
+                            failed.Add(id);
+                    }
+                    if (result.Error is not null)
+                        _logger.LogWarning(
+                            "Cloudinary bulk delete reported an error: {Error}",
+                            result.Error.Message);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex,
+                        "Cloudinary bulk delete failed for {Count} assets", chunk.Length);
+                    failed.AddRange(chunk);
+                }
+            }
+            return failed;
         }
 
         // Screenshots and banners are images; anything else is refused here rather

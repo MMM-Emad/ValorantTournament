@@ -106,7 +106,7 @@ function PlayerSupport() {
 
       {data?.open && (
         <Panel className="mt-10 p-6 sm:p-8">
-          <TicketThread ticket={data.open} viewerIsAdmin={false} onUpdated={applyUpdated} />
+          <TicketThread key={data.open.id} ticket={data.open} viewerIsAdmin={false} onUpdated={applyUpdated} />
         </Panel>
       )}
 
@@ -211,6 +211,7 @@ function PlayerSupport() {
           <p className="label">Last closed ticket</p>
           <div className="mt-4">
             <TicketThread
+              key={data.latestClosed.id}
               ticket={data.latestClosed}
               viewerIsAdmin={false}
               onUpdated={applyUpdated}

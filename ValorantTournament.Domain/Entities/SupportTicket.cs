@@ -50,6 +50,12 @@ namespace ValorantTournament.Domain.Entites
 
         public bool UnreadForUser { get; set; }
 
+        // Reply, close and delete all race each other on this row; the
+        // token makes the loser fail (and retry or conflict) instead of
+        // posting onto a closed ticket or double-counting the thread cap.
+        [Timestamp]
+        public byte[] RowVersion { get; set; } = Array.Empty<byte>();
+
         public List<SupportTicketMessage> Messages { get; set; } = new();
     }
 

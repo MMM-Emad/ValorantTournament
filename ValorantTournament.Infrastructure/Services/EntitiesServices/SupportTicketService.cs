@@ -5,6 +5,7 @@ using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -23,9 +24,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
     // a capped thread, no realtime and no polling — pages fetch on open and
     // after an action. A player keeps at most three closed tickets (the
     // create-close-create loop cannot stack rows or bury the admin queue),
-    // and those are purged after 30 days, in small batches on ticket
-    // creation and admin list loads, so there is no background service
-    // and the table stays bounded. Guest tickets (for
+    // and those are purged after 30 days by an hourly background
+    // service in small batches (never inside a request, where deleting
+    // a batch of screenshots could hold the response open), so the
+    // table stays bounded. Guest tickets (for
     // someone who cannot sign in at all) are capped at 50 open in total,
     // reached through a secret emailed link, and deleted outright on
     // close; a guest ticket idle for 14 days is purged the same way.
@@ -99,7 +101,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     dirty = true;
                 }
             }
-            if (dirty) await _context.SaveChangesAsync();
+            if (dirty) await SaveIgnoringConcurrencyAsync();
 
             return new MyTicketResponseDTO
             {
@@ -110,7 +112,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public async Task<TicketResponseDTO> CreateAsync(string userId, CreateTicketForm form)
         {
-            await PurgeExpiredAsync();
             // Trim any closed stack built up before the cap existed.
             await TrimClosedTicketsAsync(userId);
 
@@ -167,12 +168,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 await _context.SaveChangesAsync();
             }
-            catch (DbUpdateException)
+            catch (Exception ex)
             {
-                // Two creates racing: the filtered unique index let one win.
                 _context.Entry(ticket).State = EntityState.Detached;
                 await DeleteQuietlyAsync(publicId);
-                return Fail("You already have an open ticket. Add to it, or close it first.");
+                // Two creates racing: the filtered unique index let one
+                // win. Anything else is a real failure, not a duplicate.
+                if (IsUniqueViolation(ex))
+                    return Fail("You already have an open ticket. Add to it, or close it first.");
+                throw;
             }
 
             return new TicketResponseDTO
@@ -204,62 +208,113 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (uploadError is not null) return Fail(uploadError);
 
             // The upload can take a while; the other side may have closed
-            // the ticket meanwhile. Re-check before posting.
-            var stillOpen = await _context.SupportTickets.AsNoTracking()
-                .AnyAsync(t => t.Id == ticket.Id && t.Status == TicketStatus.Open);
-            if (!stillOpen)
+            // (or deleted) the ticket meanwhile, and a parallel reply may
+            // have taken the last message slot. Reload inside a
+            // transaction and re-check status and count before posting;
+            // the RowVersion makes a racing close/reply lose cleanly,
+            // and one retry absorbs the common two-replies-at-once case.
+            var fromAdmin = false;
+            for (var attempt = 0; ; attempt++)
             {
-                await DeleteQuietlyAsync(publicId);
-                return Fail("This ticket is closed, so it is read-only. Open a new one if you still need help.");
-            }
+                try
+                {
+                    await using var transaction =
+                        await _context.Database.BeginTransactionAsync();
+                    _context.ChangeTracker.Clear();
+                    var fresh = await LoadAccessibleAsync(ticket.Id, userId, isMainAdmin);
+                    if (fresh is null)
+                    {
+                        await DeleteQuietlyAsync(publicId);
+                        return NotFound();
+                    }
+                    if (fresh.Status == TicketStatus.Closed)
+                    {
+                        await DeleteQuietlyAsync(publicId);
+                        return Fail("This ticket is closed, so it is read-only. Open a new one if you still need help.");
+                    }
+                    var freshCount = await _context.SupportTicketMessages
+                        .CountAsync(m => m.SupportTicketId == fresh.Id);
+                    if (freshCount >= MaxMessagesPerTicket)
+                    {
+                        await DeleteQuietlyAsync(publicId);
+                        return Fail($"This ticket has reached {MaxMessagesPerTicket} messages. Close it and open a new one.");
+                    }
 
-            var fromAdmin = ticket.UserId != userId;
-            var now = DateTime.UtcNow;
-            _context.SupportTicketMessages.Add(new SupportTicketMessage
-            {
-                SupportTicketId = ticket.Id,
-                SenderUserId = userId,
-                FromAdmin = fromAdmin,
-                Body = body,
-                ImageUrl = imageUrl,
-                ImagePublicId = publicId,
-                SentAt = now,
-            });
-            ticket.LastMessageAt = now;
-            // One email per unread stretch: if the guest has not looked
-            // since the last admin reply, they were already told.
-            var guestAlreadyNotified = ticket.UnreadForUser;
-            if (fromAdmin)
-            {
-                ticket.UnreadForUser = true;
-                ticket.UnreadForAdmin = false;
-            }
-            else
-            {
-                ticket.UnreadForAdmin = true;
-                ticket.UnreadForUser = false;
-            }
-            try
-            {
-                await _context.SaveChangesAsync();
-            }
-            catch
-            {
-                await DeleteQuietlyAsync(publicId);
-                throw;
+                    fromAdmin = fresh.UserId != userId;
+                    var now = DateTime.UtcNow;
+                    _context.SupportTicketMessages.Add(new SupportTicketMessage
+                    {
+                        SupportTicketId = fresh.Id,
+                        SenderUserId = userId,
+                        FromAdmin = fromAdmin,
+                        Body = body,
+                        ImageUrl = imageUrl,
+                        ImagePublicId = publicId,
+                        SentAt = now,
+                    });
+                    fresh.LastMessageAt = now;
+                    if (fromAdmin)
+                    {
+                        // A guest's unread flag is claimed atomically
+                        // after commit (below) so two parallel admin
+                        // replies send one email, not two.
+                        if (fresh.GuestEmail is null) fresh.UnreadForUser = true;
+                        fresh.UnreadForAdmin = false;
+                    }
+                    else
+                    {
+                        fresh.UnreadForAdmin = true;
+                        fresh.UnreadForUser = false;
+                    }
+                    await _context.SaveChangesAsync();
+                    await transaction.CommitAsync();
+                    ticket = fresh;
+                    break;
+                }
+                catch (DbUpdateConcurrencyException) when (attempt == 0)
+                {
+                    _context.ChangeTracker.Clear();
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    await DeleteQuietlyAsync(publicId);
+                    return Fail("This ticket just changed. Refresh and try again.");
+                }
+                catch (DbUpdateException ex) when (IsForeignKeyViolation(ex))
+                {
+                    // The guest closed (deleted) the ticket under us.
+                    await DeleteQuietlyAsync(publicId);
+                    return NotFound();
+                }
+                catch
+                {
+                    await DeleteQuietlyAsync(publicId);
+                    throw;
+                }
             }
 
             // A guest has no badge to notice: tell them by email, pointing
             // at the original link (only its hash is stored, so no new
-            // link can be minted here — resend covers a lost one).
-            if (fromAdmin && ticket.GuestEmail is not null && !guestAlreadyNotified)
+            // link can be minted here — resend covers a lost one). The
+            // unread flag is the claim: only the reply that flips it
+            // from read to unread sends, so one email per unread stretch
+            // even when two admin replies land at the same moment.
+            if (fromAdmin && ticket.GuestEmail is not null)
             {
-                if (TryReserveGuestEmail())
-                    SendGuestEmailInBackground(ticket.GuestEmail,
-                        EmailTemplates.GuestTicketAdminReplied(ticket.Title, SupportUrl()));
-                else
-                    _logger.LogWarning(
-                        "Guest email daily budget spent; admin-reply notice skipped.");
+                var claimed = await _context.SupportTickets
+                    .Where(t => t.Id == ticket.Id && !t.UnreadForUser)
+                    .ExecuteUpdateAsync(set =>
+                        set.SetProperty(t => t.UnreadForUser, true));
+                if (claimed == 1)
+                {
+                    ticket.UnreadForUser = true;
+                    if (TryReserveGuestEmail())
+                        SendGuestEmailInBackground(ticket.GuestEmail,
+                            EmailTemplates.GuestTicketAdminReplied(ticket.Title, SupportUrl()));
+                    else
+                        _logger.LogWarning(
+                            "Guest email daily budget spent; admin-reply notice skipped.");
+                }
             }
 
             return new TicketResponseDTO
@@ -288,7 +343,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // A closed ticket needs no badge on either side.
             ticket.UnreadForAdmin = false;
             ticket.UnreadForUser = false;
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return Fail("This ticket just changed. Refresh and try again.");
+            }
             await TrimClosedTicketsAsync(ticket.UserId);
 
             return new TicketResponseDTO
@@ -302,8 +364,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         public async Task<TicketListResponseDTO> ListForAdminAsync(
             string userId, bool isMainAdmin, int page, string? search)
         {
-            await PurgeExpiredAsync();
-
             var scoped = await ScopedQueryAsync(userId, isMainAdmin);
             if (scoped is null)
                 return new TicketListResponseDTO
@@ -386,7 +446,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (ticket.UnreadForAdmin)
             {
                 ticket.UnreadForAdmin = false;
-                await _context.SaveChangesAsync();
+                await SaveIgnoringConcurrencyAsync();
             }
 
             return new TicketResponseDTO
@@ -421,8 +481,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (!string.IsNullOrWhiteSpace(form.Website))
                 return new TicketResponseDTO { IsSuccess = true, Message = GuestOpenedMessage };
 
-            await PurgeExpiredAsync();
-
             var name = form.Name?.Trim();
             if (string.IsNullOrEmpty(name) || name.Length > MaxGuestNameLength)
                 return Fail($"Tell us your name (at most {MaxGuestNameLength} characters).");
@@ -446,7 +504,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // Capacity is checked before the screenshot upload, not only
             // inside the insert transaction: a full queue must not still
             // accept 5MB uploads to Cloudinary just to refuse them. The
-            // serializable recount below stays the real gate.
+            // recount under the create lock below stays the real gate.
             if (await _context.SupportTickets.AsNoTracking()
                     .CountAsync(t => t.UserId == null && t.Status == TicketStatus.Open)
                 >= MaxOpenGuestTickets)
@@ -495,12 +553,26 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 }
             };
 
-            // The 50 cap is a count, so the count and the insert have to be
-            // one serializable step or two creates at 49 both walk through.
-            await using var transaction = await _context.Database
-                .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            // The 50 cap is a count, so the count and the insert have to
+            // be one atomic step or two creates at 49 both walk through.
+            // A serializable count+insert deadlocks instead: two guests
+            // take range locks on the same index span, then both try to
+            // insert into it (SQL 1205), even with the queue nearly
+            // empty. An application lock serializes just guest creates
+            // at ReadCommitted, with no range locks to collide.
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync();
             try
             {
+                if (_context.Database.IsSqlServer()
+                    && !await TryAcquireGuestCreateLockAsync())
+                {
+                    await transaction.RollbackAsync();
+                    RefundGuestEmail();
+                    await DeleteQuietlyAsync(publicId);
+                    return Fail("Guest support is busy right now. Please try again in a moment.");
+                }
+
                 var openGuests = await _context.SupportTickets
                     .CountAsync(t => t.UserId == null && t.Status == TicketStatus.Open);
                 if (openGuests >= MaxOpenGuestTickets)
@@ -516,17 +588,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 await _context.SaveChangesAsync();
                 await transaction.CommitAsync();
             }
-            catch (DbUpdateException ex)
+            catch (Exception ex)
             {
-                await transaction.RollbackAsync();
+                // Whatever failed — duplicate, deadlock, timeout, a
+                // dropped connection — the uploaded screenshot and the
+                // reserved email must not leak with it.
+                try { await transaction.RollbackAsync(); } catch { /* already gone */ }
                 RefundGuestEmail();
                 _context.Entry(ticket).State = EntityState.Detached;
                 await DeleteQuietlyAsync(publicId);
-                // A deadlock is the cap race losing, not a duplicate email.
+                if (IsUniqueViolation(ex))
+                    return Fail("You already have an open ticket. Use the link we emailed you, " +
+                        "or ask for a new link below.");
                 if (IsDeadlock(ex))
                     return Fail("Guest support is busy right now. Please try again in a moment.");
-                return Fail("You already have an open ticket. Use the link we emailed you, " +
-                    "or ask for a new link below.");
+                throw;
             }
 
             SendGuestEmailInBackground(email,
@@ -545,7 +621,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (ticket.UnreadForUser)
             {
                 ticket.UnreadForUser = false;
-                await _context.SaveChangesAsync();
+                await SaveIgnoringConcurrencyAsync();
             }
 
             return new TicketResponseDTO
@@ -573,38 +649,71 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var (imageUrl, publicId, uploadError) = await SaveImageAsync(form.Image);
             if (uploadError is not null) return Fail(uploadError);
 
-            // Closing deletes a guest ticket, so an admin close during the
-            // upload means the row is simply gone.
-            var stillThere = await _context.SupportTickets.AsNoTracking()
-                .AnyAsync(t => t.Id == ticket.Id && t.Status == TicketStatus.Open);
-            if (!stillThere)
+            // Closing deletes a guest ticket, so an admin close during
+            // the upload means the row is simply gone; a parallel reply
+            // may also have taken the last message slot. Reload inside
+            // a transaction and re-check, with one retry on a RowVersion
+            // clash, same as the registered reply path.
+            for (var attempt = 0; ; attempt++)
             {
-                await DeleteQuietlyAsync(publicId);
-                return NotFound();
-            }
+                try
+                {
+                    await using var transaction =
+                        await _context.Database.BeginTransactionAsync();
+                    _context.ChangeTracker.Clear();
+                    var fresh = await LoadGuestAsync(token);
+                    if (fresh is null)
+                    {
+                        await DeleteQuietlyAsync(publicId);
+                        return NotFound();
+                    }
+                    var freshCount = await _context.SupportTicketMessages
+                        .CountAsync(m => m.SupportTicketId == fresh.Id);
+                    if (freshCount >= MaxMessagesPerTicket)
+                    {
+                        await DeleteQuietlyAsync(publicId);
+                        return Fail($"This ticket has reached {MaxMessagesPerTicket} messages. " +
+                            "Close it and open a new one.");
+                    }
 
-            var now = DateTime.UtcNow;
-            _context.SupportTicketMessages.Add(new SupportTicketMessage
-            {
-                SupportTicketId = ticket.Id,
-                SenderUserId = null,
-                FromAdmin = false,
-                Body = body,
-                ImageUrl = imageUrl,
-                ImagePublicId = publicId,
-                SentAt = now,
-            });
-            ticket.LastMessageAt = now;
-            ticket.UnreadForAdmin = true;
-            ticket.UnreadForUser = false;
-            try
-            {
-                await _context.SaveChangesAsync();
-            }
-            catch
-            {
-                await DeleteQuietlyAsync(publicId);
-                throw;
+                    var now = DateTime.UtcNow;
+                    _context.SupportTicketMessages.Add(new SupportTicketMessage
+                    {
+                        SupportTicketId = fresh.Id,
+                        SenderUserId = null,
+                        FromAdmin = false,
+                        Body = body,
+                        ImageUrl = imageUrl,
+                        ImagePublicId = publicId,
+                        SentAt = now,
+                    });
+                    fresh.LastMessageAt = now;
+                    fresh.UnreadForAdmin = true;
+                    fresh.UnreadForUser = false;
+                    await _context.SaveChangesAsync();
+                    await transaction.CommitAsync();
+                    ticket = fresh;
+                    break;
+                }
+                catch (DbUpdateConcurrencyException) when (attempt == 0)
+                {
+                    _context.ChangeTracker.Clear();
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    await DeleteQuietlyAsync(publicId);
+                    return Fail("This ticket just changed. Refresh and try again.");
+                }
+                catch (DbUpdateException ex) when (IsForeignKeyViolation(ex))
+                {
+                    await DeleteQuietlyAsync(publicId);
+                    return NotFound();
+                }
+                catch
+                {
+                    await DeleteQuietlyAsync(publicId);
+                    throw;
+                }
             }
 
             return new TicketResponseDTO
@@ -645,7 +754,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 // Rotating kills the old link the moment the new one is sent.
                 var token = NewGuestToken();
                 ticket.GuestTokenHash = HashToken(token);
-                await _context.SaveChangesAsync();
+                try
+                {
+                    await _context.SaveChangesAsync();
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    // A parallel resend/reply won; its link (or the old
+                    // one) is the live credential, so send nothing here.
+                    RefundGuestEmail();
+                    return new TicketResponseDTO { IsSuccess = true, Message = answer };
+                }
                 SendGuestEmailInBackground(email,
                     EmailTemplates.GuestTicketOpened(ticket.Title, GuestTicketUrl(token)));
             }
@@ -673,19 +792,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var snapshot = await ToDTOAsync(ticket);
             snapshot.Status = TicketStatus.Closed.ToString();
 
-            var publicIds = await _context.SupportTicketMessages.AsNoTracking()
-                .Where(m => m.SupportTicketId == ticket.Id && m.ImagePublicId != null)
-                .Select(m => m.ImagePublicId!)
-                .ToListAsync();
-
-            // Messages cascade from the ticket.
-            await _context.SupportTickets
-                .Where(t => t.Id == ticket.Id)
-                .ExecuteDeleteAsync();
+            await DeleteTicketsAsync(new List<int> { ticket.Id });
             _context.Entry(ticket).State = EntityState.Detached;
-
-            foreach (var publicId in publicIds)
-                await DeleteQuietlyAsync(publicId);
 
             return new TicketResponseDTO
             {
@@ -711,11 +819,75 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)))
                 .ToLowerInvariant();
 
-        private static bool IsDeadlock(Exception ex)
+        private static bool IsDeadlock(Exception ex) => IsSqlError(ex, 1205);
+
+        // 2601/2627: unique index / unique constraint. Only these mean
+        // "duplicate" — any other DbUpdateException is a real failure
+        // and must not be reported as one. The message check covers
+        // the SQLite test database, which has no SqlException.
+        private static bool IsUniqueViolation(Exception ex) =>
+            IsSqlError(ex, 2601, 2627)
+            || HasInnerMessage(ex, "UNIQUE constraint failed");
+
+        // 547: foreign-key conflict — the ticket row was deleted under
+        // a reply that had already loaded it.
+        private static bool IsForeignKeyViolation(Exception ex) =>
+            IsSqlError(ex, 547)
+            || HasInnerMessage(ex, "FOREIGN KEY constraint failed");
+
+        private static bool IsSqlError(Exception ex, params int[] numbers)
         {
             for (var current = ex; current is not null; current = current.InnerException)
-                if (current is SqlException { Number: 1205 }) return true;
+                if (current is SqlException sql && numbers.Contains(sql.Number))
+                    return true;
             return false;
+        }
+
+        private static bool HasInnerMessage(Exception ex, string fragment)
+        {
+            for (var current = ex; current is not null; current = current.InnerException)
+                if (current.Message.Contains(fragment, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            return false;
+        }
+
+        // Serializes guest-ticket creation so the 50-cap count and the
+        // insert are atomic without serializable range locks (which
+        // deadlock two concurrent guests against each other). The lock
+        // is transaction-owned, so commit/rollback always releases it.
+        // SQL Server only; the caller guards on the provider.
+        private async Task<bool> TryAcquireGuestCreateLockAsync()
+        {
+            var connection = _context.Database.GetDbConnection();
+            await using var command = connection.CreateCommand();
+            command.Transaction =
+                _context.Database.CurrentTransaction?.GetDbTransaction();
+            command.CommandText =
+                "DECLARE @result int; " +
+                "EXEC @result = sp_getapplock @Resource = @resource, " +
+                "@LockMode = 'Exclusive', @LockOwner = 'Transaction', " +
+                "@LockTimeout = 10000; SELECT @result;";
+            var resource = command.CreateParameter();
+            resource.ParameterName = "@resource";
+            resource.Value = "clutched-guest-ticket-create";
+            command.Parameters.Add(resource);
+            var result = await command.ExecuteScalarAsync();
+            return result is int code && code >= 0;
+        }
+
+        // Clearing an unread flag on view must never 500 because the
+        // other side replied at the same moment; the flag simply gets
+        // cleared on the next view instead.
+        private async Task SaveIgnoringConcurrencyAsync()
+        {
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                _context.ChangeTracker.Clear();
+            }
         }
 
         private static bool TryConsumeResendBudget(string email)
@@ -851,22 +1023,28 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return null;
         }
 
-        // Bounded, opportunistic: at most PurgeBatch tickets per call, on
-        // paths that already write or list. Screenshot assets go with rows.
-        private async Task PurgeExpiredAsync()
+        // Retention purge, run hourly by TicketPurgeBackgroundService —
+        // never inside a request. Bounded batches (a few per run, so a
+        // backlog after a tournament drains over hours, not in one
+        // burst); screenshot assets are bulk-deleted with the rows.
+        public async Task PurgeExpiredAsync()
         {
-            var cutoff = DateTime.UtcNow - ClosedRetention;
-            var guestCutoff = DateTime.UtcNow - GuestIdleRetention;
-            // Long-closed registered tickets, and guest tickets idle for
-            // 14 days (freeing their slot under the guest cap).
-            var expired = await _context.SupportTickets
-                .Where(t => (t.Status == TicketStatus.Closed && t.ClosedAt != null && t.ClosedAt < cutoff)
-                    || (t.UserId == null && t.Status == TicketStatus.Open && t.LastMessageAt < guestCutoff))
-                .OrderBy(t => t.LastMessageAt)
-                .Take(PurgeBatch)
-                .Select(t => t.Id)
-                .ToListAsync();
-            await DeleteTicketsAsync(expired);
+            for (var round = 0; round < 4; round++)
+            {
+                var cutoff = DateTime.UtcNow - ClosedRetention;
+                var guestCutoff = DateTime.UtcNow - GuestIdleRetention;
+                // Long-closed registered tickets, and guest tickets idle
+                // for 14 days (freeing their slot under the guest cap).
+                var expired = await _context.SupportTickets
+                    .Where(t => (t.Status == TicketStatus.Closed && t.ClosedAt != null && t.ClosedAt < cutoff)
+                        || (t.UserId == null && t.Status == TicketStatus.Open && t.LastMessageAt < guestCutoff))
+                    .OrderBy(t => t.LastMessageAt)
+                    .Take(PurgeBatch)
+                    .Select(t => t.Id)
+                    .ToListAsync();
+                await DeleteTicketsAsync(expired);
+                if (expired.Count < PurgeBatch) break;
+            }
         }
 
         // Keep only the newest few closed tickets per player. Without
@@ -890,22 +1068,43 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await DeleteTicketsAsync(excess);
         }
 
+        // Rows first, assets after commit: deleting assets first would
+        // leave a live ticket with broken screenshots if the SQL delete
+        // then failed, while the reverse only risks orphaned assets —
+        // bounded, and the failed ids are logged for manual cleanup.
         private async Task DeleteTicketsAsync(List<int> ids)
         {
             if (ids.Count == 0) return;
 
-            var publicIds = await _context.SupportTicketMessages.AsNoTracking()
-                .Where(m => ids.Contains(m.SupportTicketId) && m.ImagePublicId != null)
-                .Select(m => m.ImagePublicId!)
-                .ToListAsync();
+            List<string> publicIds;
+            await using (var transaction =
+                await _context.Database.BeginTransactionAsync())
+            {
+                // Lock the ticket rows before collecting screenshot ids:
+                // a reply racing the delete either committed before the
+                // lock (so its image is in the snapshot) or blocks on
+                // the foreign-key check until commit and then fails,
+                // which the reply path turns into not-found plus image
+                // cleanup. Without the lock its image could slip
+                // between snapshot and cascade, orphaned.
+                await _context.SupportTickets
+                    .Where(t => ids.Contains(t.Id))
+                    .ExecuteUpdateAsync(set =>
+                        set.SetProperty(t => t.Status, TicketStatus.Closed));
 
-            // Messages cascade from the ticket.
-            await _context.SupportTickets
-                .Where(t => ids.Contains(t.Id))
-                .ExecuteDeleteAsync();
+                publicIds = await _context.SupportTicketMessages.AsNoTracking()
+                    .Where(m => ids.Contains(m.SupportTicketId) && m.ImagePublicId != null)
+                    .Select(m => m.ImagePublicId!)
+                    .ToListAsync();
 
-            foreach (var publicId in publicIds)
-                await DeleteQuietlyAsync(publicId);
+                // Messages cascade from the ticket.
+                await _context.SupportTickets
+                    .Where(t => ids.Contains(t.Id))
+                    .ExecuteDeleteAsync();
+                await transaction.CommitAsync();
+            }
+
+            await DeleteManyQuietlyAsync(publicIds);
         }
 
         private async Task<TicketDTO> ToDTOAsync(SupportTicket ticket)
@@ -1034,10 +1233,35 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private async Task DeleteQuietlyAsync(string? publicId)
         {
             if (string.IsNullOrWhiteSpace(publicId)) return;
-            try { await _files.DeleteFileAsync(publicId, "image"); }
+            try
+            {
+                if (!await _files.DeleteFileAsync(publicId, "image"))
+                    _logger.LogWarning(
+                        "Ticket screenshot {PublicId} was not deleted from Cloudinary",
+                        publicId);
+            }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Could not delete ticket screenshot {PublicId}", publicId);
+            }
+        }
+
+        private async Task DeleteManyQuietlyAsync(List<string> publicIds)
+        {
+            if (publicIds.Count == 0) return;
+            try
+            {
+                var failed = await _files.DeleteFilesAsync(publicIds, "image");
+                if (failed.Count > 0)
+                    _logger.LogWarning(
+                        "Ticket screenshots not deleted from Cloudinary: {PublicIds}",
+                        string.Join(", ", failed));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex,
+                    "Could not bulk-delete ticket screenshots: {PublicIds}",
+                    string.Join(", ", publicIds));
             }
         }
 

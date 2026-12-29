@@ -263,6 +263,9 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
             services.AddScoped<IFeedbackService, FeedbackService>();
             services.AddScoped<ISupportTicketService, SupportTicketService>();
 
+            // Hourly ticket-retention purge off the request path.
+            services.AddHostedService<TicketPurgeBackgroundService>();
+
             return services;
         }
     }

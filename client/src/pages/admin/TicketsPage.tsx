@@ -203,7 +203,7 @@ export default function TicketsPage() {
 
       {selectedId !== null && detail.data && (
         <Panel className="mt-8 p-6 sm:p-8">
-          <TicketThread ticket={detail.data} viewerIsAdmin onUpdated={applyUpdated} />
+          <TicketThread key={detail.data.id} ticket={detail.data} viewerIsAdmin onUpdated={applyUpdated} />
         </Panel>
       )}
     </div>

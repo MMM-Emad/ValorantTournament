@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+﻿import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { closeGuestTicket, getGuestTicket, replyGuestTicket } from '../api/tickets'
@@ -89,6 +89,7 @@ export default function GuestTicketPage() {
         shown && (
           <Panel className="mt-10 p-6 sm:p-8">
             <TicketThread
+              key={shown.id}
               ticket={shown}
               viewerIsAdmin={false}
               onUpdated={setTicket}
