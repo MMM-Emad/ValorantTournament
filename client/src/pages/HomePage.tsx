@@ -1,6 +1,6 @@
 ﻿import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import TournamentCard, { formatDate, formatOf } from '../components/TournamentCard'
+import TournamentCard, { TournamentStatusChip, formatDate, formatOf } from '../components/TournamentCard'
 import { Button, Chip, EmptyState, SectionTitle, Skeleton, SkeletonRegion, Stat, TournamentCardSkeleton } from '../components/ui'
 import { useSession } from '../lib/session'
 import { listTournaments } from '../api/tournaments'
@@ -115,10 +115,10 @@ export default function HomePage() {
                   <p className="label">Featured</p>
                   {loading ? (
                     <Skeleton className="cut-tr h-6 w-24" />
+                  ) : featured ? (
+                    <TournamentStatusChip tournament={featured} />
                   ) : (
-                    <Chip tone={featured?.status === 'Running' ? 'live' : 'soon'}>
-                      {featured ? (featured.status === 'Running' ? 'In progress' : featured.status) : 'None yet'}
-                    </Chip>
+                    <Chip tone="soon">None yet</Chip>
                   )}
                 </div>
 

@@ -40,8 +40,10 @@ namespace ValorantTournament.API.Middleware
                     "Another admin changed this match while your entry was saving. Reload the match to see the current state, then enter the result again.",
                 "VetoSession" or "VetoStep" =>
                     "Someone else acted on this veto step at the same time. Reload the veto to see the current step.",
-                "Team" or "TeamMember" =>
+                "Team" or "TeamMember" or "TeamInvite" =>
                     "Someone else changed this team at the same time. Reload the page and try again.",
+                "Tournament" =>
+                    "Another admin changed this tournament while your edit was saving. Reload the page and try again.",
                 _ =>
                     "Someone else changed this at the same time. Reload the page and try again."
             };

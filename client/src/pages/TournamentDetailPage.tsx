@@ -12,7 +12,7 @@ import {
   transferCaptain,
 } from '../api/teams'
 import BracketView from '../components/BracketView'
-import { RegistrationCountdown, formatDate, formatOf } from '../components/TournamentCard'
+import { RegistrationCountdown, TournamentStatusChip, formatDate, formatOf } from '../components/TournamentCard'
 import { useNow } from '../lib/countdown'
 import { shareTournament } from '../lib/share'
 import { getTournamentBySlug, updateTournamentDiscord, updateTournamentRules } from '../api/tournaments'
@@ -505,7 +505,7 @@ export default function TournamentDetailPage() {
           </div>
         )}
 
-        <div className="flex gap-2 border-b border-line-soft">
+        <div className="flex gap-2 overflow-x-auto border-b border-line-soft">
           {tabs.map((t) => (
             <button
               key={t}
@@ -1110,30 +1110,10 @@ export default function TournamentDetailPage() {
 
 
 
-// Leaf on the shared tick, same phase rule as the card badge: a future
-// registration reads Upcoming, not Registration/Closed.
+// The shared card badge, so detail, card and home featured can never
+// disagree on Open / Upcoming / Closed.
 function DetailStatusChip({ tournament }: { tournament: Tournament }) {
-  const now = useNow()
-  const upcoming =
-    tournament.status === 'Registration' &&
-    now < new Date(tournament.registrationOpenAt).getTime()
-  return (
-    <Chip
-      tone={
-        tournament.status === 'Running'
-          ? 'live'
-          : tournament.status === 'Registration'
-            ? 'soon'
-            : 'done'
-      }
-    >
-      {tournament.status === 'Running'
-        ? 'Live'
-        : upcoming
-          ? 'Upcoming'
-          : tournament.status}
-    </Chip>
-  )
+  return <TournamentStatusChip tournament={tournament} />
 }
 
 // Leaf on the shared tick: registrationOpen is computed by the server at

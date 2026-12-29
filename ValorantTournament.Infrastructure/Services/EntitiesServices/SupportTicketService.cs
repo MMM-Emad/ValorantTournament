@@ -1031,9 +1031,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         private string ClientOrigin()
         {
+            // Explicit Client:BaseUrl wins: the CORS list is about which
+            // origins may call the API, and its first entry is not
+            // necessarily the public site a guest should land on. The CORS
+            // fallback keeps existing deployments working untouched.
+            var configured = _configuration["Client:BaseUrl"];
+            if (!string.IsNullOrWhiteSpace(configured))
+                return configured.Trim().TrimEnd('/');
+
             var origins = _configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
             var origin = origins?.FirstOrDefault(o => !string.IsNullOrWhiteSpace(o));
-            return (origin ?? "http://localhost:5173").TrimEnd('/');
+            return (origin ?? "http://localhost:5173").Trim().TrimEnd('/');
         }
 
         // The token rides in the hash, which browsers never send to a

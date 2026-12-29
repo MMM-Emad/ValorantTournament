@@ -129,6 +129,11 @@ try {
         Write-Log "Created backup directory $BackupDirectory"
     }
 
+    # SQL Server interprets the .bak path, not this script: a relative
+    # -BackupDirectory would resolve against the SQL Server service's
+    # working directory, not the caller's. Pin it to an absolute path.
+    $BackupDirectory = (Resolve-Path -LiteralPath $BackupDirectory).Path
+
     # Database names can contain characters that are illegal in file names.
     $safeDatabase = $Database -replace '[\\/:*?"<>|]', '_'
     $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'

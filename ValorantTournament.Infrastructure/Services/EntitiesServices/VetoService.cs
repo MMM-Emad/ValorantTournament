@@ -44,6 +44,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (!await CanViewAsync(match, userId, isAdmin))
                 return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can open the veto." };
 
+            // Same unpublished-draft gate as Start, checked before the
+            // session lookup: a captain must not learn (or open) a veto
+            // left on a bracket that was drawn but never published.
+            if (!isAdmin && match.Tournament?.BracketPublishedAt is null)
+                return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can open the veto." };
+
             if (!isAdmin)
             {
                 var blocked = MatchSchedule.BlockedReason(match, DateTime.UtcNow);

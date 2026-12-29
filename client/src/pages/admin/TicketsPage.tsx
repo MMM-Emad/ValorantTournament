@@ -92,7 +92,7 @@ export default function TicketsPage() {
       </div>
 
       <form
-        className="mt-8 flex gap-3"
+        className="mt-8 flex flex-wrap gap-3"
         onSubmit={(e) => {
           e.preventDefault()
           setPage(1)
@@ -103,7 +103,7 @@ export default function TicketsPage() {
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
           placeholder="Search title, player name or guest email"
-          className="min-w-64 flex-1 border border-line bg-ink px-4 py-3 text-sm outline-none placeholder:text-val-muted/50 focus:border-val-red"
+          className="min-w-0 flex-1 basis-64 border border-line bg-ink px-4 py-3 text-sm outline-none placeholder:text-val-muted/50 focus:border-val-red"
         />
         <Button size="sm" variant="ghost" type="submit">
           Search

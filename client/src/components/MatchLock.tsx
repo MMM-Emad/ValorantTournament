@@ -10,7 +10,10 @@ export default function MatchLock({ scheduledAt }: { scheduledAt: string | null 
     // server: poll so the room opens when it should instead of never.
     const opensAt = scheduledAt ? new Date(scheduledAt).getTime() : Number.NaN
     if (Number.isNaN(opensAt) || opensAt <= Date.now()) {
-      const poll = window.setInterval(() => window.location.reload(), 60_000)
+      // A small clock skew (client ahead of the server) lands here with
+      // the match about to open; 10s keeps the wait short without
+      // hammering reloads for a round with no time set yet.
+      const poll = window.setInterval(() => window.location.reload(), 10_000)
       return () => window.clearInterval(poll)
     }
 

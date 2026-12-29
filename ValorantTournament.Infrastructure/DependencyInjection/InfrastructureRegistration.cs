@@ -83,6 +83,18 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
             // Not IsProduction(): a Staging (or misnamed) environment is
             // still deployed, and skipping the checks there reproduces
             // exactly the silent per-feature failures they exist to name.
+            // Client:BaseUrl, when set, must be a real absolute origin: it is
+            // baked into guest ticket links emailed to people with no account,
+            // so a typo here strands them. Unset falls back to the first CORS
+            // origin (the historical behaviour) for existing deployments.
+            var clientBaseUrl = configuration["Client:BaseUrl"];
+            if (!string.IsNullOrWhiteSpace(clientBaseUrl)
+                && (!Uri.TryCreate(clientBaseUrl.Trim(), UriKind.Absolute, out var clientUri)
+                    || (clientUri.Scheme != Uri.UriSchemeHttp && clientUri.Scheme != Uri.UriSchemeHttps)
+                    || string.IsNullOrWhiteSpace(clientUri.Host)))
+                throw new InvalidOperationException(
+                    "Client:BaseUrl must be an absolute http(s) URL, e.g. https://clutched.example.com.");
+
             if (!env.IsDevelopment())
             {
                 // Each of these otherwise fails later, one feature at a time:

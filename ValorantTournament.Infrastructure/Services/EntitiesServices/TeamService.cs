@@ -320,6 +320,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // a fake or ineligible team found after the close must not be
             // forced into the bracket — but once drawn, withdrawal is the
             // only way out so the bracket stays consistent.
+            // Finished is final even when no bracket was ever drawn: the
+            // admin-until-draw exception below must not resurrect roster
+            // changes in a tournament that is already over.
+            if (team.Tournament.Status == TournamentStatus.Finished)
+                return new TeamResponseDTO { Message = "This tournament is already finished." };
+
             if (!IsRegistrationOpen(team.Tournament)
                 && !(canManage && team.Tournament.BracketGeneratedAt is null))
                 return new TeamResponseDTO { Message = RosterLockedMessage };
@@ -490,6 +496,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .OrderByDescending(i => i.CreatedAt)
                 .ToListAsync();
 
+            // Sent invites get the same filter: once registration closes
+            // or the tournament ends they can never be accepted, so they
+            // must not sit in /invites looking actionable.
+            sent = sent
+                .Where(i => i.Team.Tournament is not null
+                    && IsRegistrationOpen(i.Team.Tournament)
+                    && i.Team.Status is not (TeamStatus.Withdrawn or TeamStatus.WithdrawalRequested))
+                .ToList();
+
             var users = await LoadInvitedUsersAsync(invites.Concat(sent).ToList());
 
             return new InviteListResponseDTO
@@ -606,6 +621,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (invite.Team.CaptainUserId != userId)
                 return new InviteResponseDTO { Message = "Only the captain can cancel an invite!" };
+
+            // Same freeze as invite/accept/join: a team whose withdrawal
+            // is waiting does not change its roster in either direction
+            // until the admin decides.
+            if (LeavingMessage(invite.Team) is { } leaving)
+                return new InviteResponseDTO { Message = leaving };
 
             if (invite.Status != InviteStatus.Pending)
                 return new InviteResponseDTO { Message = "This invite is no longer pending!" };

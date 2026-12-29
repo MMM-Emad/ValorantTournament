@@ -449,6 +449,7 @@ export default function Layout() {
               {secondaryLinks.map((l) => (
                 <NavItem key={l.to} {...l} quiet />
               ))}
+              {!signedIn && <NavItem {...supportLink} quiet />}
             </nav>
 
             {signedIn && isMainAdmin ? (

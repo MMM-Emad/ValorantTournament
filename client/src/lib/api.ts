@@ -19,7 +19,7 @@ const noRefreshPaths = [
   '/api/auth/register',
   '/api/auth/refresh-token',
   '/api/auth/revoke-token',
-  '/api/auth/forgot-password',
+  '/api/auth/forget-password',
   '/api/auth/reset-password',
 ]
 

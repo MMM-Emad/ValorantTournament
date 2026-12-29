@@ -11,6 +11,7 @@ import {
 import { session, useSession } from '../lib/session'
 import { toast } from '../lib/toast'
 import { useNow } from '../lib/countdown'
+import { isValidRiotId } from '../lib/riotId'
 import type { Profile, ProfileChange } from '../types'
 
 const fieldLabels: Record<string, string> = {
@@ -162,6 +163,10 @@ export default function ProfilePage() {
   async function onSaveDetails(event: React.FormEvent) {
     event.preventDefault()
     setDetailsError('')
+    if (!isValidRiotId(riotId)) {
+      setDetailsError('Riot ID must look like Name#1234 (name 3-16 characters, tag 3-5 letters or digits).')
+      return
+    }
     setDetailsBusy(true)
     try {
       const result = await updateProfile(userName.trim(), discordId.trim(), riotId.trim())

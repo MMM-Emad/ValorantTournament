@@ -304,7 +304,7 @@ export default function TeamPage() {
 
               <ul className="mt-4 space-y-2">
                 {team.members.map((player) => (
-                  <li key={player.userId} className="flex items-center justify-between text-sm">
+                  <li key={player.userId} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
                     <span>
                       <span className={player.role === 'Captain' ? 'text-val-white' : 'text-val-white/70'}>
                         {player.userName}

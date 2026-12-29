@@ -10,6 +10,11 @@ namespace ValorantTournament.Application.DTOs.PlayerDTOs
         public int TeamId { get; set; }
         public string TeamName { get; set; } = string.Empty;
         public string Role { get; set; } = string.Empty;
+
+        // Team status (Registered / Incomplete / Withdrawn /
+        // WithdrawalRequested) so the directory card can show a seat that
+        // is no longer really in the tournament.
+        public string TeamStatus { get; set; } = string.Empty;
     }
 
     // A registered account as an admin sees it in the players directory. The
@@ -35,6 +40,10 @@ namespace ValorantTournament.Application.DTOs.PlayerDTOs
         // True when the caller is a main admin and the list is every account;
         // false when it is only the players of the tournaments they run.
         public bool IsMainAdmin { get; set; }
+
+        // True when a safety cap cut the list: the UI must say so instead
+        // of presenting a partial directory as complete.
+        public bool Truncated { get; set; }
         public List<PlayerDirectoryEntryDTO> Players { get; set; } = new();
     }
 }

@@ -322,6 +322,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // automatic finish (last result entered) never hits this.
             if (status == TournamentStatus.Finished && tournament.Status != TournamentStatus.Finished)
             {
+                // Running -> Finished with no matches at all is a status
+                // accident, not a played tournament: no champion, no
+                // history, and every lock keyed on Finished engages.
+                var total = await _context.Matches.CountAsync(m => m.TournamentId == id);
+                if (total == 0)
+                    return new TournamentResponseDTO
+                    {
+                        Message = "This tournament has no matches yet, so it cannot be marked Finished!"
+                    };
+
                 var open = await _context.Matches.CountAsync(m =>
                     m.TournamentId == id &&
                     m.Status != MatchStatus.Done && m.Status != MatchStatus.Bye && m.Status != MatchStatus.Forfeit);
@@ -375,6 +385,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             try
             {
                 uploaded = await _files.UploadImageAsync(banner);
+            }
+            catch (ValorantTournament.Application.Exceptions.BadRequestException ex)
+            {
+                // A renamed non-image stops at the magic-bytes check with
+                // a specific reason; do not flatten it into "try again".
+                return new TournamentResponseDTO { Message = ex.Message };
             }
             catch (Exception ex)
             {

@@ -14,18 +14,20 @@ const toneFor = (status: Tournament['status']) =>
 const labelFor = (tournament: Tournament, now: number) =>
   tournament.status === 'Running'
     ? 'Live now'
-    : tournament.registrationOpen
-      ? 'Open'
+    : tournament.status === 'Registration' &&
+        now < new Date(tournament.registrationOpenAt).getTime()
+      ? 'Upcoming'
       : tournament.status === 'Registration' &&
-          now < new Date(tournament.registrationOpenAt).getTime()
-        ? 'Upcoming'
+          !tournament.bracketGeneratedAt &&
+          now < new Date(tournament.registrationCloseAt).getTime()
+        ? 'Open'
         : tournament.status === 'Registration'
           ? 'Closed'
           : tournament.status
 
 // Leaf on the shared tick so the badge flips Upcoming -> Open -> Closed
 // while the list sits open, without re-rendering every card each second.
-function StatusChip({ tournament }: { tournament: Tournament }) {
+export function TournamentStatusChip({ tournament }: { tournament: Tournament }) {
   const now = useNow()
   return <Chip tone={toneFor(tournament.status)}>{labelFor(tournament, now)}</Chip>
 }
@@ -127,7 +129,7 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
         </div>
 
         <div className="absolute left-4 top-4">
-          <StatusChip tournament={tournament} />
+          <TournamentStatusChip tournament={tournament} />
         </div>
 
         {/* The card itself is a link; the share button stops the click from

@@ -114,7 +114,13 @@ function PlayerSupport() {
       {data && !data.open && (
         <Panel className="mt-10 p-6 sm:p-8">
           <h2 className="text-3xl">Open a ticket</h2>
-          <div className="mt-6 space-y-4">
+          <form
+            className="mt-6 space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void submit()
+            }}
+          >
             <label className="block">
               <span className={labelClass}>Title</span>
               <input
@@ -206,15 +212,15 @@ function PlayerSupport() {
               <span className="ml-auto">
                 <Button
                   size="sm"
+                  type="submit"
                   disabled={busy || !title.trim() || (!body.trim() && !image)}
-                  onClick={() => void submit()}
                 >
                   Open ticket
                 </Button>
               </span>
             </div>
             {formError && <p className="text-sm text-val-red">{formError}</p>}
-          </div>
+          </form>
         </Panel>
       )}
 
@@ -251,6 +257,7 @@ function GuestSupport() {
   const [resendEmail, setResendEmail] = useState('')
   const [resendBusy, setResendBusy] = useState(false)
   const [resendNote, setResendNote] = useState('')
+  const [resendError, setResendError] = useState('')
   const fileRef = useRef<HTMLInputElement | null>(null)
   const resendRef = useRef<HTMLInputElement | null>(null)
   const [searchParams] = useSearchParams()
@@ -294,10 +301,11 @@ function GuestSupport() {
     if (resendBusy || !resendEmail.trim()) return
     setResendBusy(true)
     setResendNote('')
+    setResendError('')
     try {
       setResendNote(await resendGuestLink(resendEmail.trim(), website))
     } catch (e) {
-      setResendNote(errorMessage(e))
+      setResendError(errorMessage(e))
     } finally {
       setResendBusy(false)
     }
@@ -324,7 +332,13 @@ function GuestSupport() {
       ) : (
         <Panel className="mt-10 p-6 sm:p-8">
           <h2 className="text-3xl">Open a guest ticket</h2>
-          <div className="mt-6 space-y-4">
+          <form
+            className="mt-6 space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void submit()
+            }}
+          >
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="block">
                 <span className={labelClass}>Your name</span>
@@ -420,15 +434,15 @@ function GuestSupport() {
               <span className="ml-auto">
                 <Button
                   size="sm"
+                  type="submit"
                   disabled={busy || !name.trim() || !email.trim() || !title.trim() || (!body.trim() && !image)}
-                  onClick={() => void submit()}
                 >
                   Open ticket
                 </Button>
               </span>
             </div>
             {formError && <p className="text-sm text-val-red">{formError}</p>}
-          </div>
+          </form>
         </Panel>
       )}
 
@@ -438,7 +452,13 @@ function GuestSupport() {
           Enter the email you opened the ticket with and we will send a fresh link. The old link
           stops working.
         </p>
-        <div className="mt-4 flex flex-wrap gap-3">
+        <form
+          className="mt-4 flex flex-wrap gap-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void resend()
+          }}
+        >
           <input
             ref={resendRef}
             type="email"
@@ -451,13 +471,14 @@ function GuestSupport() {
           <Button
             size="sm"
             variant="ghost"
+            type="submit"
             disabled={resendBusy || !resendEmail.trim()}
-            onClick={() => void resend()}
           >
             Send a new link
           </Button>
-        </div>
+        </form>
         {resendNote && <p className="mt-3 text-sm text-val-muted">{resendNote}</p>}
+        {resendError && <p className="mt-3 text-sm text-val-red">{resendError}</p>}
       </Panel>
     </div>
   )

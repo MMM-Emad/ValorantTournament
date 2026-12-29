@@ -144,6 +144,7 @@ export type PlayerMembership = {
   teamId: number
   teamName: string
   role: string
+  teamStatus: string
 }
 
 export type PlayerDirectoryEntry = {
@@ -160,6 +161,7 @@ export type PlayerDirectory = {
   isSuccess: boolean
   message: string | null
   isMainAdmin: boolean
+  truncated: boolean
   players: PlayerDirectoryEntry[]
 }
 

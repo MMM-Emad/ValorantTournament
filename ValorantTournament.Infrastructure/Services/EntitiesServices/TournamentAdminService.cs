@@ -15,6 +15,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private readonly AppDbContext _context;
         private readonly UserManager<AppUser> _userManager;
 
+        // Scoped per request: the authorization filter and the controller
+        // both ask these questions in one request (Veto Reset and Team
+        // Rename asked twice), so answers are cached for the request
+        // instead of re-querying. Nothing here outlives the request, so a
+        // revoked admin is still refused on their next call.
+        private readonly Dictionary<string, bool> _mainAdminCache = new();
+        private readonly Dictionary<(int, string), bool> _tournamentAdminCache = new();
+        private readonly Dictionary<(TournamentScope, int), int?> _resolveCache = new();
+
         public TournamentAdminService(AppDbContext context, UserManager<AppUser> userManager)
         {
             _context = context;
@@ -26,11 +35,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (string.IsNullOrWhiteSpace(userId))
                 return false;
 
+            if (_mainAdminCache.TryGetValue(userId, out var cached))
+                return cached;
+
             // One join instead of FindById + IsInRole: this runs on every
             // CanManage check, including ordinary players opening a bracket.
-            return await _context.UserRoles
+            var result = await _context.UserRoles
                 .Join(_context.Roles, ur => ur.RoleId, r => r.Id, (ur, r) => new { ur.UserId, r.Name })
                 .AnyAsync(x => x.UserId == userId && x.Name == "Admin");
+            _mainAdminCache[userId] = result;
+            return result;
         }
 
         public async Task<bool> IsTournamentAdminAsync(int tournamentId, string? userId)
@@ -38,9 +52,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (string.IsNullOrWhiteSpace(userId))
                 return false;
 
-            return await _context.TournamentAdmins
+            if (_tournamentAdminCache.TryGetValue((tournamentId, userId), out var cached))
+                return cached;
+
+            var result = await _context.TournamentAdmins
                 .AsNoTracking()
                 .AnyAsync(a => a.TournamentId == tournamentId && a.UserId == userId);
+            _tournamentAdminCache[(tournamentId, userId)] = result;
+            return result;
         }
 
         public async Task<bool> CanManageAsync(int tournamentId, string? userId)
@@ -48,10 +67,28 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (string.IsNullOrWhiteSpace(userId))
                 return false;
 
-            if (await IsMainAdminAsync(userId))
-                return true;
+            if (_mainAdminCache.TryGetValue(userId, out var main)
+                && _tournamentAdminCache.TryGetValue((tournamentId, userId), out var scoped))
+                return main || scoped;
 
-            return await IsTournamentAdminAsync(tournamentId, userId);
+            // One query for both facts instead of two sequential round
+            // trips on every tournament-scoped request.
+            var facts = await _context.Users
+                .AsNoTracking()
+                .Where(u => u.Id == userId)
+                .Select(u => new
+                {
+                    IsMain = _context.UserRoles
+                        .Join(_context.Roles, ur => ur.RoleId, r => r.Id, (ur, r) => new { ur.UserId, r.Name })
+                        .Any(x => x.UserId == userId && x.Name == "Admin"),
+                    IsScoped = _context.TournamentAdmins
+                        .Any(a => a.TournamentId == tournamentId && a.UserId == userId),
+                })
+                .FirstOrDefaultAsync();
+
+            _mainAdminCache[userId] = facts?.IsMain ?? false;
+            _tournamentAdminCache[(tournamentId, userId)] = facts?.IsScoped ?? false;
+            return (facts?.IsMain ?? false) || (facts?.IsScoped ?? false);
         }
 
         public async Task<bool> CanManageMatchAsync(int matchId, string? userId)
@@ -70,35 +107,32 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public async Task<int?> ResolveTournamentIdAsync(TournamentScope scope, int id)
         {
-            switch (scope)
+            if (_resolveCache.TryGetValue((scope, id), out var cached))
+                return cached;
+
+            int? result = scope switch
             {
-                case TournamentScope.Tournament:
-                    return id;
+                TournamentScope.Tournament => id,
+                TournamentScope.Match => await _context.Matches
+                    .AsNoTracking()
+                    .Where(m => m.Id == id)
+                    .Select(m => (int?)m.TournamentId)
+                    .FirstOrDefaultAsync(),
+                TournamentScope.Round => await _context.Rounds
+                    .AsNoTracking()
+                    .Where(r => r.Id == id)
+                    .Select(r => (int?)r.TournamentId)
+                    .FirstOrDefaultAsync(),
+                TournamentScope.Team => await _context.Teams
+                    .AsNoTracking()
+                    .Where(t => t.Id == id)
+                    .Select(t => (int?)t.TournamentId)
+                    .FirstOrDefaultAsync(),
+                _ => null,
+            };
 
-                case TournamentScope.Match:
-                    return await _context.Matches
-                        .AsNoTracking()
-                        .Where(m => m.Id == id)
-                        .Select(m => (int?)m.TournamentId)
-                        .FirstOrDefaultAsync();
-
-                case TournamentScope.Round:
-                    return await _context.Rounds
-                        .AsNoTracking()
-                        .Where(r => r.Id == id)
-                        .Select(r => (int?)r.TournamentId)
-                        .FirstOrDefaultAsync();
-
-                case TournamentScope.Team:
-                    return await _context.Teams
-                        .AsNoTracking()
-                        .Where(t => t.Id == id)
-                        .Select(t => (int?)t.TournamentId)
-                        .FirstOrDefaultAsync();
-
-                default:
-                    return null;
-            }
+            _resolveCache[(scope, id)] = result;
+            return result;
         }
 
         public async Task<PlayerDirectoryResponseDTO> ListPlayersAsync(string userId, bool isMainAdmin)
@@ -134,7 +168,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var seats = await membershipQuery
                 .Join(_context.Teams.AsNoTracking(),
                     m => m.TeamId, t => t.Id,
-                    (m, t) => new { m.UserId, m.TournamentId, m.TeamId, TeamName = t.Name, t.CaptainUserId })
+                    (m, t) => new { m.UserId, m.TournamentId, m.TeamId, TeamName = t.Name, t.CaptainUserId, TeamStatus = t.Status })
                 .Join(_context.Tournaments.AsNoTracking(),
                     x => x.TournamentId, t => t.Id,
                     (x, t) => new
@@ -145,10 +179,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         x.TeamId,
                         x.TeamName,
                         x.CaptainUserId,
+                        x.TeamStatus,
                     })
                 .OrderBy(x => x.TournamentName)
                 .ThenBy(x => x.TeamName)
-                .Take(5000)
+                .Take(5001)
                 .ToListAsync();
 
             var usersQuery = _context.Users.AsNoTracking().AsQueryable();
@@ -160,9 +195,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var users = await usersQuery
                 .OrderBy(u => u.UserName)
-                .Take(2000)
+                .Take(2001)
                 .Select(u => new { u.Id, u.UserName, u.Email, u.RiotId, u.DiscordId })
                 .ToListAsync();
+
+            // One row past each cap tells us the list was cut; trim back
+            // to the cap and say so instead of silently dropping people.
+            var truncated = seats.Count > 5000 || users.Count > 2000;
+            if (seats.Count > 5000) seats = seats.Take(5000).ToList();
+            if (users.Count > 2000) users = users.Take(2000).ToList();
 
             var mainAdminIds = (await _context.UserRoles
                 .Join(_context.Roles, ur => ur.RoleId, r => r.Id, (ur, r) => new { ur.UserId, r.Name })
@@ -178,6 +219,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 IsMainAdmin = isMainAdmin,
+                Truncated = truncated,
                 Players = users.Select(u => new PlayerDirectoryEntryDTO
                 {
                     UserId = u.Id,
@@ -196,6 +238,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                             // Derived from the team's captain, so a transfer
                             // shows correctly even if the stored role lags.
                             Role = x.CaptainUserId == u.Id ? "Captain" : "Player",
+                            TeamStatus = x.TeamStatus.ToString(),
                         }).ToList()
                         : new List<PlayerMembershipDTO>(),
                 }).ToList(),

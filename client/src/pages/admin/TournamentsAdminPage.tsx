@@ -153,6 +153,10 @@ export default function TournamentsAdminPage() {
   }, [])
 
   const openAdmins = (tournamentId: number) => {
+    // A half-typed email for one tournament must not ride over to the
+    // next tournament's panel.
+    setAdminEmail('')
+    setAdminsError('')
     if (adminsFor === tournamentId) {
       setAdminsFor(null)
       return
@@ -178,7 +182,9 @@ export default function TournamentsAdminPage() {
     }
   }
 
-  async function dropAdmin(tournamentId: number, userId: string) {
+  async function dropAdmin(tournamentId: number, userId: string, userName: string) {
+    if (!window.confirm(`Remove ${userName} as a tournament admin? They lose access to this tournament's admin pages and tickets right away.`))
+      return
     setAdminsError('')
     setBusy(true)
     try {
@@ -472,7 +478,7 @@ export default function TournamentsAdminPage() {
                 <BannerPicker
                   label={t.bannerUrl ? 'Replace banner' : 'Add banner'}
                   previewUrl={t.bannerUrl}
-                  disabled={busy}
+                  disabled={busy || t.status === 'Finished'}
                   onPick={(file) => run(() => uploadTournamentBanner(t.id, file), 'Banner saved.')}
                 />
                 <div className="flex flex-wrap gap-2">
@@ -484,10 +490,14 @@ export default function TournamentsAdminPage() {
                         variant="ghost"
                         disabled={busy}
                         onClick={() => {
+                          // Every status move on a live tournament is
+                          // confirmed: each one locks or unlocks play,
+                          // registration or results for real players.
                           if (
-                            s === 'Finished' &&
                             !window.confirm(
-                              `Mark ${t.name} as Finished? Results, veto, withdrawals and the banner lock. The server refuses while matches are still open.`,
+                              s === 'Finished'
+                                ? `Mark ${t.name} as Finished? Results, veto, withdrawals and the banner lock. The server refuses while matches are still open.`
+                                : `Move ${t.name} from ${t.status} to ${s}?`,
                             )
                           )
                             return
@@ -533,6 +543,7 @@ export default function TournamentsAdminPage() {
 
                 {editing?.id === t.id && (
                   <form
+                    key={t.id}
                     onSubmit={(e) => void onEdit(e)}
                     className="grid w-full gap-4 border-t border-line pt-4 sm:grid-cols-2"
                   >
@@ -666,7 +677,7 @@ export default function TournamentsAdminPage() {
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => void dropAdmin(t.id, a.userId)}
+                                onClick={() => void dropAdmin(t.id, a.userId, a.userName)}
                                 className="ml-auto text-xs font-semibold uppercase tracking-[0.08em] text-val-red"
                               >
                                 Remove

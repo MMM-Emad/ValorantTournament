@@ -66,6 +66,13 @@ export default function PlayersPage() {
         )}
       </div>
 
+      {data?.truncated && (
+        <p className="mt-6 border border-val-red/50 bg-val-red/10 px-4 py-3 text-sm text-val-red">
+          This directory hit its safety cap, so the list below is partial — some players or
+          team seats are not shown.
+        </p>
+      )}
+
       <div className="mt-8 flex flex-wrap gap-3">
         <input
           value={search}
@@ -168,6 +175,11 @@ export default function PlayersPage() {
                     <span className="text-val-white">{seat.teamName}</span> in{' '}
                     {seat.tournamentName}
                     {seat.role === 'Captain' ? ' (captain)' : ''}
+                    {seat.teamStatus && seat.teamStatus !== 'Registered' ? (
+                      <span className="ml-2">
+                        <Chip tone="muted">{seat.teamStatus}</Chip>
+                      </span>
+                    ) : null}
                   </li>
                 ))}
               </ul>

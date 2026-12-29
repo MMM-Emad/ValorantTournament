@@ -84,7 +84,7 @@ export default function AdminsPage() {
           label="Email"
           type="email"
           required
-          maxLength={50}
+          maxLength={256}
           placeholder="them@example.com"
           value={form.email}
           onChange={set('email')}

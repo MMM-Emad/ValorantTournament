@@ -98,6 +98,10 @@ failing backup job is discovered at restore time, which is too late.
 2. Restore:
 
    ```sql
+   USE master;
+   -- SINGLE_USER forcibly disconnects everyone (ROLLBACK IMMEDIATE rolls
+   -- back their open transactions): only run this in the maintenance
+   -- window, with the API stopped as above.
    ALTER DATABASE [ValorantTournamentDb] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
    RESTORE DATABASE [ValorantTournamentDb]
        FROM DISK = N'D:\Backups\Clutched\ValorantTournamentDb-20261224-040000.bak'
@@ -170,7 +174,8 @@ variables, `:` becomes `__` (e.g. `JWT__Key`, `Cors__AllowedOrigins__0`).
 | `JWT:Issuer` | Token issuer, validated on every request |
 | `JWT:Audience` | Token audience, validated on every request |
 | `JWT:DurationInMinutes` | Access-token lifetime; must be a positive number |
-| `Cors:AllowedOrigins` | Array of exact client origins (scheme + host, no trailing slash). Unset falls back to localhost:5173 — wrong in production. The first entry is also the base of guest support-ticket links emailed to guests |
+| `Cors:AllowedOrigins` | Array of exact client origins (scheme + host, no trailing slash). Unset falls back to localhost:5173 — wrong in production |
+| `Client:BaseUrl` | Public site origin (e.g. `https://clutched.example.com`), the base of guest support-ticket links emailed to guests. Optional: unset falls back to the first `Cors:AllowedOrigins` entry. If set it must be an absolute http(s) URL or startup refuses |
 | `ForwardedHeaders:ForwardLimit` | **Required outside Development** (startup refuses to guess). Proxy hops in front of the API: `1` for a single proxy (App Service alone, nginx, IIS), `2` for Cloudflare in front of App Service. Too high lets any caller forge `X-Forwarded-For` and bypass every per-IP limit; too low leaves a proxy address as the client IP. With `2`, also restrict the App Service origin to Cloudflare IPs (see deploy checklist) |
 | `Auth:CookieSameSite` | `None` (default, cross-site client/API) or `Lax`. Set `Lax` once client and API share one registrable domain — see the deploy checklist |
 | `BrevoSettings:ApiKey` | Brevo transactional email (OTP codes) |

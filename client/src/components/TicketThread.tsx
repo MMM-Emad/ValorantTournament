@@ -74,7 +74,7 @@ export default function TicketThread({
     <div>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-3xl">{ticket.title}</h2>
+          <h2 className="break-words text-3xl">{ticket.title}</h2>
           <p className="mt-1.5 text-[13px] text-val-muted">
             {ticket.category}
             {ticket.tournamentName ? ` · ${ticket.tournamentName}` : ''}
@@ -104,7 +104,7 @@ export default function TicketThread({
                   {message.fromAdmin ? 'Admin' : message.senderName} · {formatDate(message.sentAt)}
                 </p>
                 {message.body && (
-                  <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-val-white">
+                  <p className="mt-1.5 whitespace-pre-line break-words text-sm leading-relaxed text-val-white">
                     {message.body}
                   </p>
                 )}
