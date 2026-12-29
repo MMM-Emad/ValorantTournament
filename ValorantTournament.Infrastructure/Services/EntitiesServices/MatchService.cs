@@ -246,7 +246,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (match.Status is MatchStatus.Done or MatchStatus.Forfeit)
                 return new MatchResponseDTO { IsSuccess = false, Message = "This match already has a result. Revert it first." };
 
-            var lockMessage = await LockMessageAsync(match);
+            // An open match cannot have a played downstream match: the
+            // team only moves on once this series is decided, so the
+            // bracket-wide lock walk is skipped for AwaitingResult —
+            // it loaded all ~1,022 matches on every map entry.
+            var lockMessage = match.Status == MatchStatus.AwaitingResult
+                ? null
+                : await LockMessageAsync(match);
             if (lockMessage is not null)
                 return new MatchResponseDTO { IsSuccess = false, Message = lockMessage };
 
@@ -417,7 +423,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (match.Status is MatchStatus.Done or MatchStatus.Forfeit)
                 return new MatchResponseDTO { IsSuccess = false, Message = "This match already has a result. Revert it first." };
 
-            var lockMessage = await LockMessageAsync(match);
+            // An open match cannot have a played downstream match: the
+            // team only moves on once this series is decided, so the
+            // bracket-wide lock walk is skipped for AwaitingResult —
+            // it loaded all ~1,022 matches on every map entry.
+            var lockMessage = match.Status == MatchStatus.AwaitingResult
+                ? null
+                : await LockMessageAsync(match);
             if (lockMessage is not null)
                 return new MatchResponseDTO { IsSuccess = false, Message = lockMessage };
 
@@ -792,14 +804,39 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         {
             if (match.NextMatchId is null && match.LoserNextMatchId is null) return null;
 
-            var siblings = await _context.Matches
+            // Projection of ids/links/status, not every match with its
+            // maps: on a 300-team bracket this is 1,022 rows either way,
+            // but only the columns the walk reads.
+            var links = await _context.Matches
                 .AsNoTracking()
-                .Include(m => m.Maps)
                 .Where(m => m.TournamentId == match.TournamentId)
+                .Select(m => new
+                {
+                    m.Id,
+                    m.Status,
+                    m.TeamAId,
+                    m.TeamBId,
+                    m.WinnerTeamId,
+                    m.NextMatchId,
+                    m.LoserNextMatchId,
+                    HasEnteredMap = m.Maps.Any(map => map.ResultEnteredAt != null)
+                })
                 .ToListAsync();
 
-            var downstream = BracketResolver.DownstreamIds(siblings, match);
-            var later = siblings.Where(m => downstream.Contains(m.Id)).ToList();
+            var stubs = links.Select(l => new Match
+            {
+                Id = l.Id,
+                Status = l.Status,
+                TeamAId = l.TeamAId,
+                TeamBId = l.TeamBId,
+                WinnerTeamId = l.WinnerTeamId,
+                NextMatchId = l.NextMatchId,
+                LoserNextMatchId = l.LoserNextMatchId,
+            }).ToList();
+            var enteredById = links.ToDictionary(l => l.Id, l => l.HasEnteredMap);
+
+            var downstream = BracketResolver.DownstreamIds(stubs, match);
+            var later = stubs.Where(m => downstream.Contains(m.Id)).ToList();
 
             var withdrawn = await WithdrawnTeamIdsAsync(match.TournamentId);
             if (later.Any(m => m.Status == MatchStatus.Done
@@ -807,7 +844,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                                    && !BracketResolver.IsWithdrawalForfeit(m, withdrawn))))
                 return "A later match has already been played. Revert that result first.";
 
-            if (later.Any(m => m.Maps.Any(map => map.ResultEnteredAt != null)))
+            if (later.Any(m => enteredById[m.Id]))
                 return "A map result is already entered in a later match, but that series is not finished yet. Finish that series and revert it first.";
 
             return null;

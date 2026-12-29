@@ -163,10 +163,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         public static async Task ResolveAsync(AppDbContext context, int tournamentId, string? actorUserId = null)
         {
             // A team that withdrew counts as a loss, so its open matches go to the other side.
-            var withdrawn = await context.Teams
+            var withdrawn = (await context.Teams
                 .Where(t => t.TournamentId == tournamentId && t.Status == TeamStatus.Withdrawn)
                 .Select(t => t.Id)
-                .ToListAsync();
+                .ToListAsync()).ToHashSet();
 
             // Everything is loaded once and resolved in memory, with a single
             // save at the end. This used to reload every match and save once
@@ -180,27 +180,50 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .ThenBy(m => m.PositionInRound)
                 .ToListAsync();
             var byId = matches.ToDictionary(m => m.Id);
-            var matchIds = matches.Select(m => m.Id).ToList();
+
+            // Feeders indexed once: who feeds each match. Scanning every
+            // match for feeders inside the resolve loop made a 300-team
+            // bracket O(N^3) — a pass per change, a full scan per match
+            // per pass.
+            var feedersByMatchId = new Dictionary<int, List<Match>>();
+            foreach (var match in matches)
+            {
+                if (match.NextMatchId is not null)
+                {
+                    if (!feedersByMatchId.TryGetValue(match.NextMatchId.Value, out var next))
+                        feedersByMatchId[match.NextMatchId.Value] = next = new List<Match>();
+                    next.Add(match);
+                }
+                if (match.LoserNextMatchId is not null)
+                {
+                    if (!feedersByMatchId.TryGetValue(match.LoserNextMatchId.Value, out var loser))
+                        feedersByMatchId[match.LoserNextMatchId.Value] = loser = new List<Match>();
+                    loser.Add(match);
+                }
+            }
 
             // The vetoes and entered maps the resolver may have to cancel or
             // clear, batched up front instead of queried per ended match.
-            var openVetoes = await context.VetoSessions
-                .Where(v => matchIds.Contains(v.MatchId) && v.State == VetoState.InProgress)
-                .ToListAsync();
-            var enteredMaps = await context.MatchMaps
-                .Where(m => matchIds.Contains(m.MatchId) && m.TeamAScore != null)
-                .ToListAsync();
+            // Joined on the tournament instead of a 1,022-id Contains.
+            var openVetoByMatchId = (await context.VetoSessions
+                .Where(v => v.Match.TournamentId == tournamentId && v.State == VetoState.InProgress)
+                .ToListAsync()).ToDictionary(v => v.MatchId);
+            var enteredMapsByMatchId = (await context.MatchMaps
+                .Where(m => m.Match.TournamentId == tournamentId && m.TeamAScore != null)
+                .ToListAsync())
+                .GroupBy(m => m.MatchId)
+                .ToDictionary(g => g.Key, g => g.ToList());
 
             void CancelOpenVeto(int matchId)
             {
-                var open = openVetoes.FirstOrDefault(v => v.MatchId == matchId);
-                if (open is not null)
+                if (openVetoByMatchId.TryGetValue(matchId, out var open))
                     open.State = VetoState.Cancelled;
             }
 
             void ClearEnteredMaps(int matchId)
             {
-                foreach (var playedMap in enteredMaps.Where(m => m.MatchId == matchId))
+                if (!enteredMapsByMatchId.TryGetValue(matchId, out var maps)) return;
+                foreach (var playedMap in maps)
                 {
                     playedMap.TeamAScore = null;
                     playedMap.TeamBScore = null;
@@ -260,67 +283,69 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         "Nothing was saved; reload the bracket and check that match first.");
             }
 
-            // One change per pass, so a big draw needs a pass per match: a flat cap of 60 stopped a
-            // 128-slot bracket four matches short, and the draw still returned success. The cap is
-            // sized to the bracket now, and it is only there so a bug cannot spin forever.
-            var maxPasses = matches.Count * 3 + 20;
+            // Full passes applying every change that is ready, in the
+            // same priority the one-change-per-pass loop used (withdrawal
+            // forfeits, then playable, then byes), until a pass changes
+            // nothing. Matches are ordered round by round, so a bye chain
+            // mostly settles in one pass; the cap is only there so a bug
+            // cannot spin forever. Final state is the same fixed point
+            // the old loop reached — every rule below only fires on the
+            // same conditions, just without restarting the scan per change.
+            var maxPasses = matches.Count + 20;
 
-            bool changed = true;
-            int guard = 0;
+            bool IsFinished(Match m) =>
+                m.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit;
 
-            while (changed && guard++ < maxPasses)
+            for (int pass = 0; pass < maxPasses; pass++)
             {
-                changed = false;
+                bool changed = false;
 
-                var finished = matches
-                    .Where(m => m.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit)
-                    .Select(m => m.Id)
-                    .ToHashSet();
-
-                var abandoned = withdrawn.Count == 0
-                    ? null
-                    : matches.FirstOrDefault(m =>
-                        (m.Status is MatchStatus.Scheduled or MatchStatus.AwaitingResult) &&
-                        m.TeamAId is not null && m.TeamBId is not null &&
-                        (withdrawn.Contains(m.TeamAId.Value) || withdrawn.Contains(m.TeamBId.Value)));
-
-                if (abandoned is not null)
+                // A team that withdrew counts as a loss, so its open
+                // matches go to the other side.
+                if (withdrawn.Count > 0)
                 {
-                    bool teamAWithdrawn = withdrawn.Contains(abandoned.TeamAId!.Value);
-                    bool teamBWithdrawn = withdrawn.Contains(abandoned.TeamBId!.Value);
-
-                    if (teamAWithdrawn && teamBWithdrawn)
+                    foreach (var abandoned in matches)
                     {
-                        // Nobody is left to advance. The match finishes with no winner, and
-                        // the next match treats this side as empty, like a bye that never was.
-                        abandoned.Status = MatchStatus.Forfeit;
-                        abandoned.WinnerTeamId = null;
-                        CancelOpenVeto(abandoned.Id);
-                        abandoned.ConfirmedAt = DateTime.UtcNow;
-                        ClearEnteredMaps(abandoned.Id);
-                    }
-                    else
-                    {
-                        var survivorId = teamAWithdrawn
-                            ? abandoned.TeamBId!.Value
-                            : abandoned.TeamAId!.Value;
+                        if (abandoned.Status is not (MatchStatus.Scheduled or MatchStatus.AwaitingResult))
+                            continue;
+                        if (abandoned.TeamAId is null || abandoned.TeamBId is null) continue;
 
-                        Forfeit(abandoned, survivorId);
-                    }
+                        bool teamAWithdrawn = withdrawn.Contains(abandoned.TeamAId.Value);
+                        bool teamBWithdrawn = withdrawn.Contains(abandoned.TeamBId.Value);
+                        if (!teamAWithdrawn && !teamBWithdrawn) continue;
 
-                    changed = true;
-                    continue;
+                        if (teamAWithdrawn && teamBWithdrawn)
+                        {
+                            // Nobody is left to advance. The match finishes with no winner, and
+                            // the next match treats this side as empty, like a bye that never was.
+                            abandoned.Status = MatchStatus.Forfeit;
+                            abandoned.WinnerTeamId = null;
+                            CancelOpenVeto(abandoned.Id);
+                            abandoned.ConfirmedAt = DateTime.UtcNow;
+                            ClearEnteredMaps(abandoned.Id);
+                        }
+                        else
+                        {
+                            var survivorId = teamAWithdrawn
+                                ? abandoned.TeamBId.Value
+                                : abandoned.TeamAId.Value;
+
+                            Forfeit(abandoned, survivorId);
+                        }
+
+                        changed = true;
+                    }
                 }
 
                 // A match with both teams is ready to be played, whoever put them there.
-                var playableNow = matches.FirstOrDefault(m =>
-                    m.Status == MatchStatus.Scheduled && m.TeamAId is not null && m.TeamBId is not null);
-
-                if (playableNow is not null)
+                foreach (var match in matches)
                 {
-                    playableNow.Status = MatchStatus.AwaitingResult;
-                    changed = true;
-                    continue;
+                    if (match.Status == MatchStatus.Scheduled
+                        && match.TeamAId is not null && match.TeamBId is not null)
+                    {
+                        match.Status = MatchStatus.AwaitingResult;
+                        changed = true;
+                    }
                 }
 
                 foreach (var match in matches)
@@ -328,15 +353,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     if (match.Status != MatchStatus.Scheduled) continue;
                     if (match.TeamAId is not null && match.TeamBId is not null) continue;
 
-                    var feeders = matches
-                        .Where(m => m.NextMatchId == match.Id || m.LoserNextMatchId == match.Id)
-                        .ToList();
+                    feedersByMatchId.TryGetValue(match.Id, out var feeders);
 
                     bool ready;
                     if (match.TeamAId is null && match.TeamBId is null)
-                        ready = feeders.Count > 0 && feeders.All(f => finished.Contains(f.Id));
+                        ready = feeders is { Count: > 0 } && feeders.All(IsFinished);
                     else
-                        ready = feeders.All(f => finished.Contains(f.Id));
+                        ready = feeders is null || feeders.All(IsFinished);
 
                     if (!ready) continue;
 
@@ -358,9 +381,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         throw new ConflictException(
                             "A bye winner could not be placed in the next match — it is full or already over. " +
                             "Nothing was saved; reload the bracket and check that match first.");
-
-                    break;
                 }
+
+                if (!changed) break;
             }
 
             await context.SaveChangesAsync();
@@ -368,12 +391,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public static async Task<bool> AllMatchesFinishedAsync(AppDbContext context, int tournamentId)
         {
-            var statuses = await context.Matches
-                .Where(m => m.TournamentId == tournamentId)
-                .Select(m => m.Status)
-                .ToListAsync();
+            // Existence checks, not every status: this runs after each
+            // result on a bracket that can hold 1,022 matches, and the
+            // unfinished check short-circuits on the first open match.
+            bool anyUnfinished = await context.Matches.AnyAsync(m =>
+                m.TournamentId == tournamentId &&
+                m.Status != MatchStatus.Done &&
+                m.Status != MatchStatus.Bye &&
+                m.Status != MatchStatus.Forfeit);
+            if (anyUnfinished) return false;
 
-            return statuses.Count > 0 && statuses.All(s => s is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit);
+            return await context.Matches.AnyAsync(m => m.TournamentId == tournamentId);
         }
 
     }

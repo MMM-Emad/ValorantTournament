@@ -182,6 +182,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 };
 
             var existingRounds = await _context.Rounds
+                .AsNoTracking()
                 .Where(r => r.TournamentId == tournamentId)
                 .ToListAsync();
 
@@ -205,11 +206,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 // with it. A finished match was the only thing checked, which let a redraw
                 // silently wipe an entered map result in an unfinished series, a completed
                 // veto, the match chat with its result screenshots, and the result history.
-                var matchIds = await _context.Matches
-                    .Where(m => m.TournamentId == tournamentId)
-                    .Select(m => m.Id)
-                    .ToListAsync();
-
                 var atRisk = new List<string>();
 
                 if (await _context.Matches.AnyAsync(m =>
@@ -218,17 +214,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     atRisk.Add("played matches");
 
                 if (await _context.MatchMaps.AnyAsync(m =>
-                        matchIds.Contains(m.MatchId) && m.ResultEnteredAt != null))
+                        m.Match.TournamentId == tournamentId && m.ResultEnteredAt != null))
                     atRisk.Add("entered map results");
 
-                if (await _context.VetoSessions.AnyAsync(s => matchIds.Contains(s.MatchId)))
+                if (await _context.VetoSessions.AnyAsync(s => s.Match.TournamentId == tournamentId))
                     atRisk.Add("map vetoes");
 
                 if (await _context.MatchRooms.AnyAsync(r =>
-                        matchIds.Contains(r.MatchId) && r.Messages.Any()))
+                        r.Match.TournamentId == tournamentId && r.Messages.Any()))
                     atRisk.Add("match chat");
 
-                if (await _context.MatchResultLogs.AnyAsync(l => matchIds.Contains(l.MatchId)))
+                if (await _context.MatchResultLogs.AnyAsync(l => l.Match.TournamentId == tournamentId))
                     atRisk.Add("result history");
 
                 if (atRisk.Count > 0)
@@ -244,28 +240,41 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     };
                 }
 
-                // Matches point at their rounds with a Restrict FK, and at each other, so the
-                // links are cleared first, then the matches, then the rounds.
-                var existingMatches = await _context.Matches
-                    .Include(m => m.Round)
-                    .Where(m => m.TournamentId == tournamentId)
+                // Carried match times by side + round + position, projected
+                // instead of loading every old match tracked.
+                var timedMatches = await _context.Matches
+                    .AsNoTracking()
+                    .Where(m => m.TournamentId == tournamentId && m.ScheduledAt != null)
+                    .Select(m => new
+                    {
+                        m.Round!.IsLowerBracket,
+                        m.Round.RoundNumber,
+                        m.PositionInRound,
+                        m.ScheduledAt
+                    })
                     .ToListAsync();
 
-                foreach (var old in existingMatches.Where(m => m.ScheduledAt is not null && m.Round is not null))
-                    carriedMatchTimes[(old.Round!.IsLowerBracket, old.Round.RoundNumber, old.PositionInRound)] =
+                foreach (var old in timedMatches)
+                    carriedMatchTimes[(old.IsLowerBracket, old.RoundNumber, old.PositionInRound)] =
                         old.ScheduledAt;
 
-                foreach (var match in existingMatches)
-                {
-                    match.NextMatchId = null;
-                    match.LoserNextMatchId = null;
-                }
-
-                await _context.SaveChangesAsync();
-
-                _context.Matches.RemoveRange(existingMatches);
-                _context.Rounds.RemoveRange(existingRounds);
-                await _context.SaveChangesAsync();
+                // Matches point at their rounds with a Restrict FK, and at
+                // each other, so the links are cleared first, then the
+                // matches (dependents cascade), then the rounds — three
+                // set-based statements instead of tracking ~1,022 matches
+                // through two saves. Still inside the serializable
+                // transaction, so a failure leaves the old bracket intact.
+                await _context.Matches
+                    .Where(m => m.TournamentId == tournamentId)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(m => m.NextMatchId, (int?)null)
+                        .SetProperty(m => m.LoserNextMatchId, (int?)null));
+                await _context.Matches
+                    .Where(m => m.TournamentId == tournamentId)
+                    .ExecuteDeleteAsync();
+                await _context.Rounds
+                    .Where(r => r.TournamentId == tournamentId)
+                    .ExecuteDeleteAsync();
             }
 
             DateTime? CarriedRound(bool lower, int number) =>
@@ -303,9 +312,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     ScheduledAt = CarriedRound(false, number)
                 };
 
-                _context.Rounds.Add(round);
-                await _context.SaveChangesAsync();
-
                 var roundMatches = new List<Match>();
                 int matchCount = teamsLeft / 2;
                 for (int position = 1; position <= matchCount; position++)
@@ -313,16 +319,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     var match = new Match
                     {
                         TournamentId = tournamentId,
-                        RoundId = round.Id,
                         PositionInRound = position,
                         BestOf = round.BestOf,
                         Status = MatchStatus.Scheduled,
                         ScheduledAt = CarriedMatch(false, number, position)
                     };
-                    _context.Matches.Add(match);
+                    round.Matches.Add(match);
                     roundMatches.Add(match);
                 }
-                await _context.SaveChangesAsync();
+                _context.Rounds.Add(round);
 
                 upperRounds.Add((round, roundMatches));
                 teamsLeft /= 2;
@@ -343,25 +348,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     BestOf = 1,
                     ScheduledAt = CarriedRound(true, lowerNumber)
                 };
-                _context.Rounds.Add(firstRound);
-                await _context.SaveChangesAsync();
-
                 var firstMatches = new List<Match>();
                 for (int position = 1; position <= previousCount; position++)
                 {
                     var match = new Match
                     {
                         TournamentId = tournamentId,
-                        RoundId = firstRound.Id,
                         PositionInRound = position,
                         BestOf = 1,
                         Status = MatchStatus.Scheduled,
                         ScheduledAt = CarriedMatch(true, lowerNumber, position)
                     };
-                    _context.Matches.Add(match);
+                    firstRound.Matches.Add(match);
                     firstMatches.Add(match);
                 }
-                await _context.SaveChangesAsync();
+                _context.Rounds.Add(firstRound);
                 lowerRounds.Add((firstRound, firstMatches, false));
                 lowerFedFromUpperRound.Add(0);
 
@@ -383,25 +384,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         BestOf = isLowerFinal ? 3 : 1,
                         ScheduledAt = CarriedRound(true, lowerNumber)
                     };
-                    _context.Rounds.Add(round);
-                    await _context.SaveChangesAsync();
-
                     var roundMatches = new List<Match>();
                     for (int position = 1; position <= count; position++)
                     {
                         var match = new Match
                         {
                             TournamentId = tournamentId,
-                            RoundId = round.Id,
                             PositionInRound = position,
                             BestOf = round.BestOf,
                             Status = MatchStatus.Scheduled,
                             ScheduledAt = CarriedMatch(true, lowerNumber, position)
                         };
-                        _context.Matches.Add(match);
+                        round.Matches.Add(match);
                         roundMatches.Add(match);
                     }
-                    await _context.SaveChangesAsync();
+                    _context.Rounds.Add(round);
                     lowerRounds.Add((round, roundMatches, mixed));
                     lowerFedFromUpperRound.Add(mixed ? upperRoundNumber : 0);
 
@@ -427,21 +424,24 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     BestOf = 5,
                     ScheduledAt = CarriedRound(false, upperRoundCount + 1)
                 };
-                _context.Rounds.Add(finalRound);
-                await _context.SaveChangesAsync();
-
                 grandFinal = new Match
                 {
                     TournamentId = tournamentId,
-                    RoundId = finalRound.Id,
                     PositionInRound = 1,
                     BestOf = 5,
                     Status = MatchStatus.Scheduled,
                     ScheduledAt = CarriedMatch(false, upperRoundCount + 1, 1)
                 };
-                _context.Matches.Add(grandFinal);
-                await _context.SaveChangesAsync();
+                finalRound.Matches.Add(grandFinal);
+                _context.Rounds.Add(finalRound);
             }
+
+            // One graph insert for every round and match (EF orders the
+            // inserts and fixes up RoundId), instead of two saves per
+            // round — 55 saves / ~90-175 round trips inside the
+            // serializable transaction on a 300-team draw. Ids exist
+            // after this, so seeding and wiring below are unchanged.
+            await _context.SaveChangesAsync();
 
             // ---- seed the first upper round ----
             var firstUpper = upperRounds[0].Matches;
