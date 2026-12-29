@@ -1,5 +1,4 @@
-﻿    using System.Data;
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using ValorantTournament.Infrastructure.Services;
 using ValorantTournament.Domain.Enums;
@@ -56,13 +55,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (invalid is not null)
                 return new MapResponseDTO { Message = invalid };
 
-            // Serializable: the active count and the insert are one step.
-            // Two admins adding maps at once used to both read six active
-            // and both activate, leaving eight in the pool and every new
-            // veto refusing to start. A deadlock here answers 409 through
-            // the middleware and the admin simply retries.
-            await using var transaction = await _context.Database
-                .BeginTransactionAsync(IsolationLevel.Serializable);
+            // Exclusive map-pool lock: the active count and the insert
+            // are one step, and no veto can start mid-check. Two admins
+            // adding maps at once used to both read six active and both
+            // activate, leaving eight in the pool and every new veto
+            // refusing to start. Serializable did this too but
+            // deadlocked unrelated veto starts against each other.
+            await using var poolLock = await MapPoolLockScope.BeginAsync(_context, exclusive: true);
+            if (!poolLock.Acquired)
+                return new MapResponseDTO { Message = "Vetoes are starting right now. Try again in a moment." };
 
             if (await _context.Maps.AnyAsync(m => m.Name == name))
                 return new MapResponseDTO { Message = "A map with this name already exists!" };
@@ -84,7 +85,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             _context.Maps.Add(map);
             await _context.SaveChangesAsync();
-            await transaction.CommitAsync();
+            await poolLock.CommitAsync();
 
             return new MapResponseDTO
             {
@@ -128,12 +129,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public async Task<MapResponseDTO> SetStatusAsync(int id, UpdateMapStatusDTO updateMapStatusDTO)
         {
-            // Serializable for the same reason as CreateAsync, and so the
-            // in-progress check below cannot race a veto starting: veto
-            // start runs serializable too, so one of the two waits (or
-            // deadlocks into a 409 retry) instead of both slipping past.
-            await using var transaction = await _context.Database
-                .BeginTransactionAsync(IsolationLevel.Serializable);
+            // Exclusive map-pool lock for the same reason as
+            // CreateAsync, and so the in-progress check below cannot
+            // race a veto starting: starts hold the lock Shared, so
+            // this waits for them to land instead of both slipping past.
+            await using var poolLock = await MapPoolLockScope.BeginAsync(_context, exclusive: true);
+            if (!poolLock.Acquired)
+                return new MapResponseDTO { Message = "Vetoes are starting right now. Try again in a moment." };
 
             var map = await _context.Maps.FirstOrDefaultAsync(m => m.Id == id);
 
@@ -169,13 +171,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             map.IsActive = updateMapStatusDTO.IsActive;
             await _context.SaveChangesAsync();
-            await transaction.CommitAsync();
+            await poolLock.CommitAsync();
 
             return new MapResponseDTO { IsSuccess = true, Message = "Map status updated successfully", Map = ToDTO(map) };
         }
 
+        // Only sessions on open matches freeze the pool. An InProgress
+        // session orphaned on a forfeited/done match (started around
+        // the forfeit) can never be acted in; counting it froze pool
+        // edits site-wide until manual SQL. Reset cleans those up.
         private Task<bool> VetoInProgressAsync() =>
-            _context.VetoSessions.AnyAsync(s => s.State == VetoState.InProgress);
+            _context.VetoSessions.AnyAsync(s =>
+                s.State == VetoState.InProgress
+                && (s.Match.Status == MatchStatus.Scheduled
+                    || s.Match.Status == MatchStatus.AwaitingResult));
 
         private static string? Validate(string name, string imageUrl)
         {

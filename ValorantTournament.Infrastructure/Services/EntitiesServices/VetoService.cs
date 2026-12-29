@@ -5,6 +5,7 @@ using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Domain.Enums;
 using ValorantTournament.Infrastructure.Persistence;
+using ValorantTournament.Infrastructure.Services;
 
 namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 {
@@ -117,13 +118,67 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (match.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit)
                 return new VetoResponseDTO { IsSuccess = false, Message = "This match is already over." };
 
-            // Serializable from here: counting the active pool and creating
-            // the session must not race an admin toggling a map (MapService
-            // runs serializable and refuses pool changes while a veto is
-            // in progress). One side waits, or deadlocks into a 409 retry,
-            // instead of a veto starting on a pool that changes under it.
-            await using var transaction = await _context.Database
-                .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            // Shared map-pool lock from here (see MapPoolLockScope):
+            // counting the active pool and creating the session must not
+            // race an admin toggling a map, but starts for different
+            // matches must run in parallel. Serializable deadlocked
+            // them against each other on the missing VetoSessions row.
+            await using var poolLock = await MapPoolLockScope.BeginAsync(_context, exclusive: false);
+            if (!poolLock.Acquired)
+                return new VetoResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "The map pool is being changed right now. Try again in a moment."
+                };
+
+            // Re-read the match inside the lock. The checks above ran on
+            // a copy loaded before it, and a forfeit/withdraw landing in
+            // between used to leave an InProgress session on a finished
+            // match: Act and Reset both refuse a forfeit, so nobody
+            // could finish or clear it and the pool froze site-wide.
+            var fresh = await _context.Matches
+                .AsNoTracking()
+                .Where(m => m.Id == matchId)
+                .Select(m => new
+                {
+                    m.Status,
+                    m.TeamAId,
+                    m.TeamBId,
+                    m.BestOf,
+                    TournamentStatus = m.Tournament.Status,
+                    m.Tournament.BracketPublishedAt
+                })
+                .FirstOrDefaultAsync();
+
+            if (fresh is null)
+                return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
+
+            if (fresh.BracketPublishedAt is null)
+                return new VetoResponseDTO { IsSuccess = false, Message = "Publish the bracket before starting the veto." };
+
+            if (fresh.TournamentStatus == TournamentStatus.Finished)
+                return new VetoResponseDTO { IsSuccess = false, Message = "This tournament is finished." };
+
+            if (fresh.TeamAId is null || fresh.TeamBId is null)
+                return new VetoResponseDTO { IsSuccess = false, Message = "Both teams must be known before the veto can start." };
+
+            if (fresh.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit)
+                return new VetoResponseDTO { IsSuccess = false, Message = "This match is already over." };
+
+            // The teams may also have changed since the permission check
+            // above; the caller must still captain one of them.
+            if (!isAdmin
+                && !await IsCaptainOfAsync(fresh.TeamAId.Value, userId)
+                && !await IsCaptainOfAsync(fresh.TeamBId.Value, userId))
+                return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can start the veto." };
+
+            match.Status = fresh.Status;
+            match.TeamAId = fresh.TeamAId;
+            match.TeamBId = fresh.TeamBId;
+            match.BestOf = fresh.BestOf;
+            // Detach so the saves below never write the match row back
+            // (the fresh values are for checks and the DTO only).
+            _context.Entry(match).State = EntityState.Detached;
 
             var existing = await _context.VetoSessions
                 .Include(s => s.Steps)
@@ -141,12 +196,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (existing is not null && !existingIsStale
                 && existing.State is VetoState.InProgress or VetoState.Completed)
-                return new VetoResponseDTO
-                {
-                    IsSuccess = true,
-                    Message = "The veto is already running.",
-                    Veto = await BuildDTOAsync(existing, match)
-                };
+            {
+                int runningId = existing.Id;
+                await poolLock.CommitAsync();
+                return await StartedResponseAsync(runningId, match, "The veto is already running.");
+            }
 
             var activeMaps = await _context.Maps
                 .AsNoTracking()
@@ -209,27 +263,38 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 // Both captains started at once; the other session is the
                 // veto. Hand it back instead of a misleading conflict.
                 _context.ChangeTracker.Clear();
-                var winner = await _context.VetoSessions
+                var winnerId = await _context.VetoSessions
                     .AsNoTracking()
-                    .Include(s => s.Steps)
-                    .FirstOrDefaultAsync(s => s.MatchId == matchId);
-                if (winner is not null)
-                    return new VetoResponseDTO
-                    {
-                        IsSuccess = true,
-                        Message = "The veto is already running.",
-                        Veto = await BuildDTOAsync(winner, match)
-                    };
+                    .Where(s => s.MatchId == matchId)
+                    .Select(s => (int?)s.Id)
+                    .FirstOrDefaultAsync();
+                if (winnerId is not null)
+                {
+                    await poolLock.CommitAsync();
+                    return await StartedResponseAsync(winnerId.Value, match, "The veto is already running.");
+                }
                 throw;
             }
 
-            var created = await _context.VetoSessions
-                .Include(s => s.Steps)
-                .FirstAsync(s => s.Id == session.Id);
+            int createdId = session.Id;
+            // Build the DTO after commit: its four queries used to hold
+            // the transaction (and every lock it carried) open.
+            await poolLock.CommitAsync();
+            return await StartedResponseAsync(createdId, match, "The veto has started.");
+        }
 
-            var started = new VetoResponseDTO { IsSuccess = true, Message = "The veto has started.", Veto = await BuildDTOAsync(created, match) };
-            await transaction.CommitAsync();
-            return started;
+        private async Task<VetoResponseDTO> StartedResponseAsync(int sessionId, Match match, string message)
+        {
+            var session = await _context.VetoSessions
+                .AsNoTracking()
+                .Include(s => s.Steps)
+                .FirstAsync(s => s.Id == sessionId);
+            return new VetoResponseDTO
+            {
+                IsSuccess = true,
+                Message = message,
+                Veto = await BuildDTOAsync(session, match)
+            };
         }
 
         public async Task<VetoResponseDTO> ActAsync(int matchId, int stepNumber, VetoActionDTO vetoActionDTO, string userId, bool isAdmin)
@@ -460,12 +525,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (match is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
 
-            if (match.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit)
-                return new VetoResponseDTO { IsSuccess = false, Message = "This match is already over." };
-
             var session = await _context.VetoSessions
                 .Include(s => s.Steps)
                 .FirstOrDefaultAsync(s => s.MatchId == matchId);
+
+            // An InProgress session on an over match is an orphan (the
+            // match was forfeited/withdrawn around its start): Act
+            // refuses it, and refusing reset too left it freezing the
+            // map pool until someone edited SQL by hand. Cleaning that
+            // up is exactly the admin's job here. A completed veto on
+            // an over match is history and stays.
+            bool orphaned = session is not null
+                && session.State == VetoState.InProgress
+                && match.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit;
+
+            if (match.Status is MatchStatus.Done or MatchStatus.Bye or MatchStatus.Forfeit && !orphaned)
+                return new VetoResponseDTO { IsSuccess = false, Message = "This match is already over." };
 
             if (session is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "The veto has not started yet." };

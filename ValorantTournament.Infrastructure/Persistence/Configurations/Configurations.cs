@@ -238,6 +238,10 @@ namespace ValorantTournament.Infrastructure.Persistence
             // One veto per match.
             b.HasIndex(x => x.MatchId).IsUnique();
 
+            // MapService asks "any veto in progress?" on every pool
+            // edit; without this it scans the whole sessions table.
+            b.HasIndex(x => x.State);
+
             b.HasOne(x => x.Match)
              .WithOne(m => m.Veto)
              .HasForeignKey<VetoSession>(x => x.MatchId)

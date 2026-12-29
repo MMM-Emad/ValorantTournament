@@ -968,6 +968,8 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasIndex("MatchId")
                         .IsUnique();
 
+                    b.HasIndex("State");
+
                     b.ToTable("VetoSessions");
                 });
 
