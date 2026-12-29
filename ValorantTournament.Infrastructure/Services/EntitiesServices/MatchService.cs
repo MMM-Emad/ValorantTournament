@@ -78,9 +78,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var teamRows = await _context.Teams
                 .AsNoTracking()
                 .Where(t => t.TournamentId == tournamentId)
-                .Select(t => new { t.Id, t.Name, t.Status })
+                .Select(t => new { t.Id, t.Name, t.Status, t.CaptainUserId })
                 .ToListAsync();
             var teamNames = teamRows.ToDictionary(t => t.Id, t => t.Name);
+            var captainUserIds = teamRows.ToDictionary(t => t.Id, t => t.CaptainUserId);
             var withdrawnTeamIds = teamRows
                 .Where(t => t.Status == TeamStatus.Withdrawn)
                 .Select(t => t.Id)
@@ -100,7 +101,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Matches loaded.",
-                Matches = matches.Select(m => MatchMapper.ToDTO(m, teamNames, scores, locked, withdrawnTeamIds)).ToList()
+                Matches = matches.Select(m => MatchMapper.ToDTO(m, teamNames, scores, locked, withdrawnTeamIds, captainUserIds)).ToList()
             };
         }
 
@@ -141,10 +142,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Select(id => id!.Value)
                 .Distinct()
                 .ToList();
-            var teamNames = await _context.Teams
+            var teamRows = await _context.Teams
                 .AsNoTracking()
                 .Where(t => nameIds.Contains(t.Id))
-                .ToDictionaryAsync(t => t.Id, t => t.Name);
+                .Select(t => new { t.Id, t.Name, t.CaptainUserId })
+                .ToListAsync();
+            var teamNames = teamRows.ToDictionary(t => t.Id, t => t.Name);
+            var captainUserIds = teamRows.ToDictionary(t => t.Id, t => t.CaptainUserId);
 
             var logs = await _context.MatchResultLogs
                 .AsNoTracking()
@@ -198,7 +202,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 IsSuccess = true,
                 Message = "Match loaded.",
                 Match = MatchMapper.ToDTO(match, teamNames, MatchMapper.LatestScores(logs),
-                    locked, withdrawnTeamIds)
+                    locked, withdrawnTeamIds, captainUserIds)
             };
         }
 

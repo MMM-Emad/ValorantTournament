@@ -75,7 +75,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     match.Round = round;
             }
 
-            var (teamNames, withdrawnTeamIds) = await TeamNamesAndWithdrawnAsync(tournamentId);
+            var (teamNames, withdrawnTeamIds, captainUserIds) = await TeamNamesAndWithdrawnAsync(tournamentId);
 
             var logs = await LatestScoreRowsAsync(tournamentId);
 
@@ -84,7 +84,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 IsSuccess = true,
                 Message = rounds.Count == 0 ? "Bracket has not been generated yet." : "Bracket loaded.",
                 Bracket = BuildDTO(tournament, rounds, matches, teamNames, MatchMapper.LatestScores(logs),
-                    withdrawnTeamIds)
+                    withdrawnTeamIds, captainUserIds)
             };
         }
 
@@ -564,7 +564,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     match.Round = round;
             }
 
-            var (teamNames, withdrawnTeamIds) = await TeamNamesAndWithdrawnAsync(tournamentId);
+            var (teamNames, withdrawnTeamIds, captainUserIds) = await TeamNamesAndWithdrawnAsync(tournamentId);
 
             var logs = await LatestScoreRowsAsync(tournamentId);
 
@@ -573,7 +573,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 IsSuccess = true,
                 Message = "Bracket generated.",
                 Bracket = BuildDTO(tournament, allRounds, allMatches, teamNames, MatchMapper.LatestScores(logs),
-                    withdrawnTeamIds)
+                    withdrawnTeamIds, captainUserIds)
             };
         }
 
@@ -790,16 +790,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         // Team names and the withdrawn set in one small projection
         // instead of two queries.
-        private async Task<(Dictionary<int, string> Names, HashSet<int> Withdrawn)>
+        private async Task<(Dictionary<int, string> Names, HashSet<int> Withdrawn,
+            Dictionary<int, string> CaptainUserIds)>
             TeamNamesAndWithdrawnAsync(int tournamentId)
         {
             var rows = await _context.Teams
                 .AsNoTracking()
                 .Where(t => t.TournamentId == tournamentId)
-                .Select(t => new { t.Id, t.Name, t.Status })
+                .Select(t => new { t.Id, t.Name, t.Status, t.CaptainUserId })
                 .ToListAsync();
             return (rows.ToDictionary(t => t.Id, t => t.Name),
-                rows.Where(t => t.Status == TeamStatus.Withdrawn).Select(t => t.Id).ToHashSet());
+                rows.Where(t => t.Status == TeamStatus.Withdrawn).Select(t => t.Id).ToHashSet(),
+                rows.ToDictionary(t => t.Id, t => t.CaptainUserId));
         }
 
         private async Task<List<(int MatchId, int TeamAScore, int TeamBScore, DateTime CreatedAt, int Id)>>
@@ -819,7 +821,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             List<Match> matches,
             Dictionary<int, string> teamNames,
             Dictionary<int, (int TeamAScore, int TeamBScore)> scores,
-            IReadOnlySet<int> withdrawnTeamIds)
+            IReadOnlySet<int> withdrawnTeamIds,
+            Dictionary<int, string> captainUserIds)
         {
             var locked = MatchMapper.LockedMatches(matches, withdrawnTeamIds);
 
@@ -834,7 +837,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 Matches = matches
                     .Where(m => m.RoundId == r.Id)
                     .OrderBy(m => m.PositionInRound)
-                    .Select(m => MatchMapper.ToDTO(m, teamNames, scores, locked, withdrawnTeamIds))
+                    .Select(m => MatchMapper.ToDTO(m, teamNames, scores, locked, withdrawnTeamIds, captainUserIds))
                     .ToList()
             }).ToList();
 

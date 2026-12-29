@@ -4,7 +4,6 @@ import { Button, Chip, Panel, SectionTitle, Skeleton, SkeletonRegion } from '../
 import { getMatch } from '../api/matches'
 import { isNotFound } from '../api/http'
 import { errorMessage } from '../lib/api'
-import { listTeams } from '../api/teams'
 import { actVeto, getVeto, resetVeto, startVeto } from '../api/veto'
 import MatchLock from '../components/MatchLock'
 import { connectMatchRoom } from '../lib/matchChat'
@@ -12,7 +11,7 @@ import type { MatchRoomStatus } from '../lib/matchChat'
 import { useSession } from '../lib/session'
 import { toast } from '../lib/toast'
 import { useAdminScope } from '../lib/adminScope'
-import type { Match, Team, Veto } from '../types'
+import type { Match, Veto } from '../types'
 
 export default function VetoPage() {
   const { id } = useParams()
@@ -23,7 +22,6 @@ export default function VetoPage() {
 
   const [match, setMatch] = useState<Match | null>(null)
   const [veto, setVeto] = useState<Veto | null>(null)
-  const [myTeamId, setMyTeamId] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [loadError, setLoadError] = useState('')
@@ -31,9 +29,6 @@ export default function VetoPage() {
   const [reconnectNonce, setReconnectNonce] = useState(0)
   const [vetoForbidden, setVetoForbidden] = useState(false)
   const loadSeq = useRef(0)
-  // Which team this user captains cannot change mid-veto; resolving it on
-  // every load meant a listTeams call per veto step.
-  const myTeamFor = useRef<{ key: string; teamId: number | null; at: number } | null>(null)
 
   const load = useCallback(async (silent = false, prefetched?: Awaited<ReturnType<typeof getMatch>>) => {
     const seq = ++loadSeq.current
@@ -48,25 +43,6 @@ export default function VetoPage() {
       if (result.match?.isLocked && !canManage(result.match.tournamentId)) {
         setVeto(null)
         return
-      }
-
-      if (result.match && userId) {
-        // Keyed by the match's teams and re-resolved after 30s: a
-        // captain transfer mid-veto otherwise left the old captain
-        // acting (and the new one locked out) until a manual refresh.
-        // The hub watcher drops a removed captain within the same
-        // window; this keeps the page's own view in step.
-        const key = `${result.match.tournamentId}:${userId}:${result.match.teamAId}:${result.match.teamBId}`
-        if (
-          myTeamFor.current?.key !== key ||
-          Date.now() - myTeamFor.current.at > 30_000
-        ) {
-          const teams = await listTeams(result.match.tournamentId)
-          if (seq !== loadSeq.current) return
-          const mine = teams.find((t: Team) => t.captainUserId === userId)
-          myTeamFor.current = { key, teamId: mine?.id ?? null, at: Date.now() }
-        }
-        setMyTeamId(myTeamFor.current.teamId)
       }
 
       try {
@@ -100,14 +76,14 @@ export default function VetoPage() {
     } finally {
       if (!silent) setLoading(false)
     }
-  }, [matchId, userId, canManage])
+  }, [matchId, canManage])
 
   useEffect(() => {
     void load()
   }, [load])
 
   // MatchLock's silent check: refetch the match only while it stays
-  // locked; once open, a full silent load pulls teams and veto in.
+  // locked; once open, a full silent load pulls the veto in.
   const checkUnlock = useCallback(async () => {
     try {
       const result = await getMatch(matchId)
@@ -123,6 +99,18 @@ export default function VetoPage() {
   // opened once the match is loaded and this user is actually in the room —
   // a captain of one of the two teams, or an admin who runs it. Connecting
   // first and being refused left the page claiming to connect forever.
+  // Which side is mine rides on the match DTO (captain ids), so no
+  // listTeams download of every team in the tournament to resolve it.
+  // A captain transfer shows up on the next silent load's getMatch.
+  const myTeamId =
+    match && userId
+      ? match.teamACaptainUserId === userId
+        ? match.teamAId
+        : match.teamBCaptainUserId === userId
+          ? match.teamBId
+          : null
+      : null
+
   const inRoom =
     match !== null &&
     !(match.isLocked && !canManage(match.tournamentId)) &&

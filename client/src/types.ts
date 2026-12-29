@@ -266,6 +266,8 @@ export type Match = {
   teamAName: string | null
   teamBId: number | null
   teamBName: string | null
+  teamACaptainUserId: string | null
+  teamBCaptainUserId: string | null
   scheduledAt: string | null
   status: MatchStatus
   winnerTeamId: number | null

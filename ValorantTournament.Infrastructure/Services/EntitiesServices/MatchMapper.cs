@@ -13,7 +13,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             Dictionary<int, string> teamNames,
             Dictionary<int, (int TeamAScore, int TeamBScore)> scores,
             HashSet<int> lockedMatches,
-            IReadOnlySet<int>? withdrawnTeamIds = null)
+            IReadOnlySet<int>? withdrawnTeamIds = null,
+            Dictionary<int, string>? captainUserIds = null)
         {
             // The latest log entry is only the score while the match stands
             // decided. Mid-series it can be stale: removing the last map
@@ -46,6 +47,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 TeamAName = NameOf(teamNames, match.TeamAId),
                 TeamBId = match.TeamBId,
                 TeamBName = NameOf(teamNames, match.TeamBId),
+                TeamACaptainUserId = captainUserIds is null ? null : NameOf(captainUserIds, match.TeamAId),
+                TeamBCaptainUserId = captainUserIds is null ? null : NameOf(captainUserIds, match.TeamBId),
                 ScheduledAt = match.ScheduledAt ?? match.Round?.ScheduledAt,
                 OwnScheduledAt = match.ScheduledAt,
                 ScheduledAtInherited = match.ScheduledAt is null && match.Round?.ScheduledAt is not null,

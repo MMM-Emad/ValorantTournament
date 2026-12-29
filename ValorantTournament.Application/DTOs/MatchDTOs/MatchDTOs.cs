@@ -35,6 +35,15 @@
         public int? TeamBId { get; set; }
         public string? TeamBName { get; set; }
 
+        // So a captain's page can tell which side is theirs from the
+        // match alone. Resolving it used to mean downloading every team
+        // in the tournament (listTeams) on the veto page. Captain ids
+        // are already public in the team list DTO, and viewer-relative
+        // fields would poison the shared public-read cache, so the ids
+        // ride along for everyone.
+        public string? TeamACaptainUserId { get; set; }
+        public string? TeamBCaptainUserId { get; set; }
+
         public DateTime? ScheduledAt { get; set; }
         // The match's own override, separate from the effective time above
         // (which falls back to the round). Editing shows this one, so a
