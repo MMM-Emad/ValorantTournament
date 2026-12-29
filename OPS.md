@@ -269,10 +269,17 @@ same as before migrating.
 1. **Back up the database** before deploying anything that migrates it.
 2. Run the migration preflight queries above (duplicate emails, Discord
    and Riot ids, refresh tokens) and resolve anything they return.
-3. Apply EF migrations against the production database:
+3. Confirm the production database login can execute `sp_getapplock`
+   (registration freezes and guest-ticket creation use it). `public` has
+   EXECUTE by default, but a restricted login may not — and a missing
+   permission throws an exception on those paths instead of returning the
+   "busy, try again" response. Player registration waits up to 10s for a
+   shared lock and freeze operations up to 30s for the exclusive one, so a
+   player only sees "busy" while a freeze (close/draw/publish) is running.
+4. Apply EF migrations against the production database:
    `dotnet ef database update --project ValorantTournament.Infrastructure --startup-project ValorantTournament.API`
    (with the production connection string in the environment).
-4. Set/verify the configuration above on the host, especially
+5. Set/verify the configuration above on the host, especially
    `Cors:AllowedOrigins` (the real client origin),
    `ASPNETCORE_ENVIRONMENT=Production`, and `AllowedHosts` to the real API
    host name (the repo default is `*`, which accepts any `Host` header).
@@ -281,7 +288,7 @@ same as before migrating.
    is required outside Development and the API will not start without it:
    `1` for App Service (or nginx/IIS) alone, `2` only for Cloudflare in
    front of App Service.
-5. HTTPS: the API redirects HTTP→HTTPS outside Development and trusts
+6. HTTPS: the API redirects HTTP→HTTPS outside Development and trusts
    `X-Forwarded-For`/`X-Forwarded-Proto` from the proxy (Cloudflare / App
    Service front end). That trust is only safe while the API cannot be called
    directly — keep the App Service access restrictions on. With Cloudflare
@@ -290,7 +297,7 @@ same as before migrating.
    Service origin answers direct calls, anyone can forge the forwarded
    headers and every per-IP limit (rate limiting, login delay, feedback)
    is bypassable, whatever the limit is set to.
-6. Deploy API and client; confirm the client was built with `VITE_API_URL`
+7. Deploy API and client; confirm the client was built with `VITE_API_URL`
    set to the production API URL (it is baked in at build time, and the
    build now refuses to run without it or with a localhost value).
    Host them under one registrable domain if at all possible
@@ -299,7 +306,7 @@ same as before migrating.
    which Safari (every iOS browser) and Brave treat as a third-party cookie
    and drop, signing those players out on every reload. Same-site hosting
    plus `Auth:CookieSameSite=Lax` removes that whole class of logout.
-7. Smoke-test: `GET https://<api-host>/health` returns 200, the site loads,
+8. Smoke-test: `GET https://<api-host>/health` returns 200, the site loads,
    login works, and a response header shows `X-Correlation-Id`. Then open a
    deep link directly (e.g. `https://<client-host>/tournaments/<slug>`) and
    refresh it: the client is a `BrowserRouter` SPA, so the host must rewrite
@@ -323,5 +330,5 @@ same as before migrating.
    the relative `/og-image.png`, which Discord/WhatsApp will not resolve.
    Replace them with `https://<client-host>/og-image.png` (and add
    `og:url`) once the production domain exists.
-8. Confirm the uptime monitor and the backup task are still green after the
+9. Confirm the uptime monitor and the backup task are still green after the
    deploy.

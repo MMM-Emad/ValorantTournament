@@ -1084,7 +1084,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 () => new TeamResponseDTO { Message = BusyMessage });
         }
 
-        private async Task<TeamResponseDTO> JoinByCodeCoreAsync(JoinTeamByCodeDTO joinTeamByCodeDTO, string userId)
+        private async Task<TeamResponseDTO> JoinByCodeCoreAsync(JoinTeamByCodeDTO? joinTeamByCodeDTO, string userId)
         {
             var code = NormalizeJoinCode(joinTeamByCodeDTO?.Code);
 
