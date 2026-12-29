@@ -1,4 +1,4 @@
-﻿import { useState } from 'react'
+﻿import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getTicket, listTickets } from '../../api/tickets'
 import TicketThread from '../../components/TicketThread'
@@ -12,7 +12,7 @@ import {
   SkeletonRegion,
 } from '../../components/ui'
 import { errorMessage } from '../../lib/api'
-import type { SupportTicket } from '../../types'
+import type { SupportTicket, TicketList } from '../../types'
 
 // The admin support queue. The API scopes it: every ticket for a main
 // admin, only their own tournaments' for a tournament admin. Open first,
@@ -34,6 +34,25 @@ export default function TicketsPage() {
     queryFn: () => getTicket(selectedId!),
     enabled: selectedId !== null,
   })
+
+  // Opening a ticket marks it read on the server; mirror that in the
+  // list cache or the red dot stays lit until the next list refetch.
+  const detailId = detail.data?.id
+  useEffect(() => {
+    if (detailId === undefined) return
+    queryClient.setQueriesData<TicketList>(
+      { queryKey: ['tickets'] },
+      (prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((item) =>
+                item.id === detailId ? { ...item, unreadForAdmin: false } : item,
+              ),
+            }
+          : prev,
+    )
+  }, [detailId, queryClient])
 
   function applyUpdated(ticket: SupportTicket) {
     // A closed guest ticket was deleted outright: drop the selection

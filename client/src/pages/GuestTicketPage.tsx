@@ -5,6 +5,7 @@ import { closeGuestTicket, getGuestTicket, replyGuestTicket } from '../api/ticke
 import TicketThread from '../components/TicketThread'
 import { Button, EmptyState, Panel, PanelSkeleton, SectionTitle, SkeletonRegion } from '../components/ui'
 import { errorMessage } from '../lib/api'
+import { isNotFound } from '../api/http'
 import type { SupportTicket } from '../types'
 
 // A guest ticket behind its secret emailed link: no account, the link is
@@ -18,16 +19,45 @@ export default function GuestTicketPage() {
   // a refresh loses it and the emailed link (or a fresh one) is the
   // way back in.
   const { token: pathToken = '' } = useParams()
-  const [token] = useState(() => {
+  const readHashToken = () => {
     const hash = window.location.hash.slice(1)
     try {
-      return decodeURIComponent(hash) || pathToken
+      return decodeURIComponent(hash)
     } catch {
-      return hash || pathToken
+      return hash
     }
-  })
+  }
+  const [token, setToken] = useState(() => readHashToken() || pathToken)
   const [ticket, setTicket] = useState<SupportTicket | null>(null)
   const [deleted, setDeleted] = useState(false)
+
+  // A fresh emailed link opened while this page is already mounted
+  // (hash change, or the legacy path form) is a different credential:
+  // drop the previous ticket's local state instead of showing it
+  // under the new link.
+  const [seenPathToken, setSeenPathToken] = useState(pathToken)
+  if (pathToken !== seenPathToken) {
+    setSeenPathToken(pathToken)
+    if (pathToken) {
+      setToken(readHashToken() || pathToken)
+      setTicket(null)
+      setDeleted(false)
+    }
+  }
+  useEffect(() => {
+    const onHash = () => {
+      const next = readHashToken()
+      if (!next) return
+      setToken(next)
+      setTicket(null)
+      setDeleted(false)
+      window.history.replaceState(null, '', '/support/guest')
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+    // readHashToken reads the live location; it is stable enough.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
     if (window.location.hash || pathToken)
@@ -68,7 +98,7 @@ export default function GuestTicketPage() {
             </Button>
           </div>
         </div>
-      ) : query.isError || !token ? (
+      ) : !token || (query.isError && isNotFound(query.error)) ? (
         <div className="mt-10">
           <EmptyState
             title="This link does not open a ticket"
@@ -79,11 +109,29 @@ export default function GuestTicketPage() {
               Go to support
             </Button>
           </div>
-          {query.isError && (
-            <p className="mt-4 text-center text-[13px] text-val-muted">
-              {errorMessage(query.error)}
-            </p>
-          )}
+        </div>
+      ) : query.isError ? (
+        // Network blip, 429 or 5xx: the link may be perfectly good.
+        // Dressing this up as a dead link sends the guest to resend
+        // (rotating a working credential) for a transient failure.
+        <div className="mt-10">
+          <EmptyState
+            title="Could not load your ticket"
+            hint="Your link is probably fine — the connection or the server hiccuped. Try again in a moment."
+          />
+          <p className="mt-4 text-center text-[13px] text-val-muted">
+            {errorMessage(query.error)}
+          </p>
+          <div className="mt-6 text-center">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              {query.isFetching ? 'Retrying…' : 'Retry'}
+            </Button>
+          </div>
         </div>
       ) : (
         shown && (

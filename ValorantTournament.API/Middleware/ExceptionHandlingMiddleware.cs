@@ -102,6 +102,17 @@ namespace ValorantTournament.API.Middleware
             {
                 await _next(context);
             }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                // The browser went away mid-request (tab closed, alt-tab
+                // refresh, proxy timeout). Not a server fault: no Error
+                // log, and no response write — nobody is listening.
+                _logger.LogDebug(
+                    "Request aborted by client {Method} {Path} CorrelationId={CorrelationId}",
+                    context.Request.Method, context.Request.Path, correlationId);
+                if (!context.Response.HasStarted)
+                    context.Response.StatusCode = 499;
+            }
             catch (Exception ex)
             {
                 var (statusCode, message) = ex switch
@@ -127,6 +138,12 @@ namespace ValorantTournament.API.Middleware
                          "That ran into another change at the same moment and nothing was saved. Try again."),
                     // Kestrel's own refusals (oversized body, malformed
                     // request) carry their real status; they are not 500s.
+                    // 413 gets its real reason: "could not be read" sends
+                    // a player with a 6MB screenshot hunting for a bug
+                    // that is just the size limit.
+                    BadHttpRequestException badHttp when badHttp.StatusCode == 413 =>
+                        (HttpStatusCode.RequestEntityTooLarge,
+                         "That upload is too large. Screenshots must be at most 5 MB."),
                     BadHttpRequestException badHttp =>
                         ((HttpStatusCode)badHttp.StatusCode, "The request could not be read."),
                     BadRequestException => (HttpStatusCode.BadRequest, ex.Message),

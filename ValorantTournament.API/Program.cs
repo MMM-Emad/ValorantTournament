@@ -58,7 +58,14 @@ namespace ValorantTournament.API
                 options.ForwardLimit = forwardLimit.Value;
             });
 
-            var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
+            // A trailing slash copied from the browser address bar never
+            // matches an Origin header (origins have no path), so CORS
+            // would silently block the deployed site. Trim it here.
+            var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+                ?.Select(o => o?.Trim().TrimEnd('/'))
+                .Where(o => !string.IsNullOrWhiteSpace(o))
+                .Select(o => o!)
+                .ToArray();
 
             if (allowedOrigins is null || allowedOrigins.Length == 0)
             {

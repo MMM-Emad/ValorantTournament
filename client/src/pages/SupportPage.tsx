@@ -6,6 +6,7 @@ import { listTournaments } from '../api/tournaments'
 import TicketThread from '../components/TicketThread'
 import { Button, Panel, PanelSkeleton, SectionTitle, SkeletonRegion } from '../components/ui'
 import { errorMessage } from '../lib/api'
+import { imageSizeError } from '../lib/imageUpload'
 import { useSession } from '../lib/session'
 import { toast } from '../lib/toast'
 import type { MyTicket, SupportTicket, TicketCategory } from '../types'
@@ -176,7 +177,18 @@ function PlayerSupport() {
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   className="hidden"
-                  onChange={(e) => setImage(e.target.files?.[0] ?? null)}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] ?? null
+                    const sizeError = imageSizeError(file)
+                    if (sizeError) {
+                      setFormError(sizeError)
+                      setImage(null)
+                      e.target.value = ''
+                    } else {
+                      setFormError('')
+                      setImage(file)
+                    }
+                  }}
                 />
               </label>
               {image && (
@@ -379,7 +391,18 @@ function GuestSupport() {
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   className="hidden"
-                  onChange={(e) => setImage(e.target.files?.[0] ?? null)}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] ?? null
+                    const sizeError = imageSizeError(file)
+                    if (sizeError) {
+                      setFormError(sizeError)
+                      setImage(null)
+                      e.target.value = ''
+                    } else {
+                      setFormError('')
+                      setImage(file)
+                    }
+                  }}
                 />
               </label>
               {image && (

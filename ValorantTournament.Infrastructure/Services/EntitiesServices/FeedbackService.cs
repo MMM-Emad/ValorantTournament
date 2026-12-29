@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using ValorantTournament.Application.DTOs.FeedbackDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
+using ValorantTournament.Application.Validation;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Infrastructure.Persistence;
 
@@ -49,7 +50,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var name = Shorten(createFeedbackDTO.Name, MaxNameLength);
             var email = Shorten(createFeedbackDTO.Email, MaxEmailLength);
 
-            if (email is not null && !new EmailAddressAttribute().IsValid(email))
+            if (email is not null && !new EmailDomainAttribute().IsValid(email))
                 return new FeedbackResponseDTO { Message = "That email address does not look right." };
 
             var key = string.IsNullOrWhiteSpace(ipAddress) ? "unknown" : ipAddress!;

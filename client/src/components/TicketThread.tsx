@@ -1,6 +1,7 @@
 ﻿import { useRef, useState } from 'react'
 import { closeTicket, replyTicket } from '../api/tickets'
 import { errorMessage } from '../lib/api'
+import { imageSizeError } from '../lib/imageUpload'
 import { toast } from '../lib/toast'
 import type { SupportTicket } from '../types'
 import { Button, Chip } from './ui'
@@ -148,7 +149,18 @@ export default function TicketThread({
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
                     className="hidden"
-                    onChange={(e) => setImage(e.target.files?.[0] ?? null)}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] ?? null
+                      const sizeError = imageSizeError(file)
+                      if (sizeError) {
+                        setError(sizeError)
+                        setImage(null)
+                        e.target.value = ''
+                      } else {
+                        setError('')
+                        setImage(file)
+                      }
+                    }}
                   />
                 </label>
                 {image && (

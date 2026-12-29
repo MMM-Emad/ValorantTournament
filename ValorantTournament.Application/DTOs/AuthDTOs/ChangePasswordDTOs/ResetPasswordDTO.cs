@@ -8,7 +8,11 @@ namespace ValorantTournament.Application.DTOs.AuthDTOs.ChangePasswordDTOs
         [EmailAddress]
         [MaxLength(256)]
         public string Email { get; set; }
+        // Bounded: an unbounded code is compared inside OTPService's
+        // global lock, so a multi-megabyte string stalls every other
+        // player's code check behind it.
         [Required]
+        [MaxLength(16)]
         public required string OtpCode { get; set; }
         [Required]
         [MaxLength(128)]

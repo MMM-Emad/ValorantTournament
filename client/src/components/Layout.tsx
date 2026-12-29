@@ -120,12 +120,17 @@ function NavItem({
       }
     >
       {label}
-      {badge ? (
-        <span className="ml-1.5 inline-flex h-4 min-w-4 items-center justify-center bg-val-red px-1 align-middle text-xs font-semibold leading-none text-white">
-          {badge}
-        </span>
-      ) : null}
+      <NavBadge count={badge} />
     </NavLink>
+  )
+}
+
+function NavBadge({ count }: { count?: number }) {
+  if (!count) return null
+  return (
+    <span className="ml-1.5 inline-flex h-4 min-w-4 items-center justify-center bg-val-red px-1 align-middle text-xs font-semibold leading-none text-white">
+      {count}
+    </span>
   )
 }
 
@@ -138,15 +143,18 @@ const menuItemClass = (isActive: boolean) =>
 function MenuLink({
   to,
   label,
+  badge,
   onSelect,
 }: {
   to: string
   label: string
+  badge?: number
   onSelect: () => void
 }) {
   return (
     <NavLink to={to} role="menuitem" onClick={onSelect} className={({ isActive }) => menuItemClass(isActive)}>
       {label}
+      <NavBadge count={badge} />
     </NavLink>
   )
 }
@@ -339,6 +347,15 @@ export default function Layout() {
 
   // Open-ticket badge for staff: fetched once when the account or scope
   // changes, then only when a ticket action fires TICKETS_CHANGED. No polling.
+  // Signed out, scope lost or account switched: the previous
+  // account's count must not linger on the Admin button.
+  const [ticketCountOwner, setTicketCountOwner] = useState<string | undefined>(undefined)
+  if (userId !== ticketCountOwner) {
+    setTicketCountOwner(userId)
+    setTicketCount(0)
+  }
+  const shownTicketCount = userId && managesAny ? ticketCount : 0
+
   useEffect(() => {
     if (!userId || !managesAny) return
     let alive = true
@@ -438,13 +455,24 @@ export default function Layout() {
               <div className="hidden md:block">
                 <NavDropdown
                   id="admin-menu"
-                  label="Admin"
+                  label={
+                    <span>
+                      Admin
+                      <NavBadge count={shownTicketCount} />
+                    </span>
+                  }
                   active={pathname.startsWith('/admin')}
                   open={openMenu === 'admin'}
                   onOpenChange={(next) => setOpenMenu(next ? 'admin' : null)}
                 >
                   {adminLinks.map((l) => (
-                    <MenuLink key={l.to} to={l.to} label={l.label} onSelect={() => setOpenMenu(null)} />
+                    <MenuLink
+                      key={l.to}
+                      to={l.to}
+                      label={l.label}
+                      badge={l.to === '/admin/tickets' ? shownTicketCount : undefined}
+                      onSelect={() => setOpenMenu(null)}
+                    />
                   ))}
                 </NavDropdown>
               </div>
@@ -454,7 +482,7 @@ export default function Layout() {
                   <NavItem
                     key={l.to}
                     {...l}
-                    badge={l.to === '/admin/tickets' && managesAny ? ticketCount : undefined}
+                    badge={l.to === '/admin/tickets' && managesAny ? shownTicketCount : undefined}
                   />
                 ))}
               </div>
@@ -528,7 +556,7 @@ export default function Layout() {
                     <NavItem
                       key={l.to}
                       {...l}
-                      badge={l.to === '/admin/tickets' && managesAny ? ticketCount : undefined}
+                      badge={l.to === '/admin/tickets' && managesAny ? shownTicketCount : undefined}
                       onClick={() => setOpen(false)}
                     />
                   ))}

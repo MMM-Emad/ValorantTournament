@@ -68,6 +68,17 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         // client's retry picks up the new cookie the first tab set.
         private static readonly ConcurrentDictionary<string, SemaphoreSlim> RefreshGates = new();
 
+        // The same per-account gate, for the other writers of the user row
+        // (password reset, email-change confirm, password change). They
+        // used to write outside it, so a refresh from another tab could
+        // rotate the concurrency stamp mid-write and fail their
+        // UpdateAsync — after the one-time code guarding them had already
+        // been consumed. Lock order: the current-password gate in
+        // ProfileService is always taken before this one, never after,
+        // so the two cannot deadlock.
+        internal static SemaphoreSlim SessionGateFor(string userId) =>
+            RefreshGates.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+
         // Identity reports concurrency failures through IdentityResult, not an
         // exception, so every result that matters has to be checked or the
         // caller carries on as if a write that never happened had succeeded.
@@ -484,16 +495,40 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 }
             }
 
+            if (user == null)
+            {
+                // Same order as before the gate: the code answer first, so
+                // an unknown address is indistinguishable from a wrong code.
+                if (!_OTPService.ValidateOtp(resetPasswordDto.Email, resetPasswordDto.OtpCode.Trim()))
+                {
+                    response.Message = "Invalid or expired OTP.";
+                    return response;
+                }
+                response.Message = "User not found.";
+                return response;
+            }
+
+            // Inside the per-account session gate, OTP included: a refresh
+            // from another tab racing the reset used to rotate the stamp
+            // after the code was consumed, fail the final UpdateAsync with
+            // a concurrency error, and burn the one code in the inbox.
+            // Reloaded inside the gate for the same reason refresh reloads.
+            var gate = SessionGateFor(user.Id);
+            await gate.WaitAsync();
+            try
+            {
+            _context.ChangeTracker.Clear();
+            user = await _userManager.FindByIdAsync(user.Id);
+            if (user == null)
+            {
+                response.Message = "User not found.";
+                return response;
+            }
+
             var isValid = _OTPService.ValidateOtp(resetPasswordDto.Email, resetPasswordDto.OtpCode.Trim());
             if (!isValid)
             {
                 response.Message = "Invalid or expired OTP.";
-                return response;
-            }
-
-            if (user == null)
-            {
-                response.Message = "User not found.";
                 return response;
             }
 
@@ -551,6 +586,11 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             SecurityStampCache.InvalidateUser(user.Id);
 
             return response;
+            }
+            finally
+            {
+                gate.Release();
+            }
         }
 
         public async Task<AddAdminResponseDTO> AddAdminAsync(AddAdminDTO addAdminDTO)

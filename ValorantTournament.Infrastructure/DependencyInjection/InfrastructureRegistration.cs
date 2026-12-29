@@ -80,7 +80,10 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
                 throw new InvalidOperationException(
                     "JWT:Key must be at least 32 bytes. Use a long random secret.");
 
-            if (env.IsProduction())
+            // Not IsProduction(): a Staging (or misnamed) environment is
+            // still deployed, and skipping the checks there reproduces
+            // exactly the silent per-feature failures they exist to name.
+            if (!env.IsDevelopment())
             {
                 // Each of these otherwise fails later, one feature at a time:
                 // no database, no OTP email, no image uploads. Name them all
@@ -89,13 +92,14 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
                 if (string.IsNullOrWhiteSpace(ConnectionString))
                     missing.Add("ConnectionStrings:ValorantTournamentDb");
                 foreach (var key in new[] { "BrevoSettings:ApiKey", "BrevoSettings:SenderEmail",
+                                            "BrevoSettings:SenderName",
                                             "CloudinarySettings:CloudName", "CloudinarySettings:ApiKey",
                                             "CloudinarySettings:ApiSecret" })
                     if (string.IsNullOrWhiteSpace(configuration[key]))
                         missing.Add(key);
                 if (missing.Count > 0)
                     throw new InvalidOperationException(
-                        $"Missing production configuration: {string.Join(", ", missing)}.");
+                        $"Missing configuration for environment '{env.EnvironmentName}': {string.Join(", ", missing)}.");
             }
 
             services.Configure<JWT>(configuration.GetSection("JWT"));

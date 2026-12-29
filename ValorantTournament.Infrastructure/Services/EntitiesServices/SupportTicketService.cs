@@ -13,6 +13,7 @@ using ValorantTournament.Application.DTOs.TicketDTOs;
 using ValorantTournament.Application.Interfaces;
 using ValorantTournament.Application.Interfaces.EmailVerficaionInterfaces;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
+using ValorantTournament.Application.Validation;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Domain.Enums;
 using ValorantTournament.Infrastructure.Persistence;
@@ -436,6 +437,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 TotalPages = totalPages,
                 OpenCount = await scoped.CountAsync(t => t.Status == TicketStatus.Open),
             };
+            // (Expired guest rows are already excluded by ScopedQueryAsync.)
         }
 
         public async Task<TicketResponseDTO> GetForAdminAsync(int ticketId, string userId, bool isMainAdmin)
@@ -461,9 +463,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         {
             var scoped = await ScopedQueryAsync(userId, isMainAdmin);
             if (scoped is null) return new TicketCountDTO { OpenCount = 0 };
+            var cutoff = GuestIdleCutoff();
             return new TicketCountDTO
             {
-                OpenCount = await scoped.CountAsync(t => t.Status == TicketStatus.Open)
+                OpenCount = await scoped.CountAsync(t => t.Status == TicketStatus.Open
+                    && !(t.UserId == null && t.LastMessageAt < cutoff))
             };
         }
 
@@ -496,8 +500,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var bodyError = ValidateBody(form.Body, form.Image, out var body);
             if (bodyError is not null) return Fail(bodyError);
 
+            var idleCutoff = GuestIdleCutoff();
+            // An expired ticket for this email is deleted now rather than
+            // left for the purge: the filtered unique index still sees
+            // the row and would refuse the fresh insert as a duplicate.
+            var expiredIds = await _context.SupportTickets.AsNoTracking()
+                .Where(t => t.GuestEmail == email && t.Status == TicketStatus.Open
+                            && t.LastMessageAt < idleCutoff)
+                .Select(t => t.Id)
+                .ToListAsync();
+            await DeleteTicketsAsync(expiredIds);
             if (await _context.SupportTickets.AsNoTracking().AnyAsync(t =>
-                    t.GuestEmail == email && t.Status == TicketStatus.Open))
+                    t.GuestEmail == email && t.Status == TicketStatus.Open
+                    && t.LastMessageAt >= idleCutoff))
                 return Fail("You already have an open ticket. Use the link we emailed you, " +
                     "or ask for a new link below.");
 
@@ -506,7 +521,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // accept 5MB uploads to Cloudinary just to refuse them. The
             // recount under the create lock below stays the real gate.
             if (await _context.SupportTickets.AsNoTracking()
-                    .CountAsync(t => t.UserId == null && t.Status == TicketStatus.Open)
+                    .CountAsync(t => t.UserId == null && t.Status == TicketStatus.Open
+                                     && t.LastMessageAt >= idleCutoff)
                 >= MaxOpenGuestTickets)
                 return Fail("Guest support is full right now. Please try again later, " +
                     "or reach us from the contact page.");
@@ -574,7 +590,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 }
 
                 var openGuests = await _context.SupportTickets
-                    .CountAsync(t => t.UserId == null && t.Status == TicketStatus.Open);
+                    .CountAsync(t => t.UserId == null && t.Status == TicketStatus.Open
+                                     && t.LastMessageAt >= idleCutoff);
                 if (openGuests >= MaxOpenGuestTickets)
                 {
                     await transaction.RollbackAsync();
@@ -745,14 +762,35 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (email is null || !TryConsumeResendBudget(email))
                 return new TicketResponseDTO { IsSuccess = true, Message = answer };
 
+            var idleCutoff = GuestIdleCutoff();
             var ticket = await _context.SupportTickets
-                .FirstOrDefaultAsync(t => t.GuestEmail == email && t.Status == TicketStatus.Open);
+                .FirstOrDefaultAsync(t => t.GuestEmail == email && t.Status == TicketStatus.Open
+                                          && t.LastMessageAt >= idleCutoff);
             // No email budget, no rotation: killing the old link for a
             // new one that cannot be sent would lock the guest out.
             if (ticket is not null && TryReserveGuestEmail())
             {
-                // Rotating kills the old link the moment the new one is sent.
+                // Send first, rotate only on success. Rotating first and
+                // mailing in the background meant a Brevo failure killed
+                // the working old link and the new one never arrived.
+                // Awaited here, so a hit answers slower than a miss — a
+                // timing hint the 1/minute budget already blunts, and the
+                // answer text stays identical either way.
                 var token = NewGuestToken();
+                var mail = EmailTemplates.GuestTicketOpened(ticket.Title, GuestTicketUrl(token));
+                try
+                {
+                    using var scope = _scopeFactory.CreateScope();
+                    var emailService = scope.ServiceProvider.GetRequiredService<IEmailService>();
+                    await emailService.SendEmailAsync(email, mail.Subject, mail.Html);
+                }
+                catch (Exception ex)
+                {
+                    RefundGuestEmail();
+                    _logger.LogError(ex, "Sending a guest ticket resend link failed.");
+                    return new TicketResponseDTO { IsSuccess = true, Message = answer };
+                }
+
                 ticket.GuestTokenHash = HashToken(token);
                 try
                 {
@@ -760,13 +798,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 }
                 catch (DbUpdateConcurrencyException)
                 {
-                    // A parallel resend/reply won; its link (or the old
-                    // one) is the live credential, so send nothing here.
-                    RefundGuestEmail();
+                    // A parallel resend/reply/close won after the mail went
+                    // out; the link in that mail may be dead, but the
+                    // winner's link (or a fresh resend) still works.
+                    _logger.LogWarning(
+                        "Guest link rotation lost a race after sending; ticket {TicketId}.",
+                        ticket.Id);
                     return new TicketResponseDTO { IsSuccess = true, Message = answer };
                 }
-                SendGuestEmailInBackground(email,
-                    EmailTemplates.GuestTicketOpened(ticket.Title, GuestTicketUrl(token)));
             }
 
             return new TicketResponseDTO { IsSuccess = true, Message = answer };
@@ -777,13 +816,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         // The token is the credential: look its hash up, and a wrong token
         // answers exactly like a missing ticket.
+        // Idle past retention means expired, purge or no purge: the
+        // hourly background delete is storage cleanup, not the moment
+        // the ticket stops existing for its holder and the counters.
+        private static DateTime GuestIdleCutoff() => DateTime.UtcNow - GuestIdleRetention;
+
         private async Task<SupportTicket?> LoadGuestAsync(string? token)
         {
             if (string.IsNullOrWhiteSpace(token) || token.Length > 128) return null;
             var hash = HashToken(token.Trim());
+            var cutoff = GuestIdleCutoff();
             return await _context.SupportTickets
                 .FirstOrDefaultAsync(t => t.UserId == null
                     && t.Status == TicketStatus.Open
+                    && t.LastMessageAt >= cutoff
                     && t.GuestTokenHash == hash);
         }
 
@@ -808,7 +854,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         {
             var email = raw?.Trim().ToLowerInvariant();
             if (string.IsNullOrEmpty(email) || email.Length > 256) return null;
-            return new EmailAddressAttribute().IsValid(email) ? email : null;
+            // Domain dot required: "player@gmail" passes EmailAddress
+            // but can never receive the secret link, leaving a ghost
+            // ticket squatting a slot for the full 14 idle days.
+            return new EmailDomainAttribute().IsValid(email) ? email : null;
         }
 
         private static string NewGuestToken() =>
@@ -989,8 +1038,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // to tournaments they run, anyone else gets null (nothing).
         private async Task<IQueryable<SupportTicket>?> ScopedQueryAsync(string userId, bool isMainAdmin)
         {
+            // Expired guest tickets are gone from the queue and the badge
+            // count the moment they pass retention, not at the next purge.
+            var cutoff = GuestIdleCutoff();
+            var live = _context.SupportTickets.AsNoTracking()
+                .Where(t => !(t.UserId == null && t.Status == TicketStatus.Open
+                              && t.LastMessageAt < cutoff));
             if (isMainAdmin)
-                return _context.SupportTickets.AsNoTracking();
+                return live;
 
             var managedIds = await _context.TournamentAdmins.AsNoTracking()
                 .Where(a => a.UserId == userId)
@@ -998,7 +1053,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .ToListAsync();
             if (managedIds.Count == 0) return null;
 
-            return _context.SupportTickets.AsNoTracking()
+            return live
                 .Where(t => t.TournamentId != null && managedIds.Contains(t.TournamentId.Value));
         }
 
@@ -1011,6 +1066,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var ticket = await _context.SupportTickets
                 .FirstOrDefaultAsync(t => t.Id == ticketId);
             if (ticket is null) return null;
+            if (ticket.UserId == null && ticket.Status == TicketStatus.Open
+                && ticket.LastMessageAt < GuestIdleCutoff())
+            {
+                _context.Entry(ticket).State = EntityState.Detached;
+                return null;
+            }
 
             if (!adminOnly && ticket.UserId == userId) return ticket;
             if (isMainAdmin) return ticket;

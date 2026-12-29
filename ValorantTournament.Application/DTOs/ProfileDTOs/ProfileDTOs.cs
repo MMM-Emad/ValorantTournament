@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel.DataAnnotations;
+using ValorantTournament.Application.Validation;
 
 namespace ValorantTournament.Application.DTOs.ProfileDTOs
 {
@@ -54,6 +55,7 @@ namespace ValorantTournament.Application.DTOs.ProfileDTOs
     {
         [Required]
         [EmailAddress]
+        [EmailDomain]
         [MaxLength(256)]
         public string NewEmail { get; set; } = null!;
 
@@ -68,10 +70,14 @@ namespace ValorantTournament.Application.DTOs.ProfileDTOs
     {
         [Required]
         [EmailAddress]
+        [EmailDomain]
         [MaxLength(256)]
         public string NewEmail { get; set; } = null!;
 
+        // Bounded for the same reason as the reset DTO: the compare runs
+        // inside OTPService's global lock.
         [Required]
+        [MaxLength(16)]
         public string OtpCode { get; set; } = null!;
     }
 

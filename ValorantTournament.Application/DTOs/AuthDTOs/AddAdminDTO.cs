@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel.DataAnnotations;
+using ValorantTournament.Application.Validation;
 
 namespace ValorantTournament.Application.DTOs.AuthDTOs
 {
@@ -18,6 +19,7 @@ namespace ValorantTournament.Application.DTOs.AuthDTOs
 
         [Required]
         [EmailAddress]
+        [EmailDomain]
         [MaxLength(256)]
         public string Email { get; set; }
 

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using System.Net.Mail;
 using ValorantTournament.Application.DTOs.ProfileDTOs;
+using ValorantTournament.Application.Validation;
 using ValorantTournament.Application.Interfaces.AuthenticationInterfaces;
 using ValorantTournament.Application.Interfaces.EmailVerficaionInterfaces;
 using ValorantTournament.Domain.Entites;
@@ -160,9 +161,10 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             }
         }
 
-        private static bool TryReserveEmailChangeSend(string userId)
+        private static bool TryReserveEmailChangeSend(string userId, out DateTimeOffset stamp)
         {
             var now = DateTimeOffset.UtcNow;
+            stamp = now;
             var sends = EmailChangeSends.GetOrAdd(userId, _ => new List<DateTimeOffset>());
             lock (sends)
             {
@@ -171,6 +173,18 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     return false;
                 sends.Add(now);
                 return true;
+            }
+        }
+
+        // A reserved send that never went out (provider failure) must not
+        // count against the hour, or a Brevo outage locks the player out
+        // of email changes long after it recovers.
+        private static void RefundEmailChangeSend(string userId, DateTimeOffset stamp)
+        {
+            if (!EmailChangeSends.TryGetValue(userId, out var sends)) return;
+            lock (sends)
+            {
+                sends.Remove(stamp);
             }
         }
 
@@ -318,6 +332,16 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             return await WithVerifiedCurrentPasswordAsync(
                 userId, changeDTO.CurrentPassword, cancellationToken, async user =>
             {
+            // Session gate inside the current-password gate (always this
+            // order): a refresh from another tab racing the change used
+            // to rotate the stamp mid-write and fail the save.
+            var sessionGate = AuthService.SessionGateFor(user.Id);
+            await sessionGate.WaitAsync(cancellationToken);
+            try
+            {
+                _context.ChangeTracker.Clear();
+                user = await _userManager.FindByIdAsync(user.Id)
+                    ?? throw new InvalidOperationException("Account vanished mid-change.");
                 await using var transaction = await _context.Database.BeginTransactionAsync();
 
                 var result = await _userManager.ChangePasswordAsync(
@@ -382,6 +406,11 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     IsSuccess = true,
                     Message = "Password changed. Other sessions have been signed out."
                 };
+            }
+            finally
+            {
+                sessionGate.Release();
+            }
             });
         }
 
@@ -411,11 +440,18 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             if (problem is not null)
                 return Fail(problem);
 
-            if (!TryReserveEmailChangeSend(user.Id))
-                return Fail("Too many email-change codes requested. Try again later.");
-
+            // Cooldown first, hourly budget second: reserving first meant
+            // every impatient re-click inside the 60-second cooldown still
+            // spent one of the five hourly sends, so five clicks in a
+            // minute locked the player out for the hour with one code sent.
             if (!_otpService.TryGenerateAndStoreOtp(OtpKey(user.Id, newEmail), out var otp))
                 return Fail("A code was sent recently. Wait a minute before asking for another.");
+
+            if (!TryReserveEmailChangeSend(user.Id, out var sendStamp))
+            {
+                _otpService.ReleaseOtp(OtpKey(user.Id, newEmail));
+                return Fail("Too many email-change codes requested. Try again later.");
+            }
 
             try
             {
@@ -425,6 +461,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             catch (Exception ex)
             {
                 _otpService.ReleaseOtp(OtpKey(user.Id, newEmail));
+                RefundEmailChangeSend(user.Id, sendStamp);
                 _logger.LogError(ex, "Sending the email-change code for user {UserId} failed.", user.Id);
                 return Fail("Could not send the code. Try again in a minute.");
             }
@@ -438,6 +475,15 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
         public async Task<ProfileResponseDTO> ConfirmEmailChangeAsync(string userId, ConfirmEmailChangeDTO confirmDTO, string? currentRefreshToken)
         {
+            // Under the per-account session gate, code included: a refresh
+            // from another tab racing the confirm used to rotate the stamp
+            // after the OTP was consumed and fail SetEmailAsync, burning
+            // the one code sent to the new address.
+            var sessionGate = AuthService.SessionGateFor(userId);
+            await sessionGate.WaitAsync();
+            try
+            {
+            _context.ChangeTracker.Clear();
             var user = await _userManager.FindByIdAsync(userId);
             if (user is null)
                 return Fail("Account not found.");
@@ -496,9 +542,17 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // password change so other sessions die on REST at once.
             SecurityStampCache.InvalidateUser(user.Id);
 
+            var confirmed = new ProfileResponseDTO
+            {
+                IsSuccess = true,
+                Message = "Email updated. Other sessions have been signed out.",
+                Profile = await GetAsync(user.Id)
+            };
             // Tell the old address. If this change was not the owner's, that
             // inbox is the one place they will hear about it. Best effort: the
             // change is already committed and must not fail on the notice.
+            // Awaited inside the gate: the email service is request-scoped,
+            // so backgrounding it would race scope disposal.
             if (!string.IsNullOrEmpty(oldEmail))
             {
                 try
@@ -511,13 +565,12 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     _logger.LogError(ex, "Sending the email-change notice for user {UserId} failed.", user.Id);
                 }
             }
-
-            return new ProfileResponseDTO
+            return confirmed;
+            }
+            finally
             {
-                IsSuccess = true,
-                Message = "Email updated. Other sessions have been signed out.",
-                Profile = await GetAsync(user.Id)
-            };
+                sessionGate.Release();
+            }
         }
 
         public async Task<List<ProfileChangeDTO>?> GetChangesAsync(string userId, int take = 50)
@@ -546,7 +599,8 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
         private async Task<string?> NewEmailProblemAsync(AppUser user, string newEmail)
         {
-            if (!MailAddress.TryCreate(newEmail, out var parsed) || parsed.Address != newEmail)
+            if (!MailAddress.TryCreate(newEmail, out var parsed) || parsed.Address != newEmail
+                || !EmailDomainAttribute.HasDomainDot(newEmail))
                 return "That email address does not look valid.";
 
             if (string.Equals(user.Email, newEmail, StringComparison.OrdinalIgnoreCase))
