@@ -71,7 +71,7 @@ export default function FeedbackPage() {
               <a
                 href={
                   'mailto:' +
-                  encodeURIComponent(item.email) +
+                  item.email +
                   '?subject=' +
                   encodeURIComponent('Re: your Clutched feedback') +
                   '&body=' +

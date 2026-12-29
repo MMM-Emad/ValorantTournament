@@ -48,7 +48,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // session lookup: a captain must not learn (or open) a veto
             // left on a bracket that was drawn but never published.
             if (!isAdmin && match.Tournament?.BracketPublishedAt is null)
-                return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can open the veto." };
+                return new VetoResponseDTO { IsSuccess = false, Message = "Publish the bracket before starting the veto." };
 
             if (!isAdmin)
             {
