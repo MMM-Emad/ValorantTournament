@@ -103,8 +103,10 @@ export const session = {
     if (!current) return
     // A silent refresh carries the same profile almost every time;
     // writing it anyway fired a storage event in every other tab on
-    // each token rotation for no change at all.
-    const changed = (Object.keys(identity) as (keyof typeof identity)[]).some(
+    // each token rotation for no change at all. expiresOn is excluded:
+    // it is new on every refresh, so comparing it defeated this guard,
+    // and nothing in the client reads it.
+    const changed = (['userName', 'email', 'role'] as const).some(
       (key) => identity[key] !== undefined && identity[key] !== current?.[key],
     )
     if (!changed) return

@@ -304,6 +304,11 @@ same as before migrating.
    `/api/*`, `/hubs/*` and `/assets/*`: if the client host also proxies the
    API same-origin, those paths must reach the API, and a missing asset
    must 404 instead of returning `index.html` with a 200.
+   IIS note: `web.config` adds a `.webmanifest` mimeMap with no matching
+   `<remove>` (a remove for a mapping the host does not have can 500.19
+   the whole site). If the host already maps `.webmanifest`, IIS rejects
+   the duplicate mimeMap with 500.19 instead — delete the mimeMap line
+   from the deployed `web.config` in that case.
    Before announcing the link, also make the social preview images
    absolute in `client/index.html`: `og:image` and `twitter:image` ship as
    the relative `/og-image.png`, which Discord/WhatsApp will not resolve.

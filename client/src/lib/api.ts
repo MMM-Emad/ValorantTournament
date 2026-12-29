@@ -90,9 +90,9 @@ async function requestRefresh(startedForId: string | undefined): Promise<string 
       // Only bounce from pages that need an account; a public page
       // simply continues as a guest.
       const protectedPath =
-        ['/team', '/invites', '/profile', '/admin'].some((p) =>
+        ['/team', '/invites', '/profile', '/admin', '/matches/'].some((p) =>
           window.location.pathname.startsWith(p),
-        ) || /^\/matches\/\d+\/veto/.test(window.location.pathname)
+        )
       if (protectedPath && !window.location.pathname.startsWith('/login')) {
         const from = window.location.pathname + window.location.search
         window.location.href = `/login?from=${encodeURIComponent(from)}`
@@ -195,9 +195,9 @@ api.interceptors.response.use(
       session.clear()
       // Only bounce from pages that need an account. Landing on a public
       // page with a long-dead session just continues as a guest.
-      const protectedPath = ['/team', '/invites', '/profile', '/admin'].some((p) =>
+      const protectedPath = ['/team', '/invites', '/profile', '/admin', '/matches/'].some((p) =>
         window.location.pathname.startsWith(p),
-      ) || /^\/matches\/\d+\/veto/.test(window.location.pathname)
+      )
       if (protectedPath && !window.location.pathname.startsWith('/login')) {
         const from = window.location.pathname + window.location.search
         window.location.href = `/login?from=${encodeURIComponent(from)}`
