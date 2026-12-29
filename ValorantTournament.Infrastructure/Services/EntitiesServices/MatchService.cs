@@ -78,10 +78,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var teamRows = await _context.Teams
                 .AsNoTracking()
                 .Where(t => t.TournamentId == tournamentId)
-                .Select(t => new { t.Id, t.Name, t.Status, t.CaptainUserId })
+                .Select(t => new { t.Id, t.Name, t.Status })
                 .ToListAsync();
             var teamNames = teamRows.ToDictionary(t => t.Id, t => t.Name);
-            var captainUserIds = teamRows.ToDictionary(t => t.Id, t => t.CaptainUserId);
             var withdrawnTeamIds = teamRows
                 .Where(t => t.Status == TeamStatus.Withdrawn)
                 .Select(t => t.Id)
@@ -101,7 +100,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Matches loaded.",
-                Matches = matches.Select(m => MatchMapper.ToDTO(m, teamNames, scores, locked, withdrawnTeamIds, captainUserIds)).ToList()
+                Matches = matches.Select(m => MatchMapper.ToDTO(m, teamNames, scores, locked, withdrawnTeamIds)).ToList()
             };
         }
 

@@ -1,4 +1,6 @@
-﻿namespace ValorantTournament.Application.DTOs.MatchDTOs
+﻿using System.Text.Json.Serialization;
+
+namespace ValorantTournament.Application.DTOs.MatchDTOs
 {
     public class MatchMapDTO
     {
@@ -38,10 +40,17 @@
         // So a captain's page can tell which side is theirs from the
         // match alone. Resolving it used to mean downloading every team
         // in the tournament (listTeams) on the veto page. Captain ids
-        // are already public in the team list DTO, and viewer-relative
-        // fields would poison the shared public-read cache, so the ids
-        // ride along for everyone.
+        // are already public in the team list DTO, and a viewer-relative
+        // field would poison the shared public-read cache. Only the
+        // single-match read populates them: in the bracket/match-list
+        // payloads hundreds of poorly compressible GUIDs would ride
+        // along for spectators who never read them, so those paths
+        // leave them null.
+        // Omitted entirely when null, so the bracket/list payloads do
+        // not even carry the field names per match.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? TeamACaptainUserId { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? TeamBCaptainUserId { get; set; }
 
         public DateTime? ScheduledAt { get; set; }
