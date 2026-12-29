@@ -103,6 +103,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await using var transaction = await _context.Database
                 .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
 
+            // Exclusive registration lock first: registrations already
+            // in flight land, then the team list read below is settled.
+            await using var registrationLock = await TournamentRegistrationLockScope
+                .BeginAsync(_context, tournamentId, exclusive: true);
+            if (!registrationLock.Acquired)
+                return new BracketResponseDTO { IsSuccess = false, Message = "The tournament is busy right now, please try again in a moment." };
+
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId);
             if (tournament is null)
                 return new BracketResponseDTO { IsSuccess = false, Message = "Tournament not found." };
@@ -515,6 +522,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await _context.SaveChangesAsync();
 
             await transaction.CommitAsync();
+            PublicReadCache.Bump();
 
             var allRounds = await _context.Rounds
                 .AsNoTracking()
@@ -558,6 +566,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // committed state, including the status/published checks below.
             await using var transaction = await _context.Database
                 .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+
+            await using var registrationLock = await TournamentRegistrationLockScope
+                .BeginAsync(_context, tournamentId, exclusive: true);
+            if (!registrationLock.Acquired)
+                return new BracketResponseDTO { IsSuccess = false, Message = "The tournament is busy right now, please try again in a moment." };
 
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId);
 
@@ -626,6 +639,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             }
 
             await transaction.CommitAsync();
+            PublicReadCache.Bump();
 
             var published = await GetAsync(tournamentId, isAdmin: true);
             published.Message = "Bracket published.";

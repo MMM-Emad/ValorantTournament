@@ -6,6 +6,7 @@ using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Domain.Enums;
 using ValorantTournament.Infrastructure.Persistence;
+using ValorantTournament.Infrastructure.Services;
 
 namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 {
@@ -287,6 +288,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public async Task<TournamentAdminResponseDTO> AddAsync(int tournamentId, string email, string addedByUserId)
         {
+            // Exclusive registration lock: adding an admin must not race
+            // the same player's join/create (shared), or both checks pass
+            // and a player-admin is born. Player operations no longer
+            // touch the tournament row, so the lock is the serialiser.
+            await using var scope = await TournamentRegistrationLockScope
+                .BeginAsync(_context, tournamentId, exclusive: true);
+            if (!scope.Acquired)
+                return new TournamentAdminResponseDTO { Message = "The tournament is busy right now, please try again in a moment." };
+
+            var result = await AddCoreAsync(tournamentId, email, addedByUserId);
+            await scope.CommitAsync();
+            return result;
+        }
+
+        private async Task<TournamentAdminResponseDTO> AddCoreAsync(int tournamentId, string email, string addedByUserId)
+        {
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId);
             if (tournament is null)
                 return new TournamentAdminResponseDTO { Message = "Tournament not found!" };
@@ -326,10 +343,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
 
             _context.TournamentAdmins.Add(row);
-            // Serialise against a concurrent join/create by the same player:
-            // those writes touch the tournament row too, so one side loses
-            // with a conflict instead of producing a player-admin.
-            _context.Entry(tournament).Property(t => t.Status).IsModified = true;
 
             // Running the tournament and holding a player's seat in it are
             // exclusive; their pending invites here are cancelled with it.

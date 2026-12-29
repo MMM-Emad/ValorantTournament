@@ -143,7 +143,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return new TeamResponseDTO { IsSuccess = true, Team = ToDTO(team, users, viewerUserId, viewerRunsTournament) };
         }
 
-        public async Task<TeamResponseDTO> CreateAsync(CreateTeamDTO createTeamDTO, string userId)
+        public Task<TeamResponseDTO> CreateAsync(CreateTeamDTO createTeamDTO, string userId) =>
+            WithRegistrationLockAsync(createTeamDTO.TournamentId,
+                () => CreateCoreAsync(createTeamDTO, userId),
+                () => new TeamResponseDTO { Message = BusyMessage });
+
+        private async Task<TeamResponseDTO> CreateCoreAsync(CreateTeamDTO createTeamDTO, string userId)
         {
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == createTeamDTO.TournamentId);
 
@@ -188,7 +193,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             });
 
             _context.Teams.Add(team);
-            TouchTournament(tournament);
             await CancelOtherInvitesAsync(userId, tournament.Id);
 
             try
@@ -211,7 +215,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<TeamResponseDTO> UpdateAsync(int id, UpdateTeamDTO updateTeamDTO, string userId)
+        public async Task<TeamResponseDTO> UpdateAsync(int id, UpdateTeamDTO updateTeamDTO, string userId) =>
+            await WithRegistrationLockAsync(await TeamTournamentIdAsync(id),
+                () => UpdateCoreAsync(id, updateTeamDTO, userId),
+                () => new TeamResponseDTO { Message = BusyMessage });
+
+        private async Task<TeamResponseDTO> UpdateCoreAsync(int id, UpdateTeamDTO updateTeamDTO, string userId)
         {
             var team = await LoadTeamAsync(id);
 
@@ -322,7 +331,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<TeamResponseDTO> DeleteAsync(int id, string userId, bool canManage)
+        public async Task<TeamResponseDTO> DeleteAsync(int id, string userId, bool canManage) =>
+            await WithRegistrationLockAsync(await TeamTournamentIdAsync(id),
+                () => DeleteCoreAsync(id, userId, canManage),
+                () => new TeamResponseDTO { Message = BusyMessage });
+
+        private async Task<TeamResponseDTO> DeleteCoreAsync(int id, string userId, bool canManage)
         {
             var team = await LoadTeamAsync(id);
 
@@ -371,14 +385,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 && !(canManage && team.Tournament.BracketGeneratedAt is null))
                 return new TeamResponseDTO { Message = RosterLockedMessage };
 
-            TouchTournament(team.Tournament);
             _context.Teams.Remove(team);
             await _context.SaveChangesAsync();
 
             return new TeamResponseDTO { IsSuccess = true, Message = "Team removed successfully" };
         }
 
-        public async Task<InviteResponseDTO> InviteAsync(int teamId, CreateInviteDTO createInviteDTO, string userId)
+        public async Task<InviteResponseDTO> InviteAsync(int teamId, CreateInviteDTO createInviteDTO, string userId) =>
+            await WithRegistrationLockAsync(await TeamTournamentIdAsync(teamId),
+                () => InviteCoreAsync(teamId, createInviteDTO, userId),
+                () => new InviteResponseDTO { Message = BusyMessage });
+
+        private async Task<InviteResponseDTO> InviteCoreAsync(int teamId, CreateInviteDTO createInviteDTO, string userId)
         {
             var team = await LoadTeamAsync(teamId);
 
@@ -556,7 +574,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<InviteResponseDTO> AcceptInviteAsync(int inviteId, string userId)
+        public async Task<InviteResponseDTO> AcceptInviteAsync(int inviteId, string userId) =>
+            await WithRegistrationLockAsync(await InviteTournamentIdAsync(inviteId),
+                () => AcceptInviteCoreAsync(inviteId, userId),
+                () => new InviteResponseDTO { Message = BusyMessage });
+
+        private async Task<InviteResponseDTO> AcceptInviteCoreAsync(int inviteId, string userId)
         {
             var invite = await LoadInviteAsync(inviteId);
 
@@ -609,10 +632,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             // The member row and the team row go in one save. The team row carries the concurrency
             // token, so two players accepting the last seat at the same moment cannot both win, and
-            // the one that loses leaves no half-joined member behind.
+            // the one that loses leaves no half-joined member behind. The shared
+            // registration lock (wrapper) serialises against closing/drawing.
             RefreshStatus(team);
             TouchTeam(team);
-            TouchTournament(team.Tournament);
 
             await _context.SaveChangesAsync();
 
@@ -687,7 +710,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<TeamResponseDTO> RemoveMemberAsync(int teamId, string memberUserId, string actorUserId)
+        public async Task<TeamResponseDTO> RemoveMemberAsync(int teamId, string memberUserId, string actorUserId) =>
+            await WithRegistrationLockAsync(await TeamTournamentIdAsync(teamId),
+                () => RemoveMemberCoreAsync(teamId, memberUserId, actorUserId),
+                () => new TeamResponseDTO { Message = BusyMessage });
+
+        private async Task<TeamResponseDTO> RemoveMemberCoreAsync(int teamId, string memberUserId, string actorUserId)
         {
             var team = await LoadTeamAsync(teamId);
 
@@ -718,7 +746,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // save or they can walk straight back in.
             team.JoinCode = await GenerateJoinCodeAsync();
             RefreshStatus(team);
-            TouchTournament(team.Tournament);
             await _context.SaveChangesAsync();
 
             var users = await LoadUsersAsync(new List<Team> { team });
@@ -731,7 +758,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<TeamResponseDTO> LeaveAsync(int teamId, string userId)
+        public async Task<TeamResponseDTO> LeaveAsync(int teamId, string userId) =>
+            await WithRegistrationLockAsync(await TeamTournamentIdAsync(teamId),
+                () => LeaveCoreAsync(teamId, userId),
+                () => new TeamResponseDTO { Message = BusyMessage });
+
+        private async Task<TeamResponseDTO> LeaveCoreAsync(int teamId, string userId)
         {
             var team = await LoadTeamAsync(teamId);
 
@@ -756,7 +788,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             team.Members.Remove(member);
 
             RefreshStatus(team);
-            TouchTournament(team.Tournament);
             await _context.SaveChangesAsync();
 
             var users = await LoadUsersAsync(new List<Team> { team });
@@ -769,7 +800,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<TeamResponseDTO> RequestWithdrawalAsync(int teamId, string userId)
+        public async Task<TeamResponseDTO> RequestWithdrawalAsync(int teamId, string userId) =>
+            await WithRegistrationLockAsync(await TeamTournamentIdAsync(teamId),
+                () => RequestWithdrawalCoreAsync(teamId, userId),
+                () => new TeamResponseDTO { Message = BusyMessage });
+
+        private async Task<TeamResponseDTO> RequestWithdrawalCoreAsync(int teamId, string userId)
         {
             var team = await LoadTeamAsync(teamId);
 
@@ -800,11 +836,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             team.Status = TeamStatus.WithdrawalRequested;
             team.WithdrawalRequestedAt = DateTime.UtcNow;
-            // Serialise against the draw: generating reads the team list and
-            // writes the tournament row, so touching it here means one of
-            // the two fails with a conflict instead of the draw quietly
-            // including a team that is leaving.
-            _context.Entry(team.Tournament).Property(t => t.Status).IsModified = true;
+            // Serialised against the draw by the shared registration
+            // lock the wrapper holds: generating takes it exclusive, so
+            // it either sees this request or waits for it to land.
             await _context.SaveChangesAsync();
 
             var users = await LoadUsersAsync(new List<Team> { team });
@@ -866,6 +900,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await using var transaction = await _context.Database
                 .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
 
+            // Exclusive registration lock: in-flight joins/creates land
+            // first, and no new one starts until the withdrawal resolves,
+            // so the bracket recompute below acts on a settled roster.
+            await using var registrationLock = await TournamentRegistrationLockScope
+                .BeginAsync(_context, team.TournamentId, exclusive: true);
+            if (!registrationLock.Acquired)
+                return new TeamResponseDTO { Message = BusyMessage };
+
             // Re-read the tournament inside the transaction: the entity was
             // loaded before it, so a finish (or publish) that committed in
             // between is invisible on it. Serializable holds the row until
@@ -924,6 +966,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             }
 
             await transaction.CommitAsync();
+            PublicReadCache.Bump();
 
             var users = await LoadUsersAsync(new List<Team> { team });
             var verb = forced ? "Team disqualified." : "Withdrawal approved.";
@@ -988,7 +1031,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<TeamResponseDTO> RejectWithdrawalAsync(int teamId, string adminUserId)
+        public async Task<TeamResponseDTO> RejectWithdrawalAsync(int teamId, string adminUserId) =>
+            await WithRegistrationLockAsync(await TeamTournamentIdAsync(teamId),
+                () => RejectWithdrawalCoreAsync(teamId, adminUserId),
+                () => new TeamResponseDTO { Message = BusyMessage });
+
+        private async Task<TeamResponseDTO> RejectWithdrawalCoreAsync(int teamId, string adminUserId)
         {
             var team = await LoadTeamAsync(teamId);
 
@@ -1023,6 +1071,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         }
 
         public async Task<TeamResponseDTO> JoinByCodeAsync(JoinTeamByCodeDTO joinTeamByCodeDTO, string userId)
+        {
+            var code = NormalizeJoinCode(joinTeamByCodeDTO?.Code);
+            var tournamentId = code.Length == 0
+                ? null
+                : await _context.Teams.AsNoTracking()
+                    .Where(t => t.JoinCode == code)
+                    .Select(t => (int?)t.TournamentId)
+                    .FirstOrDefaultAsync();
+            return await WithRegistrationLockAsync(tournamentId,
+                () => JoinByCodeCoreAsync(joinTeamByCodeDTO, userId),
+                () => new TeamResponseDTO { Message = BusyMessage });
+        }
+
+        private async Task<TeamResponseDTO> JoinByCodeCoreAsync(JoinTeamByCodeDTO joinTeamByCodeDTO, string userId)
         {
             var code = NormalizeJoinCode(joinTeamByCodeDTO?.Code);
 
@@ -1071,22 +1133,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (ownInvite is null && await InviteSlotsLeftAsync(team) <= 0)
                 return new TeamResponseDTO { Message = "Every open seat is held by a pending invite. Ask the captain to cancel an invite to free one!" };
 
-            var myRiotId = await _context.Users
-                .AsNoTracking()
-                .Where(u => u.Id == userId)
-                .Select(u => u.RiotId)
-                .FirstOrDefaultAsync();
-
-            if (!string.IsNullOrWhiteSpace(myRiotId))
-            {
-                var riotIdTaken = await _context.TeamMembers
-                    .Where(m => m.TournamentId == team.TournamentId && m.UserId != userId)
-                    .Join(_context.Users, m => m.UserId, u => u.Id, (m, u) => u.RiotId)
-                    .AnyAsync(r => r == myRiotId);
-
-                if (riotIdTaken)
-                    return new TeamResponseDTO { Message = "A player with your Riot ID is already in a team for this tournament!" };
-            }
+            // No same-Riot-ID check here: AspNetUsers.RiotId is globally
+            // unique, so another member cannot hold the joiner's Riot ID.
 
             // Joining leaves every pending email or Riot ID invite on the team untouched.
             team.Members.Add(new TeamMember
@@ -1101,7 +1149,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // Five members flips the team to Registered, exactly like an accepted invite.
             RefreshStatus(team);
             TouchTeam(team);
-            TouchTournament(team.Tournament);
             if (ownInvite is not null)
             {
                 ownInvite.Status = InviteStatus.Accepted;
@@ -1130,7 +1177,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<TeamResponseDTO> RotateJoinCodeAsync(int teamId, string userId)
+        public async Task<TeamResponseDTO> RotateJoinCodeAsync(int teamId, string userId) =>
+            await WithRegistrationLockAsync(await TeamTournamentIdAsync(teamId),
+                () => RotateJoinCodeCoreAsync(teamId, userId),
+                () => new TeamResponseDTO { Message = BusyMessage });
+
+        private async Task<TeamResponseDTO> RotateJoinCodeCoreAsync(int teamId, string userId)
         {
             var team = await LoadTeamAsync(teamId);
 
@@ -1194,14 +1246,54 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             }
         }
 
+        private const string BusyMessage =
+            "The tournament is busy right now, please try again in a moment!";
+
+        // Player operations run under the shared registration lock:
+        // parallel with each other, serialised only against the
+        // exclusive freeze operations (close/draw/publish/withdrawal
+        // approval). The core re-reads everything inside the lock, so
+        // its registration-open and roster checks act on settled state.
+        // Commit even on a failure DTO: some failure paths write on
+        // purpose (expiring a lapsed invite), exactly as they did
+        // before the wrapper existed.
+        private async Task<T> WithRegistrationLockAsync<T>(
+            int? tournamentId, Func<Task<T>> core, Func<T> busy)
+        {
+            if (tournamentId is null)
+                return await core();
+
+            await using var scope = await TournamentRegistrationLockScope
+                .BeginAsync(_context, tournamentId.Value, exclusive: false);
+            if (!scope.Acquired)
+                return busy();
+
+            var result = await core();
+            await scope.CommitAsync();
+            return result;
+        }
+
+        private async Task<int?> TeamTournamentIdAsync(int teamId) =>
+            await _context.Teams.AsNoTracking()
+                .Where(t => t.Id == teamId)
+                .Select(t => (int?)t.TournamentId)
+                .FirstOrDefaultAsync();
+
+        private async Task<int?> InviteTournamentIdAsync(int inviteId) =>
+            await _context.TeamInvites.AsNoTracking()
+                .Where(i => i.Id == inviteId)
+                .Select(i => (int?)i.Team.TournamentId)
+                .FirstOrDefaultAsync();
+
         private void TouchTeam(Team team) =>
             _context.Entry(team).Property(t => t.Status).IsModified = true;
 
-        // Registration writes serialise against closing/drawing through the
-        // tournament row's token: the draw and status changes write that
-        // row, so a join/create/leave that read "registration open" just
-        // before the close loses with a conflict instead of landing after
-        // the bracket exists.
+        // Only the withdrawal resolution still touches the tournament
+        // row: it is an admin operation under the exclusive registration
+        // lock, and the token keeps it serialised against admin edits
+        // (status/banner) that do not take that lock. Player operations
+        // must NOT touch it — that was the registration-open collision
+        // storm; they serialise through the shared lock instead.
         private void TouchTournament(Tournament tournament) =>
             _context.Entry(tournament).Property(t => t.Status).IsModified = true;
 

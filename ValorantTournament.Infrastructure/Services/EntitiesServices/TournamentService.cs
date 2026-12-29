@@ -220,7 +220,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
+        // Editing can move the registration window (closing it early),
+        // so it freezes registrations like SetStatus does.
         public async Task<TournamentResponseDTO> UpdateAsync(int id, UpdateTournamentDTO updateTournamentDTO)
+        {
+            await using var scope = await TournamentRegistrationLockScope
+                .BeginAsync(_context, id, exclusive: true);
+            if (!scope.Acquired)
+                return new TournamentResponseDTO { Message = "The tournament is busy right now, please try again in a moment." };
+
+            var result = await UpdateCoreAsync(id, updateTournamentDTO);
+            await scope.CommitAsync();
+            return result;
+        }
+
+        private async Task<TournamentResponseDTO> UpdateCoreAsync(int id, UpdateTournamentDTO updateTournamentDTO)
         {
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == id);
 
@@ -318,6 +332,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         }
 
         public async Task<TournamentResponseDTO> SetStatusAsync(int id, UpdateTournamentStatusDTO updateTournamentStatusDTO)
+        {
+            // Closing (or reopening) registration and finishing are the
+            // freeze side of the registration lock: in-flight joins land
+            // first, none start until the status write commits.
+            await using var scope = await TournamentRegistrationLockScope
+                .BeginAsync(_context, id, exclusive: true);
+            if (!scope.Acquired)
+                return new TournamentResponseDTO { Message = "The tournament is busy right now, please try again in a moment." };
+
+            var result = await SetStatusCoreAsync(id, updateTournamentStatusDTO);
+            await scope.CommitAsync();
+            return result;
+        }
+
+        private async Task<TournamentResponseDTO> SetStatusCoreAsync(int id, UpdateTournamentStatusDTO updateTournamentStatusDTO)
         {
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == id);
 
@@ -526,6 +555,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // bracket has to come apart first, the same way a redraw does it.
             await using var transaction = await _context.Database.BeginTransactionAsync();
 
+            await using var registrationLock = await TournamentRegistrationLockScope
+                .BeginAsync(_context, id, exclusive: true);
+            if (!registrationLock.Acquired)
+                return new TournamentResponseDTO { Message = "The tournament is busy right now, please try again in a moment." };
+
             var matches = await _context.Matches
                 .Where(m => m.TournamentId == id)
                 .ToListAsync();
@@ -550,6 +584,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await _context.SaveChangesAsync();
 
             await transaction.CommitAsync();
+            PublicReadCache.Bump();
 
             // After the commit, so a rolled-back delete keeps its banner.
             await DeleteBannerQuietlyAsync(bannerPublicId);
