@@ -33,11 +33,24 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public async Task<bool> CanAccessAsync(int matchId, string userId, bool isAdmin, int? teamId = null)
         {
+            // Projection, not Include(Round).Include(Tournament): this
+            // runs on every chat read/send and hub join, and the includes
+            // dragged the whole tournament row (Rules text included)
+            // along just to answer "published yet, and when does it
+            // open". Only the fields the checks below read are fetched.
             var match = await _context.Matches
                 .AsNoTracking()
-                .Include(m => m.Round)
-                .Include(m => m.Tournament)
-                .FirstOrDefaultAsync(m => m.Id == matchId);
+                .Where(m => m.Id == matchId)
+                .Select(m => new
+                {
+                    m.TeamAId,
+                    m.TeamBId,
+                    m.Status,
+                    m.ScheduledAt,
+                    RoundScheduledAt = m.Round.ScheduledAt,
+                    BracketPublishedAt = m.Tournament.BracketPublishedAt,
+                })
+                .FirstOrDefaultAsync();
 
             if (match is null) return false;
 
@@ -49,8 +62,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (isAdmin) return true;
 
-            // The room stays shut until the bracket is published and the match opens.
-            if (MatchSchedule.BlockedReason(match, DateTime.UtcNow) is not null) return false;
+            // The room stays shut until the bracket is published and the
+            // match opens — the same rule MatchSchedule.BlockedReason
+            // states, on the projected fields.
+            if (match.BracketPublishedAt is null) return false;
+            var opensAt = match.ScheduledAt ?? match.RoundScheduledAt;
+            var locked = match.Status is not (MatchStatus.Done or MatchStatus.Forfeit or MatchStatus.Bye)
+                && (opensAt is null
+                    || DateTime.SpecifyKind(opensAt.Value, DateTimeKind.Utc) > DateTime.UtcNow);
+            if (locked) return false;
 
             if (teamId is not null)
             {

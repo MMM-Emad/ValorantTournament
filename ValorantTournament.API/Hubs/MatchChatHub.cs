@@ -1,11 +1,12 @@
 ﻿using System.Collections.Concurrent;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
+using ValorantTournament.Domain.Enums;
 using ValorantTournament.Infrastructure.Persistence;
+using ValorantTournament.Infrastructure.Services.AuthenticationServices;
 
 namespace ValorantTournament.API.Hubs
 {
@@ -25,11 +26,38 @@ namespace ValorantTournament.API.Hubs
         // team out of the match, a password change after a compromise — would
         // otherwise keep receiving chat (lobby party codes included) and veto
         // updates until they closed the tab, long past the access token's expiry.
-        // Every joined connection is re-checked on a timer and dropped the moment
-        // it no longer belongs, and at token expiry so the client reconnects
-        // with a refreshed token instead of riding the old one forever.
-        private static readonly ConcurrentDictionary<string, CancellationTokenSource> Watchers = new();
+        // Joined connections are re-checked and dropped the moment they no
+        // longer belong, and at token expiry so the client reconnects with a
+        // refreshed token instead of riding the old one forever.
+        //
+        // The recheck used to be one Task.Run watcher per joined channel,
+        // each waking every 30 seconds in lockstep to run 5-7 queries of
+        // its own: at a round opening (150 matches, ~1,040 channels) that
+        // was ~5,700 queries per tick, all at once, against a 100-connection
+        // pool. It is now a single sweep loop over a registry keyed by
+        // connection id: stamps go through the shared SecurityStampCache
+        // (the same one REST validation uses, invalidated on rotation),
+        // and the access facts for every watched match are loaded in four
+        // batched projection queries, however many connections there are.
+        // Revocation latency is unchanged: one sweep interval.
+        private static readonly ConcurrentDictionary<string, ConnectionState> Connections = new();
         private static readonly TimeSpan RecheckInterval = TimeSpan.FromSeconds(30);
+        private static int _sweepStarted;
+
+        private readonly record struct ChannelKey(int MatchId, int? TeamId);
+
+        private sealed class ConnectionState
+        {
+            public required string UserId { get; init; }
+            public required string? StampClaim { get; init; }
+            public required DateTimeOffset? ExpiresAt { get; init; }
+            public required HubCallerContext Caller { get; init; }
+            public ConcurrentDictionary<ChannelKey, byte> Channels { get; } = new();
+            // Serialises channel add/remove against the registry removal
+            // when the last channel goes, so a leave+rejoin cannot register
+            // a channel on a state that is no longer in the registry.
+            public object Sync { get; } = new();
+        }
 
         public MatchChatHub(
             IMatchChatService chat,
@@ -62,10 +90,10 @@ namespace ValorantTournament.API.Hubs
             if (userId is null || TokenExpired(Context.User))
                 return false;
 
-            // The stamp check the watcher runs every 30 seconds belongs at
+            // The stamp check the sweep runs every interval belongs at
             // the door too: without it a token minted before a password
             // change could join, listen until the first recheck, and
-            // auto-reconnect forever, 30 seconds at a time.
+            // auto-reconnect forever, one interval at a time.
             if (!await StampMatchesAsync(userId, Context.User))
                 return false;
 
@@ -75,14 +103,25 @@ namespace ValorantTournament.API.Hubs
                 return false;
 
             // The client may have disconnected during the checks above;
-            // joining a group and registering a watcher for a dead
-            // connection would leave a zombie rechecking the database
-            // until the token expires.
+            // joining a group and registering a dead connection would
+            // leave a zombie in the registry until token expiry.
             if (Context.ConnectionAborted.IsCancellationRequested)
                 return false;
 
             await Groups.AddToGroupAsync(Context.ConnectionId, GroupName(matchId, teamId));
-            StartWatcher(matchId, userId, teamId);
+            RegisterChannel(matchId, userId, teamId);
+
+            // Disconnected between the check and the registration, after
+            // OnDisconnectedAsync already ran: unregister again rather
+            // than sit in the registry rechecking a dead connection.
+            if (Context.ConnectionAborted.IsCancellationRequested)
+            {
+                UnregisterChannel(Context.ConnectionId, matchId, teamId);
+                await Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupName(matchId, teamId));
+                return false;
+            }
+
+            StartSweepLoopIfNeeded();
             return true;
         }
 
@@ -92,208 +131,367 @@ namespace ValorantTournament.API.Hubs
 
         private Task LeaveRoomAsync(int matchId, int? teamId)
         {
-            StopWatcher(Context.ConnectionId, matchId, teamId);
+            UnregisterChannel(Context.ConnectionId, matchId, teamId);
             return Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupName(matchId, teamId));
         }
 
         public override Task OnDisconnectedAsync(Exception? exception)
         {
-            foreach (var key in Watchers.Keys.Where(k => k.StartsWith(Context.ConnectionId + ":", StringComparison.Ordinal)))
-            {
-                if (Watchers.TryRemove(key, out var watcher))
-                    // Cancel only: the watcher task owns disposal in its
-                    // finally, so disposing here could race a task still
-                    // holding the token.
-                    watcher.Cancel();
-            }
-
+            // O(1): the registry is keyed by connection id. The old
+            // per-channel watcher dictionary had to be scanned for this
+            // connection's keys, locking it against every other watcher.
+            Connections.TryRemove(Context.ConnectionId, out _);
             return base.OnDisconnectedAsync(exception);
         }
 
-        private void StartWatcher(int matchId, string userId, int? teamId)
+        private void RegisterChannel(int matchId, string userId, int? teamId)
         {
-            // Already gone (disconnected during the join checks): a watcher
-            // registered now would never be stopped by OnDisconnectedAsync,
-            // which already ran.
-            if (Context.ConnectionAborted.IsCancellationRequested)
-                return;
-
-            var key = WatcherKey(Context.ConnectionId, matchId, teamId);
-            // Linked to the connection so a disconnect stops the watcher
-            // even if OnDisconnectedAsync somehow misses it.
-            var watcher = CancellationTokenSource.CreateLinkedTokenSource(Context.ConnectionAborted);
-            if (!Watchers.TryAdd(key, watcher))
+            while (true)
             {
-                watcher.Dispose();
-                return;
+                var state = Connections.GetOrAdd(Context.ConnectionId, _ => new ConnectionState
+                {
+                    UserId = userId,
+                    StampClaim = Context.User?.FindFirstValue("sst"),
+                    ExpiresAt = TokenExpiry(Context.User),
+                    Caller = Context,
+                });
+                lock (state.Sync)
+                {
+                    // A concurrent leave of the last channel may have
+                    // removed this state from the registry after GetOrAdd
+                    // returned it; registering on it would orphan the
+                    // channel with no recheck. Retry on the live entry.
+                    if (!Connections.TryGetValue(Context.ConnectionId, out var live) || live != state)
+                        continue;
+                    state.Channels[new ChannelKey(matchId, teamId)] = 0;
+                    return;
+                }
             }
+        }
 
-            var connectionId = Context.ConnectionId;
-            var caller = Context;
-            var claims = Context.User;
-            var token = watcher.Token;
+        private static void UnregisterChannel(string connectionId, int matchId, int? teamId)
+        {
+            if (!Connections.TryGetValue(connectionId, out var state))
+                return;
+            lock (state.Sync)
+            {
+                state.Channels.TryRemove(new ChannelKey(matchId, teamId), out _);
+                if (state.Channels.IsEmpty)
+                    // Only our own entry: a rejoin may have registered a
+                    // newer state under the same connection id.
+                    ((ICollection<KeyValuePair<string, ConnectionState>>)Connections)
+                        .Remove(new KeyValuePair<string, ConnectionState>(connectionId, state));
+            }
+        }
 
-            // No token passed to Task.Run: a pre-cancelled token would keep
-            // the delegate (and its finally, which disposes the source)
-            // from ever running.
+        private void StartSweepLoopIfNeeded()
+        {
+            if (Interlocked.Exchange(ref _sweepStarted, 1) == 1)
+                return;
+
+            // Captured once: scope factory, hub context and logger are
+            // effectively singletons, and the loop outlives any one hub
+            // instance. No token passed to Task.Run, so the delegate
+            // always runs; the loop itself never ends — with no
+            // connections a sweep is a dictionary count check.
+            var scopes = _scopes;
+            var hubContext = _hubContext;
+            var logger = _logger;
             _ = Task.Run(async () =>
             {
-                try
+                while (true)
                 {
-                    while (!token.IsCancellationRequested)
+                    // Jitter so the sweep does not land on the same
+                    // second as every other periodic job in the process.
+                    var delay = RecheckInterval + TimeSpan.FromSeconds(Random.Shared.Next(-5, 6));
+                    await Task.Delay(delay);
+                    try
                     {
-                        await Task.Delay(RecheckInterval, token);
-
-                        WatcherVerdict verdict;
-                        try
-                        {
-                            verdict = TokenExpired(claims)
-                                ? WatcherVerdict.ConnectionLost
-                                : await StillAllowedAsync(matchId, userId, claims, teamId);
-                        }
-                        catch (Exception) when (!token.IsCancellationRequested)
-                        {
-                            // A transient failure (DB hiccup) must not kill
-                            // the watcher and leave this connection receiving
-                            // forever with no revocation check. Retry next tick.
-                            continue;
-                        }
-
-                        if (token.IsCancellationRequested)
-                            return;
-
-                        if (verdict == WatcherVerdict.Allowed)
-                            continue;
-
-                        try
-                        {
-                            await _hubContext.Groups.RemoveFromGroupAsync(connectionId, GroupName(matchId, teamId));
-                            if (verdict == WatcherVerdict.ConnectionLost)
-                            {
-                                // The whole match is lost (admin removed, team
-                                // taken out, stamp rotated, token expired): the
-                                // connection goes, not just this group.
-                                caller.Abort();
-                            }
-                            // ChannelLost (one private chat, e.g. that team was
-                            // reverted out while an admin still runs the match)
-                            // removes only this group; the shared room and the
-                            // other private chat keep flowing.
-                            return;
-                        }
-                        catch (Exception ex) when (!token.IsCancellationRequested)
-                        {
-                            // The removal itself failed transiently. Dying
-                            // here would leave the connection receiving with
-                            // no revocation check — exactly what the guard
-                            // above exists to prevent — so log and let the
-                            // next tick recompute the verdict and retry.
-                            // Group removal is idempotent, and an Abort
-                            // that threw leaves a connection the next tick
-                            // will try to abort again.
-                            _logger.LogWarning(ex,
-                                "Removing connection {ConnectionId} from match {MatchId} room (team {TeamId}, verdict {Verdict}) failed; retrying next recheck.",
-                                connectionId, matchId, teamId, verdict);
-                            continue;
-                        }
-                        catch (Exception) when (token.IsCancellationRequested)
-                        {
-                            // The connection went away mid-removal; nothing
-                            // left to revoke.
-                            return;
-                        }
+                        await SweepAsync(scopes, hubContext, logger);
                     }
-                }
-                catch (OperationCanceledException)
-                {
-                    // The connection went away or left the room on its own.
-                }
-                finally
-                {
-                    // Only remove our own entry: a leave+rejoin may have
-                    // registered a newer watcher under the same key. The
-                    // source is disposed here and nowhere else, so a stop
-                    // racing this task can never dispose it under the task.
-                    ((ICollection<KeyValuePair<string, CancellationTokenSource>>)Watchers)
-                        .Remove(new KeyValuePair<string, CancellationTokenSource>(key, watcher));
-                    watcher.Dispose();
+                    catch (Exception ex)
+                    {
+                        // A transient failure (DB hiccup) must not kill
+                        // the loop and leave every connection receiving
+                        // forever with no revocation check. Nothing was
+                        // evicted on a failed sweep; retry next tick.
+                        logger.LogWarning(ex, "Match chat revocation sweep failed; retrying next interval.");
+                    }
                 }
             });
         }
 
-        private enum WatcherVerdict
-        {
-            Allowed,
-            // This channel only: leave its group, keep the connection.
-            ChannelLost,
-            // The match (or the session) itself: abort the connection.
-            ConnectionLost,
-        }
+        private sealed record MatchFacts(
+            int TournamentId, int? TeamAId, int? TeamBId, MatchStatus Status,
+            DateTime? ScheduledAt, DateTime? RoundScheduledAt, DateTime? BracketPublishedAt);
 
-        private static string WatcherKey(string connectionId, int matchId, int? teamId) =>
-            $"{connectionId}:{matchId}:{(teamId is null ? "shared" : teamId.Value.ToString())}";
-
-        private static void StopWatcher(string connectionId, int matchId, int? teamId)
+        private static async Task SweepAsync(
+            IServiceScopeFactory scopes,
+            IHubContext<MatchChatHub> hubContext,
+            ILogger logger)
         {
-            if (Watchers.TryRemove(WatcherKey(connectionId, matchId, teamId), out var watcher))
-                // Cancel only; the task's finally disposes (see StartWatcher).
-                watcher.Cancel();
+            var snapshot = Connections.ToArray();
+            if (snapshot.Length == 0)
+                return;
+
+            var now = DateTimeOffset.UtcNow;
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+            // --- Session verdicts: token expiry, then stamp. ---
+            // One cache validation per distinct (user, claim), not per
+            // channel: a captain's two channels and an admin's three
+            // share one answer, and the shared cache means REST traffic
+            // keeps entries warm and a password change (which
+            // invalidates) is seen on the next sweep.
+            var sessionLost = new HashSet<string>();
+            var stampChecks = snapshot
+                .Where(c => c.Value.ExpiresAt is null || c.Value.ExpiresAt > now)
+                .GroupBy(c => (c.Value.UserId, c.Value.StampClaim));
+            foreach (var group in stampChecks)
+            {
+                var (userId, stampClaim) = group.Key;
+                bool valid;
+                if (stampClaim is not null)
+                {
+                    valid = await SecurityStampCache.Shared.ValidateAsync(userId, stampClaim, async () =>
+                    {
+                        // Only the stamp: project it instead of
+                        // materialising the whole user row. The row's
+                        // existence rides along so a deleted account
+                        // still fails.
+                        var row = await db.Users
+                            .AsNoTracking()
+                            .Where(u => u.Id == userId)
+                            .Select(u => new { u.SecurityStamp })
+                            .SingleOrDefaultAsync();
+                        return row is null ? null : row.SecurityStamp ?? string.Empty;
+                    });
+                }
+                else
+                {
+                    // Legacy token without the claim: the stamp check is
+                    // skipped, but a deleted account still loses the
+                    // room, as the old per-channel watcher had it.
+                    valid = await db.Users.AsNoTracking().AnyAsync(u => u.Id == userId);
+                }
+
+                if (!valid)
+                    foreach (var connection in group)
+                        sessionLost.Add(connection.Key);
+            }
+            foreach (var (connectionId, state) in snapshot)
+                if (state.ExpiresAt is not null && state.ExpiresAt <= now)
+                    sessionLost.Add(connectionId);
+
+            // --- Access facts for every watched match, batched. ---
+            var live = snapshot.Where(c => !sessionLost.Contains(c.Key)).ToArray();
+            var matchIds = live
+                .SelectMany(c => c.Value.Channels.Keys.Select(k => k.MatchId))
+                .Distinct()
+                .ToList();
+
+            var matches = matchIds.Count == 0
+                ? new Dictionary<int, MatchFacts>()
+                : await db.Matches
+                    .AsNoTracking()
+                    .Where(m => matchIds.Contains(m.Id))
+                    .Select(m => new
+                    {
+                        m.Id,
+                        m.TournamentId,
+                        m.TeamAId,
+                        m.TeamBId,
+                        m.Status,
+                        m.ScheduledAt,
+                        RoundScheduledAt = m.Round.ScheduledAt,
+                        BracketPublishedAt = m.Tournament.BracketPublishedAt,
+                    })
+                    .ToDictionaryAsync(m => m.Id, m => new MatchFacts(
+                        m.TournamentId, m.TeamAId, m.TeamBId, m.Status,
+                        m.ScheduledAt, m.RoundScheduledAt, m.BracketPublishedAt));
+
+            var teamIds = matches.Values
+                .SelectMany(m => new[] { m.TeamAId, m.TeamBId })
+                .OfType<int>()
+                .Distinct()
+                .ToList();
+            var captains = teamIds.Count == 0
+                ? new Dictionary<int, string>()
+                : await db.Teams
+                    .AsNoTracking()
+                    .Where(t => teamIds.Contains(t.Id))
+                    .Select(t => new { t.Id, t.CaptainUserId })
+                    .ToDictionaryAsync(t => t.Id, t => t.CaptainUserId);
+
+            var userIds = live.Select(c => c.Value.UserId).Distinct().ToList();
+            var mainAdmins = userIds.Count == 0
+                ? new HashSet<string>()
+                : (await db.UserRoles
+                    .Join(db.Roles, ur => ur.RoleId, r => r.Id, (ur, r) => new { ur.UserId, r.Name })
+                    .Where(x => userIds.Contains(x.UserId) && x.Name == "Admin")
+                    .Select(x => x.UserId)
+                    .ToListAsync()).ToHashSet();
+
+            var tournamentIds = matches.Values.Select(m => m.TournamentId).Distinct().ToList();
+            var scopedAdmins = tournamentIds.Count == 0 || userIds.Count == 0
+                ? new HashSet<(int, string)>()
+                : (await db.TournamentAdmins
+                    .AsNoTracking()
+                    .Where(a => tournamentIds.Contains(a.TournamentId) && userIds.Contains(a.UserId))
+                    .Select(a => new { a.TournamentId, a.UserId })
+                    .ToListAsync())
+                    .Select(a => (a.TournamentId, a.UserId))
+                    .ToHashSet();
+
+            bool CanManage(MatchFacts match, string userId) =>
+                mainAdmins.Contains(userId) || scopedAdmins.Contains((match.TournamentId, userId));
+
+            // The CanAccessAsync rule, on the batched facts: a private
+            // channel exists only for a team in the match (admins too);
+            // admins bypass the published/open gate; captains need the
+            // bracket published and the match open, and the private
+            // room is that team's captain alone.
+            bool CanAccess(MatchFacts match, string userId, bool isAdmin, int? teamId)
+            {
+                if (teamId is not null && teamId != match.TeamAId && teamId != match.TeamBId)
+                    return false;
+                if (isAdmin)
+                    return true;
+                if (match.BracketPublishedAt is null)
+                    return false;
+                var opensAt = match.ScheduledAt ?? match.RoundScheduledAt;
+                var locked = match.Status is not (MatchStatus.Done or MatchStatus.Forfeit or MatchStatus.Bye)
+                    && (opensAt is null
+                        || DateTime.SpecifyKind(opensAt.Value, DateTimeKind.Utc) > now.UtcDateTime);
+                if (locked)
+                    return false;
+                if (teamId is not null)
+                    return captains.TryGetValue(teamId.Value, out var captain) && captain == userId;
+                return (match.TeamAId is not null
+                        && captains.TryGetValue(match.TeamAId.Value, out var captainA) && captainA == userId)
+                    || (match.TeamBId is not null
+                        && captains.TryGetValue(match.TeamBId.Value, out var captainB) && captainB == userId);
+            }
+
+            // --- Apply verdicts. ---
+            foreach (var (connectionId, state) in snapshot)
+            {
+                if (state.Caller.ConnectionAborted.IsCancellationRequested)
+                {
+                    Connections.TryRemove(connectionId, out _);
+                    continue;
+                }
+
+                var channels = state.Channels.Keys.ToArray();
+                var connectionLost = sessionLost.Contains(connectionId);
+                var lostChannels = new List<ChannelKey>();
+
+                if (!connectionLost)
+                {
+                    // Losing the shared room means losing the match.
+                    // Losing only a private channel (that team reverted
+                    // out from under an admin who still runs the match)
+                    // must not abort a connection that legitimately
+                    // holds the other rooms.
+                    foreach (var channel in channels)
+                    {
+                        if (!matches.TryGetValue(channel.MatchId, out var match))
+                        {
+                            // The match itself is gone (redraw/delete):
+                            // the shared-room check fails with it, so
+                            // the connection goes, as the old watcher
+                            // had it even for a private-only join.
+                            connectionLost = true;
+                            continue;
+                        }
+
+                        var isAdmin = CanManage(match, state.UserId);
+                        if (!CanAccess(match, state.UserId, isAdmin, null))
+                            connectionLost = true;
+                        else if (channel.TeamId is not null
+                            && !CanAccess(match, state.UserId, isAdmin, channel.TeamId))
+                            lostChannels.Add(channel);
+                    }
+                }
+
+                try
+                {
+                    if (connectionLost)
+                    {
+                        foreach (var channel in channels)
+                            await hubContext.Groups.RemoveFromGroupAsync(
+                                connectionId, GroupName(channel.MatchId, channel.TeamId));
+                        // The whole match is lost (admin removed, team
+                        // taken out, stamp rotated, token expired): the
+                        // connection goes, not just its groups.
+                        state.Caller.Abort();
+                        Connections.TryRemove(connectionId, out _);
+                    }
+                    else
+                    {
+                        foreach (var channel in lostChannels)
+                        {
+                            await hubContext.Groups.RemoveFromGroupAsync(
+                                connectionId, GroupName(channel.MatchId, channel.TeamId));
+                            UnregisterChannel(connectionId, channel.MatchId, channel.TeamId);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // The removal itself failed transiently. The registry
+                    // entry stays, so the next sweep recomputes the
+                    // verdict and retries — group removal is idempotent,
+                    // and an Abort that threw leaves a connection the
+                    // next sweep will try to abort again. Dying here
+                    // would leave the connection receiving with no
+                    // revocation check.
+                    logger.LogWarning(ex,
+                        "Revoking match chat connection {ConnectionId} (user {UserId}) failed; retrying next sweep.",
+                        connectionId, state.UserId);
+                }
+            }
         }
 
         // The stamp the token was minted under must still be the account's
         // stamp. A password change or reset rotates it, so a session the
         // owner meant to kill is recognised even though its access token
         // has not expired yet. Tokens minted before the claim existed
-        // simply skip this check, at join and in the watcher alike. A
+        // simply skip this check, at join and in the sweep alike. A
         // deleted account never matches.
         private async Task<bool> StampMatchesAsync(string userId, ClaimsPrincipal? claims)
         {
-            using var scope = _scopes.CreateScope();
-            var users = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
-            // Only the stamp is read: project it instead of materialising
-            // the whole user row. The row's existence rides along so a
-            // deleted account still fails.
-            var row = await users.Users
-                .AsNoTracking()
-                .Where(u => u.Id == userId)
-                .Select(u => new { u.SecurityStamp })
-                .SingleOrDefaultAsync();
-            if (row is null)
-                return false;
-
             var stamp = claims?.FindFirstValue("sst");
-            return stamp is null
-                || string.Equals(stamp, row.SecurityStamp, StringComparison.Ordinal);
+            using var scope = _scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+            if (stamp is null)
+                return await db.Users.AsNoTracking().AnyAsync(u => u.Id == userId);
+
+            return await SecurityStampCache.Shared.ValidateAsync(userId, stamp, async () =>
+            {
+                var row = await db.Users
+                    .AsNoTracking()
+                    .Where(u => u.Id == userId)
+                    .Select(u => new { u.SecurityStamp })
+                    .SingleOrDefaultAsync();
+                return row is null ? null : row.SecurityStamp ?? string.Empty;
+            });
         }
 
-        private async Task<WatcherVerdict> StillAllowedAsync(int matchId, string userId, ClaimsPrincipal? claims, int? teamId)
+        private static DateTimeOffset? TokenExpiry(ClaimsPrincipal? user)
         {
-            if (!await StampMatchesAsync(userId, claims))
-                return WatcherVerdict.ConnectionLost;
-
-            using var scope = _scopes.CreateScope();
-            var admins = scope.ServiceProvider.GetRequiredService<ITournamentAdminService>();
-            var chat = scope.ServiceProvider.GetRequiredService<IMatchChatService>();
-            var canManage = await admins.CanManageMatchAsync(matchId, userId);
-
-            // Losing the shared room means losing the match. Losing only a
-            // private channel (that team reverted out from under an admin
-            // who still runs the match) must not abort a connection that
-            // legitimately holds the other rooms.
-            if (!await chat.CanAccessAsync(matchId, userId, canManage, null))
-                return WatcherVerdict.ConnectionLost;
-            if (teamId is not null
-                && !await chat.CanAccessAsync(matchId, userId, canManage, teamId))
-                return WatcherVerdict.ChannelLost;
-            return WatcherVerdict.Allowed;
+            var exp = user?.FindFirstValue("exp");
+            return exp is not null && long.TryParse(exp, out var seconds)
+                ? DateTimeOffset.FromUnixTimeSeconds(seconds)
+                : null;
         }
 
         private static bool TokenExpired(ClaimsPrincipal? user)
         {
-            var exp = user?.FindFirstValue("exp");
-            return exp is not null
-                && long.TryParse(exp, out var seconds)
-                && DateTimeOffset.FromUnixTimeSeconds(seconds) <= DateTimeOffset.UtcNow;
+            var expiry = TokenExpiry(user);
+            return expiry is not null && expiry <= DateTimeOffset.UtcNow;
         }
 
         private static string? CurrentUserId(ClaimsPrincipal? user) =>
