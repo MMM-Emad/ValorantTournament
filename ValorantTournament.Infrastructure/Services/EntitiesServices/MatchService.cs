@@ -84,15 +84,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (!isAdmin && match.Tournament is not null && match.Tournament.BracketPublishedAt is null)
                 return new MatchResponseDTO { IsSuccess = false, Message = "The bracket has not been published yet." };
 
-            var siblings = await _context.Matches
-                .AsNoTracking()
-                .Include(m => m.Maps)
-                .Where(m => m.TournamentId == match.TournamentId)
-                .ToListAsync();
-
+            // Only the names this DTO shows (both teams and the winner),
+            // not every team in the tournament.
+            var nameIds = new[] { match.TeamAId, match.TeamBId, match.WinnerTeamId }
+                .Where(id => id is not null)
+                .Select(id => id!.Value)
+                .Distinct()
+                .ToList();
             var teamNames = await _context.Teams
                 .AsNoTracking()
-                .Where(t => t.TournamentId == match.TournamentId)
+                .Where(t => nameIds.Contains(t.Id))
                 .ToDictionaryAsync(t => t.Id, t => t.Name);
 
             var logs = await _context.MatchResultLogs
@@ -100,23 +101,55 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Where(l => l.MatchId == match.Id)
                 .ToListAsync();
 
+            var withdrawnTeamIds = await WithdrawnTeamIdsAsync(match.TournamentId);
+
+            // ResultLocked/CanRevert only mean anything once this match is
+            // decided, and this endpoint is hit on every veto step, so the
+            // bracket-wide lock walk only runs then — over a projection of
+            // ids/links/status, not every match with its maps loaded.
+            var locked = new HashSet<int>();
+            if (match.Status is MatchStatus.Done or MatchStatus.Forfeit)
+            {
+                var links = await _context.Matches
+                    .AsNoTracking()
+                    .Where(m => m.TournamentId == match.TournamentId)
+                    .Select(m => new
+                    {
+                        m.Id,
+                        m.Status,
+                        m.TeamAId,
+                        m.TeamBId,
+                        m.WinnerTeamId,
+                        m.NextMatchId,
+                        m.LoserNextMatchId,
+                        HasEnteredMap = m.Maps.Any(map => map.ResultEnteredAt != null)
+                    })
+                    .ToListAsync();
+
+                var stubs = links.Select(l => new Match
+                {
+                    Id = l.Id,
+                    Status = l.Status,
+                    TeamAId = l.TeamAId,
+                    TeamBId = l.TeamBId,
+                    WinnerTeamId = l.WinnerTeamId,
+                    NextMatchId = l.NextMatchId,
+                    LoserNextMatchId = l.LoserNextMatchId,
+                    Maps = l.HasEnteredMap
+                        ? new List<MatchMap> { new() { ResultEnteredAt = DateTime.UtcNow } }
+                        : new List<MatchMap>()
+                }).ToList();
+
+                locked = MatchMapper.LockedMatches(stubs, withdrawnTeamIds);
+            }
+
             return new MatchResponseDTO
             {
                 IsSuccess = true,
                 Message = "Match loaded.",
-                Match = await ToDTOWithWithdrawnAsync(match, teamNames, logs, siblings)
+                Match = MatchMapper.ToDTO(match, teamNames, MatchMapper.LatestScores(logs),
+                    locked, withdrawnTeamIds)
             };
-        }
-
-        private async Task<MatchDTO> ToDTOWithWithdrawnAsync(
-            Match match,
-            Dictionary<int, string> teamNames,
-            List<MatchResultLog> logs,
-            List<Match> siblings)
-        {
-            var withdrawnTeamIds = await WithdrawnTeamIdsAsync(match.TournamentId);
-            return MatchMapper.ToDTO(match, teamNames, MatchMapper.LatestScores(logs),
-                MatchMapper.LockedMatches(siblings, withdrawnTeamIds), withdrawnTeamIds);
         }
 
         public async Task<MatchResponseDTO> SetTimeAsync(int matchId, SetMatchTimeDTO setMatchTimeDTO)

@@ -105,18 +105,48 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         {
             var all = matches.ToList();
 
-            var played = all
-                .Where(m => m.Status == MatchStatus.Done
-                            || (m.Status == MatchStatus.Forfeit && m.WinnerTeamId is not null
-                                && !BracketResolver.IsWithdrawalForfeit(m, withdrawnTeamIds))
-                            || m.Maps.Any(map => map.ResultEnteredAt != null))
-                .Select(m => m.Id)
-                .ToHashSet();
+            // One pass building parent links, then a reverse walk from every
+            // played match up to its ancestors: a match is locked exactly
+            // when a played match sits downstream of it. This used to call
+            // DownstreamIds per match, and that rebuilt an id dictionary of
+            // the whole bracket on every call — O(N^2) dictionary inserts
+            // (about a million on a 1,022-match double-elimination bracket)
+            // for every bracket/match-list request.
+            var parents = new Dictionary<int, List<int>>();
+            foreach (var m in all)
+            {
+                if (m.NextMatchId is not null) AddParent(m.NextMatchId.Value, m.Id);
+                if (m.LoserNextMatchId is not null) AddParent(m.LoserNextMatchId.Value, m.Id);
+            }
 
-            return all
-                .Where(m => BracketResolver.DownstreamIds(all, m).Overlaps(played))
-                .Select(m => m.Id)
-                .ToHashSet();
+            void AddParent(int childId, int parentId)
+            {
+                if (!parents.TryGetValue(childId, out var list))
+                    parents[childId] = list = new List<int>();
+                list.Add(parentId);
+            }
+
+            var locked = new HashSet<int>();
+            var queue = new Queue<int>();
+            foreach (var m in all)
+            {
+                bool played = m.Status == MatchStatus.Done
+                    || (m.Status == MatchStatus.Forfeit && m.WinnerTeamId is not null
+                        && !BracketResolver.IsWithdrawalForfeit(m, withdrawnTeamIds))
+                    || m.Maps.Any(map => map.ResultEnteredAt != null);
+                if (played) queue.Enqueue(m.Id);
+            }
+
+            while (queue.Count > 0)
+            {
+                var id = queue.Dequeue();
+                if (!parents.TryGetValue(id, out var feeders)) continue;
+                foreach (var feeder in feeders)
+                    if (locked.Add(feeder))
+                        queue.Enqueue(feeder);
+            }
+
+            return locked;
         }
 
         public static Dictionary<int, (int TeamAScore, int TeamBScore)> LatestScores(IEnumerable<MatchResultLog> logs) =>

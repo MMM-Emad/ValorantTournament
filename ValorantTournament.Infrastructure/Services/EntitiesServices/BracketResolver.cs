@@ -11,9 +11,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // Every match reachable from this one by following winner/loser links, through byes.
         // A team can walk several rounds without playing, so anything that asks "what depends
         // on this result" has to walk the whole graph, not just the next match.
-        public static HashSet<int> DownstreamIds(IEnumerable<Match> matches, Match match)
+        public static HashSet<int> DownstreamIds(IEnumerable<Match> matches, Match match) =>
+            DownstreamIds(matches.ToDictionary(m => m.Id), match);
+
+        // Overload for callers that already hold the bracket indexed, so the
+        // dictionary is built once per operation instead of once per match.
+        public static HashSet<int> DownstreamIds(IReadOnlyDictionary<int, Match> byId, Match match)
         {
-            var byId = matches.ToDictionary(m => m.Id);
             var seen = new HashSet<int>();
             var queue = new Queue<int>();
 
