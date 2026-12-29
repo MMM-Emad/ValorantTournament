@@ -20,10 +20,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private const int JoinCodeLength = 8;
 
         private readonly AppDbContext _context;
+        private readonly ITournamentAdminService _tournamentAdmins;
 
-        public TeamService(AppDbContext context)
+        public TeamService(AppDbContext context, ITournamentAdminService tournamentAdmins)
         {
             _context = context;
+            _tournamentAdmins = tournamentAdmins;
         }
 
         public async Task<TeamListResponseDTO> GetByTournamentAsync(int tournamentId, string? viewerUserId = null)
@@ -35,8 +37,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             // The admins of this tournament are the one non-member audience that needs the contact
             // ids, so the answer is worked out once for the whole list.
-            var viewerRunsTournament = viewerUserId is not null
-                && await _context.TournamentAdmins.AnyAsync(a => a.TournamentId == tournamentId && a.UserId == viewerUserId);
+            var viewerRunsTournament = await _tournamentAdmins.CanManageAsync(tournamentId, viewerUserId);
 
             var teams = await _context.Teams
                 .AsNoTracking()
@@ -96,8 +97,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var users = await LoadUsersAsync(new List<Team> { team });
 
-            var viewerRunsTournament = viewerUserId is not null
-                && await _context.TournamentAdmins.AnyAsync(a => a.TournamentId == team.TournamentId && a.UserId == viewerUserId);
+            var viewerRunsTournament = await _tournamentAdmins.CanManageAsync(team.TournamentId, viewerUserId);
 
             return new TeamResponseDTO { IsSuccess = true, Team = ToDTO(team, users, viewerUserId, viewerRunsTournament) };
         }
@@ -125,7 +125,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (await _context.TeamMembers.AnyAsync(m => m.TournamentId == tournament.Id && m.UserId == userId))
                 return new TeamResponseDTO { Message = "You are already in a team for this tournament!" };
 
-            if (await _context.TournamentAdmins.AnyAsync(a => a.TournamentId == tournament.Id && a.UserId == userId))
+            if (await _tournamentAdmins.CanManageAsync(tournament.Id, userId))
                 return new TeamResponseDTO { Message = "You run this tournament, so you cannot play in it!" };
 
             var team = new Team
@@ -381,7 +381,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (await _context.TeamMembers.AnyAsync(m => m.TournamentId == team.TournamentId && m.UserId == invited.Id))
                 return new InviteResponseDTO { Message = "This player is already in a team for this tournament!" };
 
-            if (await _context.TournamentAdmins.AnyAsync(a => a.TournamentId == team.TournamentId && a.UserId == invited.Id))
+            if (await _tournamentAdmins.CanManageAsync(team.TournamentId, invited.Id))
                 return new InviteResponseDTO { Message = "This player runs this tournament, so they cannot play in it!" };
 
             var now = DateTime.UtcNow;
@@ -549,7 +549,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (await _context.TeamMembers.AnyAsync(m => m.TournamentId == team.TournamentId && m.UserId == userId))
                 return new InviteResponseDTO { Message = "You are already in a team for this tournament!" };
 
-            if (await _context.TournamentAdmins.AnyAsync(a => a.TournamentId == team.TournamentId && a.UserId == userId))
+            if (await _tournamentAdmins.CanManageAsync(team.TournamentId, userId))
                 return new InviteResponseDTO { Message = "You run this tournament, so you cannot play in it!" };
 
             team.Members.Add(new TeamMember
@@ -1011,7 +1011,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 || await _context.TeamMembers.AnyAsync(m => m.TournamentId == team.TournamentId && m.UserId == userId))
                 return new TeamResponseDTO { Message = "You are already in a team for this tournament!" };
 
-            if (await _context.TournamentAdmins.AnyAsync(a => a.TournamentId == team.TournamentId && a.UserId == userId))
+            if (await _tournamentAdmins.CanManageAsync(team.TournamentId, userId))
                 return new TeamResponseDTO { Message = "You run this tournament, so you cannot play in it!" };
 
             if (team.Members.Count >= MaxTeamSize)

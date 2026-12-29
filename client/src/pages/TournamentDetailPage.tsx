@@ -360,6 +360,10 @@ export default function TournamentDetailPage() {
                 <Button to="/team" variant="ghost" size="md">
                   You are in {myTeam.name} — My team
                 </Button>
+              ) : isAdmin ? (
+                <span className="text-sm text-val-muted">
+                  You run this tournament, so you cannot register as a player.
+                </span>
               ) : (
                 <RegisterTeamButton
                   tournament={tournament}
@@ -383,7 +387,7 @@ export default function TournamentDetailPage() {
             </div>
           </div>
 
-          {registerOpen && signedIn && !myTeam && (
+          {registerOpen && signedIn && !myTeam && !isAdmin && (
             <Panel className="mt-6 p-6">
               <div className="grid gap-8 md:grid-cols-2">
                 <form
