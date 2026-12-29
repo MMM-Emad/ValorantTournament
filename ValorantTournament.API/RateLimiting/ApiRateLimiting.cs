@@ -64,12 +64,15 @@ namespace ValorantTournament.API.RateLimiting
         private const int TicketWritePermitsPerMinute = 20;
 
         // Guest tickets per IP per hour. Create is the tight one: the
-        // whole guest queue holds 50, so 5/hour from one address cannot
+        // whole guest queue holds 50, so 10/hour from one address cannot
         // fill it in minutes, while a cafe of locked-out players behind
-        // one NAT still gets a handful. Resend and close get 10 (closing
+        // one NAT still gets a handful. The limit counts failed attempts
+        // too (validation, already-open ticket, full queue), so it stays
+        // roomy enough for a guest fixing form mistakes. Resend and
+        // close get 10 (closing
         // your own ticket is one request; a loop needs creates too),
         // replies 30 (screenshot uploads), reads 120.
-        private const int GuestCreatePermitsPerHour = 5;
+        private const int GuestCreatePermitsPerHour = 10;
         private const int GuestResendPermitsPerHour = 10;
         private const int GuestClosePermitsPerHour = 10;
         private const int GuestReplyPermitsPerHour = 30;
