@@ -1,7 +1,9 @@
 ﻿import axios from 'axios'
 import { onIdentityChange, session, tokenStore } from './session'
 
-export const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:5002'
+// Set at build time (vite.config.ts refuses a production build without
+// it); the empty fallback means same-origin, never a baked-in localhost.
+export const API_URL = import.meta.env.VITE_API_URL ?? ''
 
 export const api = axios.create({
   baseURL: API_URL,

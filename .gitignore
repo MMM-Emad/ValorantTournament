@@ -371,3 +371,9 @@ appsettings.Production.json
 .env.*
 *.bak
 *.bacpac
+
+# The client's real env file stays local; the development defaults
+# and the example are tracked on purpose.
+client/.env
+!client/.env.development
+!client/.env.example
