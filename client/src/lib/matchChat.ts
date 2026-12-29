@@ -10,6 +10,7 @@ export type MatchRoomStatus = 'connecting' | 'live' | 'reconnecting' | 'offline'
 export type MatchRoomHandlers = {
   onMessage?: (message: ChatMessage) => void
   onVetoChanged?: () => void
+  onMatchChanged?: () => void
   onStatus?: (status: MatchRoomStatus) => void
   // Fired after every successful (re)join so the page can refetch what it
   // missed while the socket was down; pushes alone lose that window.
@@ -102,6 +103,7 @@ export async function connectMatchRoom(
 
   if (handlers.onMessage) connection.on('MessageReceived', handlers.onMessage)
   if (handlers.onVetoChanged) connection.on('VetoChanged', () => handlers.onVetoChanged?.())
+  if (handlers.onMatchChanged) connection.on('MatchChanged', () => handlers.onMatchChanged?.())
 
   // A reconnect is a brand new connection on the server, so the group has to be joined again.
   // Without this the room goes quiet for good after any network blip or API restart.

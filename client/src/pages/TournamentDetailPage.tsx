@@ -23,6 +23,7 @@ import { isNotFound } from '../api/http'
 import { errorMessage } from '../lib/api'
 import { useSession } from '../lib/session'
 import { toast } from '../lib/toast'
+import { INVITES_CHANGED } from '../components/Layout'
 import { useAdminScope } from '../lib/adminScope'
 import type { Bracket, Match, Team, Tournament } from '../types'
 
@@ -74,8 +75,16 @@ export default function TournamentDetailPage() {
   const { canManage } = useAdminScope()
   const me = useSession()
 
+  const meId = me?.id
   useEffect(() => {
     let alive = true
+    // Identity changed (logout/account switch on a shared device): the
+    // previous viewer's draft bracket and team data must not stay on
+    // screen while the refetch runs.
+    setBracket(null)
+    setBracketNote('')
+    setTeams([])
+    setMatches([])
     setLoading(true)
     getTournamentBySlug(slug ?? '')
       .then(async (found) => {
@@ -127,7 +136,7 @@ export default function TournamentDetailPage() {
     return () => {
       alive = false
     }
-  }, [slug, reloadKey])
+  }, [slug, reloadKey, meId])
 
   if (loading) {
     return (
@@ -250,6 +259,7 @@ export default function TournamentDetailPage() {
     try {
       const team = await action()
       toast.success(done(team))
+      window.dispatchEvent(new Event(INVITES_CHANGED))
       setRegisterOpen(false)
       setNewTeamName('')
       setJoinCode('')
@@ -321,17 +331,7 @@ export default function TournamentDetailPage() {
           </Link>
 
           <div className="mt-6 flex flex-wrap items-center gap-3">
-            <Chip
-              tone={
-                tournament.status === 'Running'
-                  ? 'live'
-                  : tournament.status === 'Registration'
-                    ? 'soon'
-                    : 'done'
-              }
-            >
-              {tournament.status === 'Running' ? 'Live' : tournament.status}
-            </Chip>
+            <DetailStatusChip tournament={tournament} />
             <span className="text-xs uppercase tracking-[0.08em] text-val-muted">
               {formatOf(tournament)}
             </span>
@@ -721,43 +721,26 @@ export default function TournamentDetailPage() {
                     title={bracketNote ? 'Not published yet' : 'Not drawn yet'}
                     hint={bracketNote || 'The bracket is drawn at random once registration closes.'}
                   />
-                  {isAdmin && !sectionError && (() => {
-                    const registered = teams.filter((t) => t.status === 'Registered').length
-                    const waiting = teams.some((t) => t.status === 'WithdrawalRequested')
-                    const reason =
-                      tournament.status === 'Finished'
-                        ? 'This tournament is finished.'
-                        : tournament.registrationOpen
-                          ? 'Registration is still open.'
-                          : registered < 2
-                            ? `Only ${registered} registered team${registered === 1 ? '' : 's'}; at least two are needed.`
-                            : waiting
-                              ? 'A withdrawal is waiting for a decision.'
-                              : ''
-                    return (
-                      <div className="flex flex-wrap items-center gap-3">
-                        <Button
-                          disabled={busy || Boolean(reason)}
-                          onClick={async () => {
-                            setBusy(true)
-                            try {
-                              const fresh = await generateBracket(tournament.id, false)
-                              setBracket(fresh?.bracket ?? null)
-                              await refreshAfterBracketChange()
-                              toast.success('Bracket drawn.')
-                            } catch (e) {
-                              toast.error(e instanceof Error ? errorMessage(e) : 'Could not draw the bracket.')
-                            } finally {
-                              setBusy(false)
-                            }
-                          }}
-                        >
-                          Draw the bracket
-                        </Button>
-                        {reason && <span className="text-xs text-val-muted">{reason}</span>}
-                      </div>
-                    )
-                  })()}
+                  {isAdmin && !sectionError && (
+                    <DrawBracketControl
+                      tournament={tournament}
+                      teams={teams}
+                      busy={busy}
+                      onDraw={async () => {
+                        setBusy(true)
+                        try {
+                          const fresh = await generateBracket(tournament.id, false)
+                          setBracket(fresh?.bracket ?? null)
+                          await refreshAfterBracketChange()
+                          toast.success('Bracket drawn.')
+                        } catch (e) {
+                          toast.error(e instanceof Error ? errorMessage(e) : 'Could not draw the bracket.')
+                        } finally {
+                          setBusy(false)
+                        }
+                      }}
+                    />
+                  )}
                 </div>
               ) : (
                 <>
@@ -964,7 +947,14 @@ export default function TournamentDetailPage() {
                         <Button
                           size="sm"
                           disabled={busy}
-                          onClick={() => void decideWithdrawal(team.id, true)}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Approve ${team.name}'s withdrawal? This cannot be undone; its open matches become forfeits.`,
+                              )
+                            )
+                              void decideWithdrawal(team.id, true)
+                          }}
                         >
                           Approve
                         </Button>
@@ -1030,7 +1020,7 @@ export default function TournamentDetailPage() {
                     )}
                     {isAdmin && tournament.status !== 'Finished' && (
                       <div className="mt-3 flex flex-wrap gap-2">
-                        {team.status !== 'Withdrawn' && (
+                        {team.status !== 'Withdrawn' && team.status !== 'Incomplete' && (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -1051,7 +1041,8 @@ export default function TournamentDetailPage() {
                             Disqualify
                           </Button>
                         )}
-                        {!tournament.bracketGeneratedAt && (
+                        {!tournament.bracketGeneratedAt &&
+                          team.status !== 'WithdrawalRequested' && (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -1113,6 +1104,76 @@ export default function TournamentDetailPage() {
           )}
         </div>
       </div>
+    </div>
+  )
+}
+
+
+
+// Leaf on the shared tick, same phase rule as the card badge: a future
+// registration reads Upcoming, not Registration/Closed.
+function DetailStatusChip({ tournament }: { tournament: Tournament }) {
+  const now = useNow()
+  const upcoming =
+    tournament.status === 'Registration' &&
+    now < new Date(tournament.registrationOpenAt).getTime()
+  return (
+    <Chip
+      tone={
+        tournament.status === 'Running'
+          ? 'live'
+          : tournament.status === 'Registration'
+            ? 'soon'
+            : 'done'
+      }
+    >
+      {tournament.status === 'Running'
+        ? 'Live'
+        : upcoming
+          ? 'Upcoming'
+          : tournament.status}
+    </Chip>
+  )
+}
+
+// Leaf on the shared tick: registrationOpen is computed by the server at
+// fetch time, so without this the Draw button stayed disabled after the
+// countdown hit zero until a manual refresh.
+function DrawBracketControl({
+  tournament,
+  teams,
+  busy,
+  onDraw,
+}: {
+  tournament: Tournament
+  teams: Team[]
+  busy: boolean
+  onDraw: () => Promise<void>
+}) {
+  const now = useNow()
+  const registered = teams.filter((t) => t.status === 'Registered').length
+  const waiting = teams.some((t) => t.status === 'WithdrawalRequested')
+  const registrationStillOpen =
+    tournament.status === 'Registration' &&
+    !tournament.bracketGeneratedAt &&
+    new Date(tournament.registrationOpenAt).getTime() <= now &&
+    now < new Date(tournament.registrationCloseAt).getTime()
+  const reason =
+    tournament.status === 'Finished'
+      ? 'This tournament is finished.'
+      : registrationStillOpen
+        ? 'Registration is still open.'
+        : registered < 2
+          ? `Only ${registered} registered team${registered === 1 ? '' : 's'}; at least two are needed.`
+          : waiting
+            ? 'A withdrawal is waiting for a decision.'
+            : ''
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <Button disabled={busy || Boolean(reason)} onClick={() => void onDraw()}>
+        Draw the bracket
+      </Button>
+      {reason && <span className="text-xs text-val-muted">{reason}</span>}
     </div>
   )
 }

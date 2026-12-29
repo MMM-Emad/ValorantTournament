@@ -101,6 +101,13 @@ export const session = {
   // which nothing on screen reads.
   updateIdentity(identity: { userName?: string; email?: string; role?: string; expiresOn?: string }) {
     if (!current) return
+    // A silent refresh carries the same profile almost every time;
+    // writing it anyway fired a storage event in every other tab on
+    // each token rotation for no change at all.
+    const changed = (Object.keys(identity) as (keyof typeof identity)[]).some(
+      (key) => identity[key] !== undefined && identity[key] !== current?.[key],
+    )
+    if (!changed) return
     current = { ...current, ...identity }
     localStorage.setItem(USER_KEY, JSON.stringify({ ...current, token: '' }))
     emit()

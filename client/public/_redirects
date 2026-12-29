@@ -1,1 +1,4 @@
-/*    /index.html   200
+/api/*    /index.html   404
+/hubs/*   /index.html   404
+/assets/* /index.html   404
+/*        /index.html   200

@@ -785,6 +785,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.Status == TeamStatus.Withdrawn)
                 return new TeamResponseDTO { Message = "This team has already withdrawn." };
 
+            // An incomplete team never entered the bracket: marking it
+            // Withdrawn put it in the standings and locked its players
+            // into a team that cannot play. Deleting it is the way out.
+            if (team.Status == TeamStatus.Incomplete)
+                return new TeamResponseDTO { Message = "This team is incomplete and never entered the bracket. Delete it instead of disqualifying it." };
+
             if (team.Tournament.Status == TournamentStatus.Finished)
                 return new TeamResponseDTO { Message = "This tournament is already finished." };
 

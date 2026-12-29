@@ -11,14 +11,24 @@ const HUE_PALETTE = [352, 196, 268, 32]
 const toneFor = (status: Tournament['status']) =>
   status === 'Running' ? 'live' : status === 'Registration' ? 'soon' : 'done'
 
-const labelFor = (tournament: Tournament) =>
+const labelFor = (tournament: Tournament, now: number) =>
   tournament.status === 'Running'
     ? 'Live now'
     : tournament.registrationOpen
       ? 'Open'
-      : tournament.status === 'Registration'
-        ? 'Closed'
-        : tournament.status
+      : tournament.status === 'Registration' &&
+          now < new Date(tournament.registrationOpenAt).getTime()
+        ? 'Upcoming'
+        : tournament.status === 'Registration'
+          ? 'Closed'
+          : tournament.status
+
+// Leaf on the shared tick so the badge flips Upcoming -> Open -> Closed
+// while the list sits open, without re-rendering every card each second.
+function StatusChip({ tournament }: { tournament: Tournament }) {
+  const now = useNow()
+  return <Chip tone={toneFor(tournament.status)}>{labelFor(tournament, now)}</Chip>
+}
 
 export function formatOf(tournament: Tournament | null | undefined) {
   if (!tournament) return ''
@@ -55,7 +65,7 @@ export function RegistrationCountdown({
   if ((tournament.status === 'Draft' || tournament.status === 'Registration') && opensAt > now) {
     return <Countdown target={tournament.registrationOpenAt} label="Opens in" className={className} />
   }
-  if (tournament.status === 'Registration') {
+  if (tournament.status === 'Registration' && !tournament.bracketGeneratedAt) {
     // Past the close time this reads "Registration closed" instead of
     // vanishing, so a countdown watched down to zero never flips back to a
     // stale "open" label.
@@ -117,7 +127,7 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
         </div>
 
         <div className="absolute left-4 top-4">
-          <Chip tone={toneFor(status)}>{labelFor(tournament)}</Chip>
+          <StatusChip tournament={tournament} />
         </div>
 
         {/* The card itself is a link; the share button stops the click from

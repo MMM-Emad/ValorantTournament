@@ -60,8 +60,17 @@ export default function MatchPage() {
   const [activeChat, setActiveChat] = useState<string>('shared')
   const [unread, setUnread] = useState<string[]>([])
   const activeChatRef = useRef('shared')
-  const [chatBody, setChatBody] = useState('')
-  const [chatFile, setChatFile] = useState<File | null>(null)
+  // Drafts are per channel: a private admin message typed, then a tab
+  // switch to the shared room and Enter, used to publish it to the
+  // opponent. Each room keeps its own text and attachment.
+  const [chatDrafts, setChatDrafts] = useState<Record<string, string>>({})
+  const [chatFiles, setChatFiles] = useState<Record<string, File | null>>({})
+  const chatBody = chatDrafts[activeChat] ?? ''
+  const chatFile = chatFiles[activeChat] ?? null
+  const setChatBody = (value: string) =>
+    setChatDrafts((prev) => ({ ...prev, [activeChat]: value }))
+  const setChatFile = (file: File | null) =>
+    setChatFiles((prev) => ({ ...prev, [activeChat]: file }))
   const [chatBusy, setChatBusy] = useState(false)
   const [roomStatus, setRoomStatus] = useState<MatchRoomStatus>('connecting')
   const [reconnectNonce, setReconnectNonce] = useState(0)
@@ -204,6 +213,8 @@ export default function MatchPage() {
       setUnread([])
       setChannels([])
       setChats(null)
+      setChatDrafts({})
+      setChatFiles({})
     }
 
     let connection: { stop: () => Promise<void> } | null = null
@@ -248,6 +259,7 @@ export default function MatchPage() {
               onStatus: setRoomStatus,
               // The veto finishing creates the maps, so the page refetches when it moves.
               onVetoChanged: () => void refresh(),
+              onMatchChanged: () => void refresh(),
               // Anything posted during a disconnect gap is refetched and merged.
               onRejoined: () => {
                 void refresh()
@@ -300,13 +312,16 @@ export default function MatchPage() {
     if (!match || chatBusy) return
     if (!chatBody.trim() && !chatFile) return
 
+    // Capture the channel: switching tabs while the send is in flight
+    // must clear the room sent from, not the one now open.
+    const channel = activeChat
     setChatBusy(true)
     try {
-      const teamId = activeChat === 'shared' ? null : Number(activeChat)
+      const teamId = channel === 'shared' ? null : Number(channel)
       const sent = await sendChat(match.id, chatBody, chatFile, teamId)
       addMessage(sent)
-      setChatBody('')
-      setChatFile(null)
+      setChatDrafts((prev) => ({ ...prev, [channel]: '' }))
+      setChatFiles((prev) => ({ ...prev, [channel]: null }))
     } catch (e) {
       toast.error(e instanceof Error ? errorMessage(e) : 'Could not send that.')
     } finally {

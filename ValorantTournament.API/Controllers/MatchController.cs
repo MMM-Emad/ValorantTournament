@@ -1,11 +1,13 @@
 ﻿using CloudinaryDotNet.Actions;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
 using ValorantTournament.API.Authorization;
 using ValorantTournament.Application.DTOs.MatchDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
+using ValorantTournament.API.Hubs;
 using ValorantTournament.Application.Wrappers;
 using ValorantTournament.Domain.Entites;
 
@@ -17,12 +19,19 @@ namespace ValorantTournament.API.Controllers
     {
         private readonly IMatchService _matchService;
         private readonly ITournamentAdminService _tournamentAdmins;
+        private readonly IHubContext<MatchChatHub> _hub;
 
-        public MatchController(IMatchService matchService, ITournamentAdminService tournamentAdmins)
+        public MatchController(IMatchService matchService, ITournamentAdminService tournamentAdmins, IHubContext<MatchChatHub> hub)
         {
             _matchService = matchService;
             _tournamentAdmins = tournamentAdmins;
+            _hub = hub;
         }
+
+        // Captains watching the match/veto page refetch on this instead of
+        // staring at a stale score until a manual refresh.
+        private Task BroadcastMatchChangedAsync(int matchId) =>
+            _hub.Clients.Group(MatchChatHub.GroupName(matchId)).SendAsync("MatchChanged", matchId);
 
         [HttpGet("tournament/{tournamentId:int}")]
         public async Task<IActionResult> GetByTournament(int tournamentId)
@@ -61,6 +70,7 @@ namespace ValorantTournament.API.Controllers
                 return NotFound(notFound);
             }
 
+            await BroadcastMatchChangedAsync(id);
             var response = ApiResponse.Success(result, "Match time updated successfully");
             return Ok(response);
         }
@@ -79,6 +89,7 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(badRequest);
             }
 
+            await BroadcastMatchChangedAsync(id);
             var response = ApiResponse.Success(result, "Map result saved");
             return Ok(response);
         }
@@ -97,6 +108,7 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(badRequest);
             }
 
+            await BroadcastMatchChangedAsync(id);
             var response = ApiResponse.Success(result, "Map result removed");
             return Ok(response);
         }
@@ -113,6 +125,7 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(badRequest);
             }
 
+            await BroadcastMatchChangedAsync(id);
             var response = ApiResponse.Success(result, "Forfeit recorded");
             return Ok(response);
         }
@@ -129,6 +142,7 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(badRequest);
             }
 
+            await BroadcastMatchChangedAsync(id);
             var response = ApiResponse.Success(result, "Result reverted");
             return Ok(response);
         }

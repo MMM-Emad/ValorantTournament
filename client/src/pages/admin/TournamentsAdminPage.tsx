@@ -275,7 +275,14 @@ export default function TournamentsAdminPage() {
           hasLowerBracket: editLower,
           registrationOpenAt: toIso(editOpenAt),
           registrationCloseAt: toIso(editCloseAt),
-          rules: editRules.trim() || null,
+          // "" clears the rules server-side; null means "unchanged", so
+          // clearing the box used to keep the old text silently. Send
+          // null only when the text is untouched (also keeps a locked
+          // tournament's other edits working).
+          rules:
+            editRules.trim() === (editing.rules ?? '').trim()
+              ? null
+              : editRules.trim(),
           discordInviteUrl: editDiscordInvite.trim(),
         }),
       'Tournament updated.',

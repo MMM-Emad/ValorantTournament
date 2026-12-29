@@ -282,8 +282,8 @@ same as before migrating.
    headers and every per-IP limit (rate limiting, login delay, feedback)
    is bypassable, whatever the limit is set to.
 6. Deploy API and client; confirm the client was built with `VITE_API_URL`
-   set to the production API URL (it is baked in at build time and defaults
-   to `http://localhost:5002`).
+   set to the production API URL (it is baked in at build time, and the
+   build now refuses to run without it or with a localhost value).
    Host them under one registrable domain if at all possible
    (`clutched.gg` + `api.clutched.gg`, or a reverse proxy for `/api` and
    `/hubs`): on unrelated domains the refresh cookie needs `SameSite=None`,
@@ -300,6 +300,14 @@ same as before migrating.
    `client/public/staticwebapp.config.json` (Azure Static Web Apps) and
    `client/public/web.config` (IIS / Azure App Service); each platform reads
    only its own file, so they can all stay. On any other host, configure the
-   equivalent fallback before announcing the link.
+   equivalent fallback before announcing the link. Every fallback excludes
+   `/api/*`, `/hubs/*` and `/assets/*`: if the client host also proxies the
+   API same-origin, those paths must reach the API, and a missing asset
+   must 404 instead of returning `index.html` with a 200.
+   Before announcing the link, also make the social preview images
+   absolute in `client/index.html`: `og:image` and `twitter:image` ship as
+   the relative `/og-image.png`, which Discord/WhatsApp will not resolve.
+   Replace them with `https://<client-host>/og-image.png` (and add
+   `og:url`) once the production domain exists.
 8. Confirm the uptime monitor and the backup task are still green after the
    deploy.

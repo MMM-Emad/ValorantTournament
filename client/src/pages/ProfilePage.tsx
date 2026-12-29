@@ -58,7 +58,6 @@ export default function ProfilePage() {
   const [emailPassword, setEmailPassword] = useState('')
   const [codeSent, setCodeSent] = useState(false)
   const [resendAt, setResendAt] = useState(0)
-  const now = useNow()
   const [emailError, setEmailError] = useState('')
   const [emailNotice, setEmailNotice] = useState('')
   const [emailBusy, setEmailBusy] = useState(false)
@@ -79,6 +78,19 @@ export default function ProfilePage() {
     setRiotId('')
     setCodeSent(false)
     setLoading(true)
+    // Drafts and errors belong to the previous account too.
+    setNewEmail('')
+    setEmailCode('')
+    setEmailPassword('')
+    setEmailError('')
+    setEmailNotice('')
+    setResendAt(0)
+    setCurrentPassword('')
+    setNewPassword('')
+    setConfirmPassword('')
+    setPasswordError('')
+    setDetailsError('')
+    setLoadError('')
   }
 
   // Latest values for applyProfile, so it can compute the next form state
@@ -350,22 +362,17 @@ export default function ProfilePage() {
               </label>
             )}
             {codeSent && (
-              <button
-                type="button"
-                disabled={emailBusy || now < resendAt}
-                onClick={() => {
-                  if (now >= resendAt) {
-                    setCodeSent(false)
-                    setEmailCode('')
-                    setEmailNotice('Enter your current password to send a new code.')
-                  }
+              <ResendCodeButton
+                resendAt={resendAt}
+                busy={emailBusy}
+                onResend={() => {
+                  setCodeSent(false)
+                  setEmailCode('')
+                  setEmailPassword('')
+                  setEmailError('')
+                  setEmailNotice('Enter your current password to send a new code.')
                 }}
-                className="text-xs font-semibold uppercase tracking-[0.08em] text-val-red disabled:text-val-muted"
-              >
-                {now < resendAt
-                  ? `Resend code in ${Math.ceil((resendAt - now) / 1000)}s`
-                  : 'Resend code'}
-              </button>
+              />
             )}
             {emailError && <Alert>{emailError}</Alert>}
             {emailNotice && <Alert tone="success">{emailNotice}</Alert>}
@@ -448,5 +455,32 @@ export default function ProfilePage() {
         </Panel>
       </section>
     </div>
+  )
+}
+
+// Leaf on the shared 1s tick: only this button re-renders each second
+// while the resend cooldown runs, not the whole profile page.
+function ResendCodeButton({
+  resendAt,
+  busy,
+  onResend,
+}: {
+  resendAt: number
+  busy: boolean
+  onResend: () => void
+}) {
+  const now = useNow()
+  const waiting = now < resendAt
+  return (
+    <button
+      type="button"
+      disabled={busy || waiting}
+      onClick={() => {
+        if (!waiting) onResend()
+      }}
+      className="text-xs font-semibold uppercase tracking-[0.08em] text-val-red disabled:text-val-muted"
+    >
+      {waiting ? `Resend code in ${Math.ceil((resendAt - now) / 1000)}s` : 'Resend code'}
+    </button>
   )
 }

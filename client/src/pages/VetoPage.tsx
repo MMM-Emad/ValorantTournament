@@ -33,7 +33,7 @@ export default function VetoPage() {
   const loadSeq = useRef(0)
   // Which team this user captains cannot change mid-veto; resolving it on
   // every load meant a listTeams call per veto step.
-  const myTeamFor = useRef<{ key: string; teamId: number | null } | null>(null)
+  const myTeamFor = useRef<{ key: string; teamId: number | null; at: number } | null>(null)
 
   const load = useCallback(async (silent = false) => {
     const seq = ++loadSeq.current
@@ -44,12 +44,20 @@ export default function VetoPage() {
       setMatch(result.match)
 
       if (result.match && userId) {
-        const key = `${result.match.tournamentId}:${userId}`
-        if (myTeamFor.current?.key !== key) {
+        // Keyed by the match's teams and re-resolved after 30s: a
+        // captain transfer mid-veto otherwise left the old captain
+        // acting (and the new one locked out) until a manual refresh.
+        // The hub watcher drops a removed captain within the same
+        // window; this keeps the page's own view in step.
+        const key = `${result.match.tournamentId}:${userId}:${result.match.teamAId}:${result.match.teamBId}`
+        if (
+          myTeamFor.current?.key !== key ||
+          Date.now() - myTeamFor.current.at > 30_000
+        ) {
           const teams = await listTeams(result.match.tournamentId)
           if (seq !== loadSeq.current) return
           const mine = teams.find((t: Team) => t.captainUserId === userId)
-          myTeamFor.current = { key, teamId: mine?.id ?? null }
+          myTeamFor.current = { key, teamId: mine?.id ?? null, at: Date.now() }
         }
         setMyTeamId(myTeamFor.current.teamId)
       }
@@ -108,7 +116,7 @@ export default function VetoPage() {
 
     const open = async () => {
       try {
-        const hub = await connectMatchRoom(matchId, { onVetoChanged: () => void load(true), onStatus: setLive, onRejoined: () => void load(true) })
+        const hub = await connectMatchRoom(matchId, { onVetoChanged: () => void load(true), onMatchChanged: () => void load(true), onStatus: setLive, onRejoined: () => void load(true) })
         if (cancelled) {
           await hub.stop()
           return
@@ -132,7 +140,7 @@ export default function VetoPage() {
     try {
       await startVeto(matchId)
       toast.success('Veto started.')
-      await load()
+      await load(true)
     } catch (e) {
       toast.error(e instanceof Error ? errorMessage(e) : 'Could not start the veto.')
     } finally {
@@ -146,7 +154,7 @@ export default function VetoPage() {
     try {
       await resetVeto(matchId)
       toast.success('Veto reset.')
-      await load()
+      await load(true)
     } catch (e) {
       toast.error(e instanceof Error ? errorMessage(e) : 'Could not reset the veto.')
     } finally {
@@ -154,12 +162,21 @@ export default function VetoPage() {
     }
   }
 
-  async function act(mapId: number, side?: 'Attack' | 'Defense') {
+  async function act(mapId: number, side?: 'Attack' | 'Defense', label?: string) {
     if (!veto) return
+    // A ban/pick cannot be taken back; one misclick used to decide it.
+    const verb =
+      veto.currentStepAction === 'Ban'
+        ? 'Ban'
+        : veto.currentStepAction === 'SidePick'
+          ? 'Choose'
+          : 'Pick'
+    if (!window.confirm(`${verb} ${label ?? side ?? 'this map'}? This cannot be undone.`))
+      return
     setBusy(true)
     try {
       await actVeto(matchId, veto.currentStepNumber, mapId, side)
-      await load()
+      await load(true)
     } catch (e) {
       toast.error(e instanceof Error ? errorMessage(e) : 'That action was refused.')
       void load(true)
@@ -309,7 +326,11 @@ export default function VetoPage() {
         </Panel>
       )}
 
-      {veto && (veto.state === 'Pending' || veto.state === 'Cancelled') && (
+      {veto &&
+        (veto.state === 'Pending' || veto.state === 'Cancelled') &&
+        match.status !== 'Done' &&
+        match.status !== 'Forfeit' &&
+        match.status !== 'Bye' && (
         <Panel className="mt-8 p-6">
           <p className="text-sm text-val-muted">
             {veto.state === 'Cancelled'
@@ -368,7 +389,7 @@ export default function VetoPage() {
                 <button
                   key={side}
                   disabled={!canAct || busy}
-                  onClick={() => act(0, side)}
+                  onClick={() => act(0, side, side)}
                   className={[
                     'panel-flat cut-tl-br h-24 border border-line text-xl font-semibold uppercase tracking-[0.08em] transition-all duration-200',
                     canAct ? 'hover:-translate-y-0.5 hover:border-val-red hover:shadow-[0_14px_32px_rgba(255,70,85,0.18)]' : 'cursor-not-allowed opacity-60',
@@ -384,7 +405,7 @@ export default function VetoPage() {
                 <button
                   key={map.id}
                   disabled={!canAct || busy}
-                  onClick={() => act(map.id)}
+                  onClick={() => act(map.id, undefined, map.name)}
                   className={[
                     'panel-flat cut-tl-br group relative h-28 overflow-hidden border border-line text-left transition-all duration-200',
                     canAct

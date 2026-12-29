@@ -114,10 +114,10 @@ export default function InvitesPage() {
         <div className="mt-10">
           <EmptyState
             title="No invites"
-            hint="Nothing is waiting on you and you have no pending invites out. Your team page is where you start a team and invite players."
+            hint="Nothing is waiting on you and you have no pending invites out. Registration happens on the tournament page."
             action={
-              <Button to="/team" size="sm" variant="ghost">
-                Go to my team
+              <Button to="/tournaments" size="sm" variant="ghost">
+                Find a tournament
               </Button>
             }
           />

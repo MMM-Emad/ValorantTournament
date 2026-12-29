@@ -73,8 +73,27 @@ async function requestRefresh(startedForId: string | undefined): Promise<string 
     // the player sign in again instead of running as A while showing B.
     if (session.get()?.id !== startedForId || data?.data?.id !== startedForId) {
       lastRefreshFailure = 'ended'
+      // Signed out in another tab while this refresh was in flight: the
+      // response just set a fresh cookie the logout never revoked.
+      // Kill it. (An account switch is different: the cookie may be the
+      // new account's, so it is left alone and the clear below stands.)
+      if (!session.get()) {
+        void axios
+          .post(
+            `${API_URL}/api/auth/revoke-token`,
+            {},
+            { withCredentials: true, headers: { 'X-Requested-With': 'XMLHttpRequest' } },
+          )
+          .catch(() => undefined)
+      }
       session.clear()
-      if (!window.location.pathname.startsWith('/login')) {
+      // Only bounce from pages that need an account; a public page
+      // simply continues as a guest.
+      const protectedPath =
+        ['/team', '/invites', '/profile', '/admin'].some((p) =>
+          window.location.pathname.startsWith(p),
+        ) || /^\/matches\/\d+\/veto/.test(window.location.pathname)
+      if (protectedPath && !window.location.pathname.startsWith('/login')) {
         const from = window.location.pathname + window.location.search
         window.location.href = `/login?from=${encodeURIComponent(from)}`
       }

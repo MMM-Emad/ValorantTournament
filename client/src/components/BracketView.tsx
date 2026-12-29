@@ -166,7 +166,11 @@ function RoundColumn({
   // measured instead of guessed with percentages.
   const cardsRef = useRef<HTMLDivElement | null>(null)
   const [spine, setSpine] = useState<{ top: number; height: number } | null>(null)
-  const linked = connector && round.matches.length > 1
+  const visibleCount = round.matches.filter((m) => m.status !== 'Bye').length
+  const linked = connector && visibleCount > 1
+  // A match turning into a bye keeps the round id and match count, so
+  // without the status signature the spine kept its old length.
+  const matchSignature = round.matches.map((m) => `${m.id}:${m.status}`).join(',')
 
   useLayoutEffect(() => {
     if (!linked) {
@@ -206,7 +210,7 @@ function RoundColumn({
       observer.disconnect()
       window.removeEventListener('resize', measure)
     }
-  }, [linked, round.id, round.matches.length])
+  }, [linked, round.id, matchSignature])
 
   async function save(next: string | null) {
     setBusy(true)
@@ -681,7 +685,11 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
                   {round.name}
                 </span>
                 <span className="mt-1 block text-xs uppercase tracking-[0.08em] text-val-muted/70">
-                  {round.matches.length} {round.matches.length === 1 ? 'match' : 'matches'} - BO
+                  {round.matches.filter((m) => m.status !== 'Bye').length}{' '}
+                  {round.matches.filter((m) => m.status !== 'Bye').length === 1
+                    ? 'match'
+                    : 'matches'}{' '}
+                  - BO
                   {round.bestOf}
                 </span>
               </button>
@@ -701,9 +709,11 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
                 )}
               </div>
               <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {active.matches.map((match) => (
-                  <MatchCard key={match.id} match={match} connector={false} />
-                ))}
+                {active.matches
+                  .filter((match) => match.status !== 'Bye')
+                  .map((match) => (
+                    <MatchCard key={match.id} match={match} connector={false} />
+                  ))}
               </div>
             </div>
           )}

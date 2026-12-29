@@ -4,6 +4,7 @@ import { AuthError, resetPassword } from '../api/auth'
 import AuthShell, { Alert, PasswordRules } from '../components/AuthShell'
 import { Button, Field } from '../components/ui'
 import { session } from '../lib/session'
+import { safeReturnTo } from '../lib/returnTo'
 
 export default function ResetPasswordPage() {
   const navigate = useNavigate()
@@ -29,7 +30,8 @@ export default function ResetPasswordPage() {
     try {
       await resetPassword(email.trim(), code.trim(), password)
       session.clear()
-      navigate(state?.from ? `/login?from=${encodeURIComponent(state.from)}` : '/login', {
+      const destination = safeReturnTo(location.search, state)
+      navigate(destination ? `/login?from=${encodeURIComponent(destination)}` : '/login', {
         state: { email: email.trim(), notice: 'Password changed. Sign in with the new one.' },
       })
     } catch (err) {

@@ -13,7 +13,15 @@ export function safeReturnTo(search: string, state: unknown): string | null {
   const fromState = (state as { from?: unknown } | null)?.from
   const from = new URLSearchParams(search).get('from')
     ?? (typeof fromState === 'string' ? fromState : null)
-  if (!from || !from.startsWith('/') || from.startsWith('//') || from.startsWith('/\\')) {
+  // Control characters (tab/newline) and backslashes anywhere: browsers
+  // strip tabs/newlines from URLs, so "/\t/evil.com" reads as
+  // protocol-relative after parsing and broke replaceState outright.
+  if (
+    !from ||
+    !from.startsWith('/') ||
+    from.startsWith('//') ||
+    [...from].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 || ch === '\\')
+  ) {
     return null
   }
   return from
