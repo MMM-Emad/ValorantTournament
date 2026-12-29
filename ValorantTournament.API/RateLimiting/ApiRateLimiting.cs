@@ -391,18 +391,38 @@ namespace ValorantTournament.API.RateLimiting
                 _resource = resource;
             }
 
-            // Null: this wrapper is cheap and the inner partitions
-            // idle out on their own schedule.
-            public override TimeSpan? IdleDuration => null;
+            // The middleware's partitioned limiter evicts a partition
+            // once its limiter reports idle for over ~10 seconds, and
+            // a null here meant never: one wrapper per (IP, email)
+            // login pair accumulated for the life of the process, so
+            // random-email logins at the 150/min IP cap added ~150
+            // entries a minute all tournament day. The wrapper holds
+            // no permits of its own (the counts live in the shared
+            // inner partitions, which replenish and idle out on
+            // their own), so reporting time since last use is safe:
+            // eviction only drops this delegating shell, and the
+            // next login for the same pair recreates it against the
+            // same inner buckets.
+            private long _lastUsedTick = Environment.TickCount64;
+
+            public override TimeSpan? IdleDuration =>
+                TimeSpan.FromMilliseconds(
+                    Environment.TickCount64 - Interlocked.Read(ref _lastUsedTick));
 
             public override RateLimiterStatistics? GetStatistics() => _inner.GetStatistics(_resource);
 
-            protected override RateLimitLease AttemptAcquireCore(int permitCount) =>
-                _inner.AttemptAcquire(_resource, permitCount);
+            protected override RateLimitLease AttemptAcquireCore(int permitCount)
+            {
+                Interlocked.Exchange(ref _lastUsedTick, Environment.TickCount64);
+                return _inner.AttemptAcquire(_resource, permitCount);
+            }
 
             protected override ValueTask<RateLimitLease> AcquireAsyncCore(
-                int permitCount, CancellationToken cancellationToken) =>
-                _inner.AcquireAsync(_resource, permitCount, cancellationToken);
+                int permitCount, CancellationToken cancellationToken)
+            {
+                Interlocked.Exchange(ref _lastUsedTick, Environment.TickCount64);
+                return _inner.AcquireAsync(_resource, permitCount, cancellationToken);
+            }
 
             protected override void Dispose(bool disposing)
             {
