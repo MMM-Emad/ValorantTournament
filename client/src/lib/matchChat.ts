@@ -1,5 +1,5 @@
 ﻿import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr'
-import type { HubConnection } from '@microsoft/signalr'
+import type { HubConnection, IRetryPolicy } from '@microsoft/signalr'
 import { CHAT_HUB_URL } from '../api/chat'
 import { onIdentityChange, session, tokenStore } from './session'
 import { refreshAccessToken } from './api'
@@ -12,8 +12,10 @@ export type MatchRoomHandlers = {
   onVetoChanged?: () => void
   onMatchChanged?: () => void
   onStatus?: (status: MatchRoomStatus) => void
-  // Fired after every successful (re)join so the page can refetch what it
-  // missed while the socket was down; pushes alone lose that window.
+  // Fired after a reconnect rejoin (not the first connect — the page
+  // already loaded everything before opening the socket, and firing it
+  // there doubled every fetch) so the page can refetch what it missed
+  // while the socket was down; pushes alone lose that window.
   onRejoined?: () => void
 }
 
@@ -65,6 +67,19 @@ function refreshForReconnect(): Promise<string | null> {
   return forcedRefresh
 }
 
+// The default policy retries at 0/2/10/30s in lockstep: when the JWT
+// expiry or a server restart drops every socket at once, they all come
+// back in the same second. Jittered exponential backoff spreads the
+// herd; after the last attempt the connection closes and the page's
+// Reconnect button is the way back, as before.
+const jitteredReconnect: IRetryPolicy = {
+  nextRetryDelayInMilliseconds: ({ previousRetryCount }) => {
+    const steps = [1_000, 3_000, 6_000, 12_000, 24_000, 30_000]
+    if (previousRetryCount >= steps.length) return null
+    return steps[previousRetryCount] * (0.5 + Math.random())
+  },
+}
+
 export async function connectMatchRoom(
   matchId: number,
   handlers: MatchRoomHandlers,
@@ -89,7 +104,7 @@ export async function connectMatchRoom(
         return (await refreshAccessToken()) ?? current ?? ''
       },
     })
-    .withAutomaticReconnect()
+    .withAutomaticReconnect(jitteredReconnect)
     .configureLogging(LogLevel.Warning)
     .build()
 
@@ -152,7 +167,6 @@ export async function connectMatchRoom(
       await connection.start()
       await join()
     }
-    handlers.onRejoined?.()
   } catch (e) {
     // A refused join used to leak the open socket and leave the page stuck on
     // "connecting" forever: nothing stopped the connection and no status ever

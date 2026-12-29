@@ -43,6 +43,13 @@ export default function VetoPage() {
       if (seq !== loadSeq.current) return
       setMatch(result.match)
 
+      // Locked and not ours to run: teams/veto/SignalR would only be
+      // refused. MatchLock checks silently until it opens.
+      if (result.match?.isLocked && !canManage(result.match.tournamentId)) {
+        setVeto(null)
+        return
+      }
+
       if (result.match && userId) {
         // Keyed by the match's teams and re-resolved after 30s: a
         // captain transfer mid-veto otherwise left the old captain
@@ -93,11 +100,24 @@ export default function VetoPage() {
     } finally {
       if (!silent) setLoading(false)
     }
-  }, [matchId, userId])
+  }, [matchId, userId, canManage])
 
   useEffect(() => {
     void load()
   }, [load])
+
+  // MatchLock's silent check: refetch the match only while it stays
+  // locked; once open, a full silent load pulls teams and veto in.
+  const checkUnlock = useCallback(async () => {
+    try {
+      const result = await getMatch(matchId)
+      setMatch(result.match)
+      if (result.match && (!result.match.isLocked || canManage(result.match.tournamentId)))
+        void load(true)
+    } catch {
+      // Best effort; MatchLock re-arms and checks again.
+    }
+  }, [matchId, canManage, load])
 
   // Live veto: the other captain's pick lands here without a refresh. Only
   // opened once the match is loaded and this user is actually in the room —
@@ -105,6 +125,7 @@ export default function VetoPage() {
   // first and being refused left the page claiming to connect forever.
   const inRoom =
     match !== null &&
+    !(match.isLocked && !canManage(match.tournamentId)) &&
     (canManage(match.tournamentId) ||
       (myTeamId !== null && (myTeamId === match.teamAId || myTeamId === match.teamBId)))
 
@@ -239,7 +260,7 @@ export default function VetoPage() {
           {match.teamAName ?? 'TBD'} <span className="text-val-muted">vs</span> {match.teamBName ?? 'TBD'}
         </h1>
 
-        <MatchLock scheduledAt={match.scheduledAt} />
+        <MatchLock scheduledAt={match.scheduledAt} onCheckUnlock={() => void checkUnlock()} />
       </div>
     )
   }

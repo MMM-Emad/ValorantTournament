@@ -99,7 +99,11 @@ export default function MatchPage() {
       const result = await getMatch(matchId)
       setMatch(result.match)
       setTime(toLocalInput(result.match?.ownScheduledAt ?? null))
-      if (signedIn) {
+      // A locked room the viewer does not run answers veto/chat with
+      // refusals; do not fire those requests until it opens.
+      const lockedForViewer =
+        result.match?.isLocked && !canManage(result.match.tournamentId)
+      if (signedIn && !lockedForViewer) {
         try {
           const vetoResult = await getVeto(matchId)
           setVeto(vetoResult.veto)
@@ -116,7 +120,7 @@ export default function MatchPage() {
     } finally {
       setLoading(false)
     }
-  }, [matchId, signedIn])
+  }, [matchId, signedIn, canManage])
 
   useEffect(() => {
     void load()
@@ -126,6 +130,7 @@ export default function MatchPage() {
     try {
       const result = await getMatch(matchId)
       setMatch(result.match)
+      if (result.match?.isLocked && !canManage(result.match.tournamentId)) return
       try {
         const vetoResult = await getVeto(matchId)
         setVeto(vetoResult.veto)
@@ -144,7 +149,21 @@ export default function MatchPage() {
     } catch {
       // A live refresh is best effort; the page keeps what it already shows.
     }
-  }, [matchId])
+  }, [matchId, canManage])
+
+  // MatchLock's silent check: refetch the match only. Once it opens (or
+  // the viewer turns out to run it), the full refresh pulls the veto in
+  // and the chat effect below unblocks on the lock flip.
+  const checkUnlock = useCallback(async () => {
+    try {
+      const result = await getMatch(matchId)
+      setMatch(result.match)
+      if (result.match && (!result.match.isLocked || canManage(result.match.tournamentId)))
+        void refresh()
+    } catch {
+      // Best effort; MatchLock re-arms and checks again.
+    }
+  }, [matchId, canManage, refresh])
 
   const addMessage = useCallback(
     (message: ChatMessage) => {
@@ -187,6 +206,9 @@ export default function MatchPage() {
   // object, and depending on it tore the chat connection down and refetched
   // the whole history each time.
   const loadedMatchId = match?.id ?? null
+  const lockedForViewer = Boolean(
+    match?.isLocked && !canManage(match.tournamentId),
+  )
 
   const chatScopeRef = useRef('')
   const teamKey = `${match?.teamAId ?? ''}:${match?.teamBId ?? ''}`
@@ -196,7 +218,7 @@ export default function MatchPage() {
     // old match still in state until the new one loads. Until they agree,
     // show no chat at all: merging would carry the previous match's
     // private rooms into the new match's tabs.
-    if (!loadedMatchId || !userId || loadedMatchId !== matchId) {
+    if (!loadedMatchId || !userId || loadedMatchId !== matchId || lockedForViewer) {
       setChats(null)
       setChannels([])
       setUnread([])
@@ -299,7 +321,7 @@ export default function MatchPage() {
     // rejoin groups — instead of missing the new captain's private
     // messages until a manual refresh. The string is stable across
     // ordinary refreshes, so this cannot loop.
-  }, [loadedMatchId, matchId, userId, addMessage, mergeMessages, refresh, reconnectNonce, teamKey])
+  }, [loadedMatchId, matchId, userId, addMessage, mergeMessages, refresh, reconnectNonce, teamKey, lockedForViewer])
 
   useEffect(() => {
     // Scroll inside the chat box only, and only when the reader is already
@@ -403,7 +425,7 @@ export default function MatchPage() {
           {match.teamAName ?? 'TBD'} <span className="text-val-muted">vs</span> {match.teamBName ?? 'TBD'}
         </h1>
 
-        <MatchLock scheduledAt={match.scheduledAt} />
+        <MatchLock scheduledAt={match.scheduledAt} onCheckUnlock={() => void checkUnlock()} />
       </div>
     )
   }
