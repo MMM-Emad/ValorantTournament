@@ -859,6 +859,7 @@ export default function TournamentDetailPage() {
 
                   <BracketView
                     bracket={bracket}
+                    myTeamId={myTeam?.id ?? null}
                     onSaved={async () => {
                       const fresh = await getBracket(tournament.id).catch(() => null)
                       if (fresh?.bracket) setBracket(fresh.bracket)

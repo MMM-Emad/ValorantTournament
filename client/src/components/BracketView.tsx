@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+﻿import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Chip } from './ui'
 import { setRoundTime } from '../api/bracket'
@@ -65,7 +65,15 @@ function Side({
   )
 }
 
-function MatchCard({ match, connector }: { match: Match; connector: boolean }) {
+const MatchCard = memo(function MatchCard({
+  match,
+  connector,
+  highlighted = false,
+}: {
+  match: Match
+  connector: boolean
+  highlighted?: boolean
+}) {
   const played = match.status === 'Done' || match.status === 'Forfeit'
   // A live series shows map wins: teamAScore/teamBScore are the decided
   // result from the log and stay 0-0 until the series ends, so reading
@@ -80,7 +88,11 @@ function MatchCard({ match, connector }: { match: Match; connector: boolean }) {
       {...(match.status === 'Bye' ? {} : { 'data-bracket-card': true })}
       className={[
         'panel-flat cut-tr relative border px-4 py-3 transition-all duration-200',
-        match.status === 'AwaitingResult' ? 'border-val-red/45 shadow-[0_0_24px_rgba(255,70,85,0.10)]' : 'border-line',
+        highlighted
+          ? 'border-val-red shadow-[0_0_0_2px_rgba(255,70,85,0.55)]'
+          : match.status === 'AwaitingResult'
+            ? 'border-val-red/45 shadow-[0_0_24px_rgba(255,70,85,0.10)]'
+            : 'border-line',
         empty ? 'opacity-60' : '',
         match.teamAName || match.teamBName ? 'hover:-translate-y-0.5 hover:border-val-red/60' : '',
       ].join(' ')}
@@ -122,14 +134,12 @@ function MatchCard({ match, connector }: { match: Match; connector: boolean }) {
   )
 
   // A bye is not a match anyone plays: leave its slot empty so the
-  // bracket keeps its shape without a card saying so. The invisible
-  // copy holds the exact height a real card would.
+  // bracket keeps its shape without a card saying so. A plain spacer
+  // holds roughly a card's height — at 300 teams there are 200+ byes,
+  // and a full invisible card DOM for each was pure weight. The
+  // column's justify-around absorbs the small height difference.
   if (match.status === 'Bye')
-    return (
-      <div aria-hidden className="invisible">
-        {body}
-      </div>
-    )
+    return <div aria-hidden className={match.scheduledAt ? 'h-40' : 'h-32'} />
 
   if (empty) return body
 
@@ -138,18 +148,20 @@ function MatchCard({ match, connector }: { match: Match; connector: boolean }) {
       {body}
     </Link>
   )
-}
+})
 
 function RoundColumn({
   round,
   onSaved,
   connector,
   tournamentId,
+  highlightMatchId,
 }: {
   round: BracketRound
   onSaved: () => void
   connector: boolean
   tournamentId: number
+  highlightMatchId?: number | null
 }) {
   // Round times are a tournament admin's to set, on their own tournament.
   const { canManage } = useAdminScope()
@@ -202,9 +214,11 @@ function RoundColumn({
     }
 
     measure()
+    // Observe the column box only: its height changes whenever a card
+    // does, and observing every card meant 300-511 observers on a big
+    // bracket for the same signal.
     const observer = new ResizeObserver(measure)
     observer.observe(box)
-    box.querySelectorAll('[data-bracket-card]').forEach((card) => observer.observe(card))
     window.addEventListener('resize', measure)
     return () => {
       observer.disconnect()
@@ -296,7 +310,7 @@ function RoundColumn({
           />
         )}
         {round.matches.map((match) => (
-          <MatchCard key={match.id} match={match} connector={linked} />
+          <MatchCard key={match.id} match={match} connector={linked} highlighted={match.id === highlightMatchId} />
         ))}
       </div>
     </div>
@@ -367,7 +381,22 @@ function BracketViewport({ rounds, focusIndex, children }: {
       return
     }
     const column = content.querySelectorAll<HTMLElement>('[data-round-column]')[focusIndex]
-    apply({ k: 1, x: column ? 24 - column.offsetLeft : 24, y: 24 })
+    // Centre the column's first card vertically: on a big bracket the
+    // current round's cards sit thousands of pixels down (the final of
+    // a 512-slot draw is around y=22,400), so pinning y to the top
+    // opened on empty space.
+    let y = 24
+    const card = column?.querySelector<HTMLElement>('[data-bracket-card]')
+    if (card) {
+      let top = 0
+      let node: HTMLElement | null = card
+      while (node && node !== content) {
+        top += node.offsetTop
+        node = node.offsetParent as HTMLElement | null
+      }
+      y = win.clientHeight / 2 - (top + card.offsetHeight / 2)
+    }
+    apply({ k: 1, x: column ? 24 - column.offsetLeft : 24, y })
   }, [apply, focusIndex])
 
   // Open on the current round; refit when the bracket side switches. A
@@ -533,7 +562,7 @@ function BracketViewport({ rounds, focusIndex, children }: {
     >
       <div
         ref={contentRef}
-        className="absolute left-0 top-0 w-max origin-top-left will-change-transform"
+        className={`absolute left-0 top-0 w-max origin-top-left ${grabbing ? 'will-change-transform' : ''}`}
         style={view ? { transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` } : { visibility: 'hidden' }}
       >
         {children}
@@ -556,13 +585,32 @@ function BracketViewport({ rounds, focusIndex, children }: {
   )
 }
 
-export default function BracketView({ bracket, onSaved }: { bracket: Bracket; onSaved?: () => void }) {
+const PAGE_SIZE = 24
+
+export default function BracketView({
+  bracket,
+  onSaved,
+  myTeamId,
+}: {
+  bracket: Bracket
+  onSaved?: () => void
+  myTeamId?: number | null
+}) {
   const afterSave = onSaved ?? (() => window.location.reload())
   const hasLower = bracket.hasLowerBracket && bracket.lowerBracket.length > 0
+  // Past 32 teams the side-by-side canvas is tens of thousands of
+  // pixels tall — beyond GPU texture limits on mobile — so large
+  // brackets open one round at a time. The canvas stays one toggle
+  // away for anyone who wants it.
+  const large = bracket.teamCount > 32
 
   const [side, setSide] = useState<'upper' | 'lower'>('upper')
   const [roundId, setRoundId] = useState<number | null>(null)
-  const [columns, setColumns] = useState(true)
+  const [columns, setColumns] = useState(!large)
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(0)
+  const [highlightMatchId, setHighlightMatchId] = useState<number | null>(null)
+  const gridRef = useRef<HTMLDivElement | null>(null)
 
   const upperRounds: BracketRound[] = bracket.grandFinal
     ? [
@@ -608,7 +656,71 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
   const switchSide = (next: 'upper' | 'lower') => {
     setSide(next)
     setRoundId(null)
+    setPage(0)
   }
+
+  // Every match on both sides, tagged with where it lives, for search
+  // and jump-to-my-match.
+  const located = useMemo(() => {
+    const out: { match: Match; side: 'upper' | 'lower'; round: BracketRound }[] = []
+    const collect = (list: BracketRound[], which: 'upper' | 'lower') => {
+      for (const round of list)
+        for (const match of round.matches)
+          if (match.status !== 'Bye') out.push({ match, side: which, round })
+    }
+    collect(upperRounds, 'upper')
+    collect(bracket.lowerBracket, 'lower')
+    return out
+    // upperRounds is rebuilt each render from bracket; key on bracket.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bracket])
+
+  const jumpTo = useCallback(
+    (target: { match: Match; side: 'upper' | 'lower'; round: BracketRound }) => {
+      setSide(target.side)
+      setColumns(false)
+      setRoundId(target.round.id)
+      setHighlightMatchId(target.match.id)
+      const siblings = target.round.matches.filter((m) => m.status !== 'Bye')
+      const index = siblings.findIndex((m) => m.id === target.match.id)
+      setPage(index >= 0 ? Math.floor(index / PAGE_SIZE) : 0)
+      setQuery('')
+      // After the round/page render, bring the card into view.
+      window.setTimeout(() => {
+        gridRef.current
+          ?.querySelector('[data-highlighted="true"]')
+          ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      }, 50)
+    },
+    [],
+  )
+
+  const searchResults = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (q.length < 2) return []
+    return located
+      .filter(
+        ({ match }) =>
+          match.teamAName?.toLowerCase().includes(q) ||
+          match.teamBName?.toLowerCase().includes(q),
+      )
+      .slice(0, 8)
+  }, [located, query])
+
+  const myMatch = useMemo(() => {
+    if (!myTeamId) return null
+    const mine = located.filter(
+      ({ match }) => match.teamAId === myTeamId || match.teamBId === myTeamId,
+    )
+    return (
+      mine.find(({ match }) => match.status === 'AwaitingResult') ??
+      mine.find(
+        ({ match }) => match.status !== 'Done' && match.status !== 'Forfeit',
+      ) ??
+      mine[mine.length - 1] ??
+      null
+    )
+  }, [located, myTeamId])
 
   return (
     <div className="space-y-6">
@@ -642,6 +754,43 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
           </div>
         </div>
 
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative">
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Find team"
+              aria-label="Find team"
+              className="w-44 border border-line bg-ink-deep px-3 py-2 text-xs uppercase tracking-[0.08em] text-val-white placeholder:text-val-muted/60"
+            />
+            {searchResults.length > 0 && (
+              <div className="absolute left-0 top-full z-20 mt-1 w-72 border border-line bg-ink-deep shadow-xl">
+                {searchResults.map(({ match, round, side: matchSide }) => (
+                  <button
+                    key={match.id}
+                    onClick={() => jumpTo({ match, round, side: matchSide })}
+                    className="block w-full px-3 py-2 text-left text-xs uppercase tracking-[0.08em] text-val-muted transition-colors hover:bg-surface-2 hover:text-val-white"
+                  >
+                    {match.teamAName ?? 'TBD'} vs {match.teamBName ?? 'TBD'}
+                    <span className="mt-0.5 block text-val-muted/60">
+                      {matchSide === 'lower' ? 'Lower - ' : ''}
+                      {round.name}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {myMatch && (
+            <button
+              onClick={() => jumpTo(myMatch)}
+              className="text-xs font-semibold uppercase tracking-[0.08em] text-val-red transition-colors hover:text-val-white"
+            >
+              Jump to my match
+            </button>
+          )}
+        </div>
+
         <button
           onClick={() => setColumns((value) => !value)}
           className="group inline-flex items-center gap-2.5 text-xs font-semibold uppercase text-val-red transition-colors hover:text-val-white"
@@ -663,6 +812,7 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
                 onSaved={afterSave}
                 connector={index < rounds.length - 1}
                 tournamentId={bracket.tournamentId}
+                highlightMatchId={highlightMatchId}
               />
             ))}
           </div>
@@ -673,7 +823,7 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
             {rounds.map((round) => (
               <button
                 key={round.id}
-                onClick={() => setRoundId(round.id)}
+                onClick={() => { setRoundId(round.id); setPage(0) }}
                 className={[
                   'shrink-0 border px-3 py-2 text-left transition-colors duration-200',
                   active?.id === round.id
@@ -708,13 +858,48 @@ export default function BracketView({ bracket, onSaved }: { bracket: Bracket; on
                   </p>
                 )}
               </div>
-              <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {active.matches
-                  .filter((match) => match.status !== 'Bye')
-                  .map((match) => (
-                    <MatchCard key={match.id} match={match} connector={false} />
-                  ))}
-              </div>
+              {(() => {
+                const visible = active.matches.filter((match) => match.status !== 'Bye')
+                const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE))
+                const safePage = Math.min(page, pageCount - 1)
+                const shown = visible.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE)
+                return (
+                  <>
+                    <div ref={gridRef} className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                      {shown.map((match) => (
+                        <div key={match.id} data-highlighted={match.id === highlightMatchId}>
+                          <MatchCard
+                            match={match}
+                            connector={false}
+                            highlighted={match.id === highlightMatchId}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    {pageCount > 1 && (
+                      <div className="mt-4 flex items-center gap-3 text-xs font-semibold uppercase tracking-[0.08em]">
+                        <button
+                          disabled={safePage === 0}
+                          onClick={() => setPage(safePage - 1)}
+                          className="border border-line px-3 py-1.5 text-val-muted transition-colors hover:border-val-red/60 hover:text-val-white disabled:opacity-40"
+                        >
+                          Prev
+                        </button>
+                        <span className="tabular text-val-muted">
+                          Page {safePage + 1} / {pageCount}
+                        </span>
+                        <button
+                          disabled={safePage >= pageCount - 1}
+                          onClick={() => setPage(safePage + 1)}
+                          className="border border-line px-3 py-1.5 text-val-muted transition-colors hover:border-val-red/60 hover:text-val-white disabled:opacity-40"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
             </div>
           )}
         </>
