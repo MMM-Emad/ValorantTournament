@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { closeGuestTicket, getGuestTicket, replyGuestTicket } from '../api/tickets'
@@ -11,14 +11,34 @@ import type { SupportTicket } from '../types'
 // the credential. Closing deletes the ticket completely, so after that
 // this page only says so — the link stops working.
 export default function GuestTicketPage() {
-  const { token = '' } = useParams()
+  // New links carry the token in the hash (never sent to a server);
+  // links emailed before that carry it in the path. Either way it is
+  // read once into memory and stripped from the address bar, so it
+  // does not sit in browser history on a shared machine. Memory only:
+  // a refresh loses it and the emailed link (or a fresh one) is the
+  // way back in.
+  const { token: pathToken = '' } = useParams()
+  const [token] = useState(() => {
+    const hash = window.location.hash.slice(1)
+    try {
+      return decodeURIComponent(hash) || pathToken
+    } catch {
+      return hash || pathToken
+    }
+  })
   const [ticket, setTicket] = useState<SupportTicket | null>(null)
   const [deleted, setDeleted] = useState(false)
+
+  useEffect(() => {
+    if (window.location.hash || pathToken)
+      window.history.replaceState(null, '', '/support/guest')
+  }, [pathToken])
 
   const query = useQuery({
     queryKey: ['guest-ticket', token],
     queryFn: () => getGuestTicket(token),
     retry: false,
+    enabled: token.length > 0,
   })
   const shown = ticket ?? query.data
 
@@ -48,18 +68,22 @@ export default function GuestTicketPage() {
             </Button>
           </div>
         </div>
-      ) : query.isError ? (
+      ) : query.isError || !token ? (
         <div className="mt-10">
           <EmptyState
             title="This link does not open a ticket"
-            hint="It may be an old link, or the ticket was already closed and deleted. Ask for a new link on the support page."
+            hint="It may be an old link, the page was refreshed, or the ticket was already closed and deleted. Open the link from your email again, or ask for a new one on the support page."
           />
           <div className="mt-6 text-center">
             <Button to="/support" size="sm" variant="ghost">
               Go to support
             </Button>
           </div>
-          <p className="mt-4 text-center text-[13px] text-val-muted">{errorMessage(query.error)}</p>
+          {query.isError && (
+            <p className="mt-4 text-center text-[13px] text-val-muted">
+              {errorMessage(query.error)}
+            </p>
+          )}
         </div>
       ) : (
         shown && (

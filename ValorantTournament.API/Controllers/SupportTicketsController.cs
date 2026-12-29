@@ -103,8 +103,10 @@ namespace ValorantTournament.API.Controllers
         // Guest tickets: no account, for someone who cannot sign in at
         // all. The emailed secret link is the credential, the service
         // caps them at 50 open, and closing deletes the ticket outright.
+        // The token travels in a header on fixed routes, never in the
+        // path: paths land in proxy and access logs, headers do not.
         [AllowAnonymous]
-        [EnableRateLimiting(RateLimitPolicies.TicketWrite)]
+        [EnableRateLimiting(RateLimitPolicies.GuestTicket)]
         [HttpPost("guest")]
         [RequestSizeLimit(6 * 1024 * 1024)]
         public async Task<IActionResult> CreateGuest([FromForm] CreateGuestTicketForm form)
@@ -114,33 +116,38 @@ namespace ValorantTournament.API.Controllers
         }
 
         [AllowAnonymous]
-        [HttpGet("guest/{token}")]
-        public async Task<IActionResult> GetGuest(string token)
+        [EnableRateLimiting(RateLimitPolicies.GuestTicket)]
+        [HttpGet("guest")]
+        public async Task<IActionResult> GetGuest(
+            [FromHeader(Name = "X-Guest-Token")] string? token)
         {
-            var result = await _tickets.GetGuestAsync(token);
+            var result = await _tickets.GetGuestAsync(token ?? string.Empty);
             return Respond(result);
         }
 
         [AllowAnonymous]
-        [EnableRateLimiting(RateLimitPolicies.TicketWrite)]
-        [HttpPost("guest/{token}/reply")]
+        [EnableRateLimiting(RateLimitPolicies.GuestTicket)]
+        [HttpPost("guest/reply")]
         [RequestSizeLimit(6 * 1024 * 1024)]
-        public async Task<IActionResult> ReplyGuest(string token, [FromForm] ReplyTicketForm form)
+        public async Task<IActionResult> ReplyGuest(
+            [FromHeader(Name = "X-Guest-Token")] string? token, [FromForm] ReplyTicketForm form)
         {
-            var result = await _tickets.ReplyGuestAsync(token, form);
+            var result = await _tickets.ReplyGuestAsync(token ?? string.Empty, form);
             return Respond(result);
         }
 
         [AllowAnonymous]
-        [HttpPost("guest/{token}/close")]
-        public async Task<IActionResult> CloseGuest(string token)
+        [EnableRateLimiting(RateLimitPolicies.GuestTicket)]
+        [HttpPost("guest/close")]
+        public async Task<IActionResult> CloseGuest(
+            [FromHeader(Name = "X-Guest-Token")] string? token)
         {
-            var result = await _tickets.CloseGuestAsync(token);
+            var result = await _tickets.CloseGuestAsync(token ?? string.Empty);
             return Respond(result);
         }
 
         [AllowAnonymous]
-        [EnableRateLimiting(RateLimitPolicies.TicketWrite)]
+        [EnableRateLimiting(RateLimitPolicies.GuestTicket)]
         [HttpPost("guest/resend-link")]
         public async Task<IActionResult> ResendGuestLink([FromBody] ResendGuestLinkForm form)
         {

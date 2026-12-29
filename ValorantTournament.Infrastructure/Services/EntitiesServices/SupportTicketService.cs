@@ -47,6 +47,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // mail-bomb an inbox or rotate a victim's link in a loop.
         private static readonly ConcurrentDictionary<string, List<DateTime>> ResendBudget = new();
         private static readonly object ResendGate = new();
+
+        // Guest emails share the Brevo quota with password resets and
+        // email changes, so they get a hard global ceiling well under
+        // it: a create/close loop from many addresses can waste guest
+        // mail, never the auth mail. In memory like the other budgets
+        // (single instance); a restart refills it, which only matters
+        // under an active flood.
+        private const int MaxGuestEmailsPerDay = 100;
+        private static readonly object GuestEmailGate = new();
+        private static DateTime _guestEmailDayUtc;
+        private static int _guestEmailsToday;
         private const long MaxImageSize = 5 * 1024 * 1024;
         private static readonly string[] AllowedExtensions = { ".png", ".jpg", ".jpeg", ".webp" };
 
@@ -242,8 +253,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // at the original link (only its hash is stored, so no new
             // link can be minted here — resend covers a lost one).
             if (fromAdmin && ticket.GuestEmail is not null && !guestAlreadyNotified)
-                SendGuestEmailInBackground(ticket.GuestEmail,
-                    EmailTemplates.GuestTicketAdminReplied(ticket.Title, SupportUrl()));
+            {
+                if (TryReserveGuestEmail())
+                    SendGuestEmailInBackground(ticket.GuestEmail,
+                        EmailTemplates.GuestTicketAdminReplied(ticket.Title, SupportUrl()));
+                else
+                    _logger.LogWarning(
+                        "Guest email daily budget spent; admin-reply notice skipped.");
+            }
 
             return new TicketResponseDTO
             {
@@ -426,8 +443,28 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 return Fail("You already have an open ticket. Use the link we emailed you, " +
                     "or ask for a new link below.");
 
+            // Capacity is checked before the screenshot upload, not only
+            // inside the insert transaction: a full queue must not still
+            // accept 5MB uploads to Cloudinary just to refuse them. The
+            // serializable recount below stays the real gate.
+            if (await _context.SupportTickets.AsNoTracking()
+                    .CountAsync(t => t.UserId == null && t.Status == TicketStatus.Open)
+                >= MaxOpenGuestTickets)
+                return Fail("Guest support is full right now. Please try again later, " +
+                    "or reach us from the contact page.");
+
+            // The link email is reserved up front: a ticket whose link
+            // can never be sent would only squat one of the 50 slots.
+            if (!TryReserveGuestEmail())
+                return Fail("Guest support is busy right now. Please try again later, " +
+                    "or reach us from the contact page.");
+
             var (imageUrl, publicId, uploadError) = await SaveImageAsync(form.Image);
-            if (uploadError is not null) return Fail(uploadError);
+            if (uploadError is not null)
+            {
+                RefundGuestEmail();
+                return Fail(uploadError);
+            }
 
             var token = NewGuestToken();
             var now = DateTime.UtcNow;
@@ -469,6 +506,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 if (openGuests >= MaxOpenGuestTickets)
                 {
                     await transaction.RollbackAsync();
+                    RefundGuestEmail();
                     await DeleteQuietlyAsync(publicId);
                     return Fail("Guest support is full right now. Please try again later, " +
                         "or reach us from the contact page.");
@@ -481,6 +519,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             catch (DbUpdateException ex)
             {
                 await transaction.RollbackAsync();
+                RefundGuestEmail();
                 _context.Entry(ticket).State = EntityState.Detached;
                 await DeleteQuietlyAsync(publicId);
                 // A deadlock is the cap race losing, not a duplicate email.
@@ -599,7 +638,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var ticket = await _context.SupportTickets
                 .FirstOrDefaultAsync(t => t.GuestEmail == email && t.Status == TicketStatus.Open);
-            if (ticket is not null)
+            // No email budget, no rotation: killing the old link for a
+            // new one that cannot be sent would lock the guest out.
+            if (ticket is not null && TryReserveGuestEmail())
             {
                 // Rotating kills the old link the moment the new one is sent.
                 var token = NewGuestToken();
@@ -685,8 +726,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 if (!ResendBudget.TryGetValue(email, out var sends))
                 {
                     // Bound the map itself: a flood of distinct emails must
-                    // not grow it without limit.
-                    if (ResendBudget.Count > 10000) ResendBudget.Clear();
+                    // not grow it without limit. Only expired entries go —
+                    // clearing the whole map would cancel every active
+                    // cooldown at once, which is the flood's whole point.
+                    if (ResendBudget.Count > 10000)
+                    {
+                        foreach (var (key, stamps) in ResendBudget)
+                        {
+                            stamps.RemoveAll(t => t < now.AddHours(-1));
+                            if (stamps.Count == 0)
+                                ResendBudget.TryRemove(key, out _);
+                        }
+                    }
                     sends = new List<DateTime>();
                     ResendBudget[email] = sends;
                 }
@@ -695,6 +746,31 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 if (sends.Count > 0 && sends[^1] > now.AddMinutes(-1)) return false;
                 sends.Add(now);
                 return true;
+            }
+        }
+
+        private static bool TryReserveGuestEmail()
+        {
+            lock (GuestEmailGate)
+            {
+                var today = DateTime.UtcNow.Date;
+                if (_guestEmailDayUtc != today)
+                {
+                    _guestEmailDayUtc = today;
+                    _guestEmailsToday = 0;
+                }
+                if (_guestEmailsToday >= MaxGuestEmailsPerDay) return false;
+                _guestEmailsToday++;
+                return true;
+            }
+        }
+
+        private static void RefundGuestEmail()
+        {
+            lock (GuestEmailGate)
+            {
+                if (_guestEmailDayUtc == DateTime.UtcNow.Date && _guestEmailsToday > 0)
+                    _guestEmailsToday--;
             }
         }
 
@@ -725,8 +801,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return (origin ?? "http://localhost:5173").TrimEnd('/');
         }
 
+        // The token rides in the hash, which browsers never send to a
+        // server: it stays out of proxy/access logs, and the page
+        // strips it from the address bar (and history) on arrival.
         private string GuestTicketUrl(string token) =>
-            $"{ClientOrigin()}/support/guest/{Uri.EscapeDataString(token)}";
+            $"{ClientOrigin()}/support/guest#{Uri.EscapeDataString(token)}";
 
         // Straight to the resend form: the reply email carries no ticket
         // link (only its hash is stored), so land the guest on the one

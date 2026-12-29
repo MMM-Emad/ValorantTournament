@@ -64,6 +64,8 @@ export default function App() {
         {/* Support is public: signed out it is the guest ticket form for
             someone who cannot get into their account at all. */}
         <Route path="support" element={<SupportPage />} />
+        <Route path="support/guest" element={<GuestTicketPage />} />
+        {/* Links emailed before the token moved into the hash. */}
         <Route path="support/guest/:token" element={<GuestTicketPage />} />
 
         <Route

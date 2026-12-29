@@ -1,6 +1,6 @@
 ﻿import { api } from '../lib/api'
 import type { ApiEnvelope } from '../lib/api'
-import { get } from './http'
+import { get, toApiError } from './http'
 import type { MyTicket, SupportTicket, TicketList } from '../types'
 
 // Support tickets. Fetch on page open and after an action only — no
@@ -95,9 +95,19 @@ export async function createGuestTicket(input: {
   return data.data.message
 }
 
+// The guest token goes in a header on fixed routes, never in the URL:
+// paths are written to proxy/access logs, headers are not.
+const guestHeaders = (token: string) => ({ 'X-Guest-Token': token })
+
 export async function getGuestTicket(token: string): Promise<SupportTicket> {
-  const data = await get<TicketResponse>(`/api/tickets/guest/${encodeURIComponent(token)}`)
-  return data.ticket
+  try {
+    const { data } = await api.get<ApiEnvelope<TicketResponse>>('/api/tickets/guest', {
+      headers: guestHeaders(token),
+    })
+    return data.data.ticket
+  } catch (error) {
+    throw toApiError(error)
+  }
 }
 
 export async function replyGuestTicket(
@@ -108,10 +118,9 @@ export async function replyGuestTicket(
   const form = new FormData()
   if (body.trim()) form.append('body', body.trim())
   if (image) form.append('image', image)
-  const { data } = await api.post<ApiEnvelope<TicketResponse>>(
-    `/api/tickets/guest/${encodeURIComponent(token)}/reply`,
-    form,
-  )
+  const { data } = await api.post<ApiEnvelope<TicketResponse>>('/api/tickets/guest/reply', form, {
+    headers: guestHeaders(token),
+  })
   return data.data.ticket
 }
 
@@ -120,9 +129,9 @@ export async function replyGuestTicket(
 export async function closeGuestTicket(
   token: string,
 ): Promise<{ ticket: SupportTicket; deleted: boolean }> {
-  const { data } = await api.post<ApiEnvelope<TicketResponse>>(
-    `/api/tickets/guest/${encodeURIComponent(token)}/close`,
-  )
+  const { data } = await api.post<ApiEnvelope<TicketResponse>>('/api/tickets/guest/close', null, {
+    headers: guestHeaders(token),
+  })
   return { ticket: data.data.ticket, deleted: data.data.deleted ?? false }
 }
 

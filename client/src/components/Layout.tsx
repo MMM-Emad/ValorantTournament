@@ -63,7 +63,7 @@ function pageTitle(pathname: string): string {
   if (/^\/matches\/[^/]+\/veto/.test(pathname)) return 'Map veto — Clutched'
   if (pathname.startsWith('/matches/')) return 'Match — Clutched'
   if (/^\/tournaments\/[^/]+/.test(pathname)) return 'Tournament — Clutched'
-  if (pathname.startsWith('/support/guest/')) return 'Support ticket — Clutched'
+  if (pathname.startsWith('/support/guest')) return 'Support ticket — Clutched'
   const titles: Record<string, string> = {
     '/tournaments': 'Tournaments — Clutched',
     '/team': 'My team — Clutched',

@@ -26,6 +26,10 @@ namespace ValorantTournament.API.RateLimiting
         // screenshot to Cloudinary, like chat, but support is not a
         // conversation at chat speed.
         public const string TicketWrite = "ticket-write";
+
+        // Anonymous guest tickets. Keyed by IP only, hourly, with a
+        // per-endpoint budget: attaching a JWT must not multiply it.
+        public const string GuestTicket = "guest-ticket";
     }
 
     public static class ApiRateLimiting
@@ -58,6 +62,18 @@ namespace ValorantTournament.API.RateLimiting
 
         // 20 a minute per player: plenty for a support thread, far below a loop.
         private const int TicketWritePermitsPerMinute = 20;
+
+        // Guest tickets per IP per hour. Create is the tight one: the
+        // whole guest queue holds 50, so 5/hour from one address cannot
+        // fill it in minutes, while a cafe of locked-out players behind
+        // one NAT still gets a handful. Resend and close get 10 (closing
+        // your own ticket is one request; a loop needs creates too),
+        // replies 30 (screenshot uploads), reads 120.
+        private const int GuestCreatePermitsPerHour = 5;
+        private const int GuestResendPermitsPerHour = 10;
+        private const int GuestClosePermitsPerHour = 10;
+        private const int GuestReplyPermitsPerHour = 30;
+        private const int GuestReadPermitsPerHour = 120;
 
         private static readonly TimeSpan WindowLength = TimeSpan.FromMinutes(1);
 
@@ -132,6 +148,20 @@ namespace ValorantTournament.API.RateLimiting
                             QueueLimit = 0
                         }));
 
+                // IP only, never ClientKey: a guest endpoint has no
+                // account to key on, and keying by an attached JWT let
+                // one address multiply its budget with spare accounts.
+                options.AddPolicy(RateLimitPolicies.GuestTicket, context =>
+                    RateLimitPartition.GetFixedWindowLimiter(
+                        "guest-ticket:ip:" + ClientIp(context) + ":"
+                            + context.Request.Method + ":" + NormalizedPath(context),
+                        _ => new FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = GuestPermitLimit(context),
+                            Window = TimeSpan.FromHours(1),
+                            QueueLimit = 0
+                        }));
+
                 options.OnRejected = async (rejected, cancellationToken) =>
                 {
                     var context = rejected.HttpContext;
@@ -172,6 +202,7 @@ namespace ValorantTournament.API.RateLimiting
                 RateLimitPolicies.TeamWrite => "Too many team actions. Wait a minute and try again.",
                 RateLimitPolicies.ChatUpload => "Too many messages at once. Wait a minute and try again.",
                 RateLimitPolicies.TicketWrite => "Too many ticket messages at once. Wait a minute and try again.",
+                RateLimitPolicies.GuestTicket => "Too many guest ticket requests from this network. Wait a while and try again.",
                 _ => "Too many requests from this network. Wait a minute and try again."
             };
         }
@@ -186,6 +217,20 @@ namespace ValorantTournament.API.RateLimiting
             var anonymous = path.StartsWith("/api/auth/", StringComparison.Ordinal)
                 && !path.Equals("/api/auth/add-admin", StringComparison.Ordinal);
             return anonymous ? "ip:" + ClientIp(context) : ClientKey(context);
+        }
+
+        private static int GuestPermitLimit(HttpContext context)
+        {
+            var path = NormalizedPath(context);
+            if (path.EndsWith("/resend-link", StringComparison.Ordinal))
+                return GuestResendPermitsPerHour;
+            if (path.EndsWith("/close", StringComparison.Ordinal))
+                return GuestClosePermitsPerHour;
+            if (path.EndsWith("/reply", StringComparison.Ordinal))
+                return GuestReplyPermitsPerHour;
+            return HttpMethods.IsGet(context.Request.Method)
+                ? GuestReadPermitsPerHour
+                : GuestCreatePermitsPerHour;
         }
 
         private static string NormalizedPath(HttpContext context) =>
