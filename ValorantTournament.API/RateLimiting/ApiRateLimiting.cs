@@ -9,7 +9,13 @@ namespace ValorantTournament.API.RateLimiting
     // Names used by [EnableRateLimiting] on the controllers.
     public static class RateLimitPolicies
     {
-        // Anything a stranger can guess at: login, register, forgot password, reset password.
+        // Login and register: a whole cafe signs in from one IP before a
+        // match, so these get a roomy per-IP budget; the per-(account, IP)
+        // login delay is the guessing brake.
+        public const string AuthEntry = "auth-entry";
+
+        // Anything a stranger can guess at with an OTP: forgot password,
+        // reset password, and the authenticated profile endpoints.
         public const string Auth = "auth";
 
         // Refreshing or revoking a session cookie.
@@ -34,10 +40,15 @@ namespace ValorantTournament.API.RateLimiting
 
     public static class ApiRateLimiting
     {
-        // A room of players can sit behind one public IP, so the global budget has to be
-        // roomy. 600 a minute is 10 a second: a page load plus a few React Query refetches
-        // never comes close, and a loop still cannot hammer the API.
-        private const int GlobalPermitsPerMinute = 600;
+        // Egyptian CGNAT and gaming cafes put 50-100 players behind one
+        // public IP, so an IP-only global budget 429s real players at
+        // round-open. Signed-in traffic partitions by account instead:
+        // 240 a minute per player is far above a page load plus refetches,
+        // and a loop still cannot hammer the API. Anonymous spectators
+        // stay per IP but roomy: 100 viewers opening the bracket at
+        // ~13 requests each is ~1,300, under the 1,800 budget.
+        private const int GlobalUserPermitsPerMinute = 240;
+        private const int GlobalAnonymousPermitsPerMinute = 1800;
 
         // 30 a minute per IP per endpoint: a team, or a whole cyber cafe, can sit
         // behind one NAT address on match day, and the per-account login delay
@@ -48,9 +59,18 @@ namespace ValorantTournament.API.RateLimiting
         // against the shared network budget either.
         private const int AuthPermitsPerMinute = 30;
 
-        // Refresh is chatty by design (tabs, SignalR reconnects, one retry), so
-        // the budget is roomy; it exists to stop a loop, not a player.
-        private const int SessionPermitsPerMinute = 60;
+        // Login/register per IP per endpoint. 150 a minute lets a cafe of
+        // 100 players sign in inside one window; password guessing is
+        // already braked per (account, IP) by the progressive login delay,
+        // and register creates accounts, it does not guess at existing ones.
+        private const int AuthEntryPermitsPerMinute = 150;
+
+        // Refresh is chatty by design (tabs, SignalR reconnects, one retry),
+        // and every player behind one cafe/CGNAT IP refreshes on the same
+        // token-expiry rhythm: 300 a minute per IP with a short queue lets
+        // 100 players renew inside one window instead of the 61st falling
+        // into a 401/429 logout loop. It exists to stop a loop, not a cafe.
+        private const int SessionPermitsPerMinute = 300;
 
         // 20 a minute per player for team writes. The join code is 8 characters, so this is
         // what stops a loop from walking the code space.
@@ -86,16 +106,36 @@ namespace ValorantTournament.API.RateLimiting
             {
                 options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 
-                // Every request, signed in or not, by client IP.
+                // Signed-in requests partition by account (UseRateLimiter
+                // runs after UseAuthentication, so the claims are there);
+                // anonymous spectators partition by IP with a roomy budget.
+                // Sliding windows with a short queue smooth the round-open
+                // burst instead of rejecting it at a fixed-window edge.
                 options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
-                    RateLimitPartition.GetFixedWindowLimiter(
-                        "global:" + ClientIp(context),
-                        _ => new FixedWindowRateLimiterOptions
-                        {
-                            PermitLimit = GlobalPermitsPerMinute,
-                            Window = WindowLength,
-                            QueueLimit = 0
-                        }));
+                {
+                    var userId = UserId(context);
+                    return userId is not null
+                        ? RateLimitPartition.GetSlidingWindowLimiter(
+                            "global:user:" + userId,
+                            _ => new SlidingWindowRateLimiterOptions
+                            {
+                                PermitLimit = GlobalUserPermitsPerMinute,
+                                Window = WindowLength,
+                                SegmentsPerWindow = 6,
+                                QueueLimit = 20,
+                                QueueProcessingOrder = QueueProcessingOrder.OldestFirst
+                            })
+                        : RateLimitPartition.GetSlidingWindowLimiter(
+                            "global:ip:" + ClientIp(context),
+                            _ => new SlidingWindowRateLimiterOptions
+                            {
+                                PermitLimit = GlobalAnonymousPermitsPerMinute,
+                                Window = WindowLength,
+                                SegmentsPerWindow = 6,
+                                QueueLimit = 20,
+                                QueueProcessingOrder = QueueProcessingOrder.OldestFirst
+                            });
+                });
 
                 // One bucket per endpoint: the request path is part of the key.
                 options.AddPolicy(RateLimitPolicies.Auth, context =>
@@ -108,6 +148,17 @@ namespace ValorantTournament.API.RateLimiting
                             QueueLimit = 0
                         }));
 
+                // One bucket per endpoint, per IP, roomy for shared NAT.
+                options.AddPolicy(RateLimitPolicies.AuthEntry, context =>
+                    RateLimitPartition.GetFixedWindowLimiter(
+                        "auth-entry:ip:" + ClientIp(context) + ":" + NormalizedPath(context),
+                        _ => new FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = AuthEntryPermitsPerMinute,
+                            Window = WindowLength,
+                            QueueLimit = 0
+                        }));
+
                 options.AddPolicy(RateLimitPolicies.Session, context =>
                     RateLimitPartition.GetFixedWindowLimiter(
                         "session:" + ClientIp(context) + ":" + NormalizedPath(context),
@@ -115,7 +166,8 @@ namespace ValorantTournament.API.RateLimiting
                         {
                             PermitLimit = SessionPermitsPerMinute,
                             Window = WindowLength,
-                            QueueLimit = 0
+                            QueueLimit = 30,
+                            QueueProcessingOrder = QueueProcessingOrder.OldestFirst
                         }));
 
                 // Per player; an anonymous caller falls back to its IP.
@@ -200,6 +252,7 @@ namespace ValorantTournament.API.RateLimiting
 
             return policy switch
             {
+                RateLimitPolicies.AuthEntry => "Too many attempts. Wait a minute and try again.",
                 RateLimitPolicies.Auth => "Too many attempts. Wait a minute and try again.",
                 RateLimitPolicies.Session => "Too many session requests. Wait a minute and try again.",
                 RateLimitPolicies.TeamWrite => "Too many team actions. Wait a minute and try again.",
@@ -212,8 +265,8 @@ namespace ValorantTournament.API.RateLimiting
 
         // The anonymous auth endpoints count by IP no matter what token the
         // caller attaches: keying them by account let a caller rotate spam
-        // accounts (or one JWT) and walk the per-IP budget up to the global
-        // one. The authenticated profile endpoints keep per-player keys.
+        // accounts (or one JWT) and walk the per-IP budget up. The
+        // authenticated profile endpoints keep per-player keys.
         private static string AuthKey(HttpContext context)
         {
             var path = NormalizedPath(context);
@@ -239,14 +292,20 @@ namespace ValorantTournament.API.RateLimiting
         private static string NormalizedPath(HttpContext context) =>
             (context.Request.Path.Value ?? string.Empty).TrimEnd('/').ToLowerInvariant();
 
-        private static string ClientKey(HttpContext context)
+        private static string? UserId(HttpContext context)
         {
             var userId = context.User?.FindFirstValue("uid")
                 ?? context.User?.FindFirstValue(ClaimTypes.NameIdentifier)
                 ?? context.User?.FindFirstValue("sub")
                 ?? context.User?.FindFirstValue("nameid");
 
-            return string.IsNullOrEmpty(userId) ? "ip:" + ClientIp(context) : "user:" + userId;
+            return string.IsNullOrEmpty(userId) ? null : userId;
+        }
+
+        private static string ClientKey(HttpContext context)
+        {
+            var userId = UserId(context);
+            return userId is null ? "ip:" + ClientIp(context) : "user:" + userId;
         }
 
         private static string ClientIp(HttpContext context)

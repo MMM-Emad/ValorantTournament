@@ -44,7 +44,7 @@ namespace ValorantTournament.API.Controllers
         private bool HasClientHeader() =>
             Request.Headers.ContainsKey("X-Requested-With");
 
-        [EnableRateLimiting(RateLimitPolicies.Auth)]
+        [EnableRateLimiting(RateLimitPolicies.AuthEntry)]
         [HttpPost("register")]
         public async Task<IActionResult> Register([FromBody] RegisterDTO registerDTO)
         {
@@ -68,7 +68,7 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
-        [EnableRateLimiting(RateLimitPolicies.Auth)]
+        [EnableRateLimiting(RateLimitPolicies.AuthEntry)]
         [HttpPost("login")]
         public async Task<IActionResult> Login([FromBody] LoginDTO loginDTO)
         {

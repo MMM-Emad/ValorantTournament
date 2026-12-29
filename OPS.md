@@ -177,7 +177,7 @@ variables, `:` becomes `__` (e.g. `JWT__Key`, `Cors__AllowedOrigins__0`).
 | `JWT:Key` | Token signing key (long random secret) |
 | `JWT:Issuer` | Token issuer, validated on every request |
 | `JWT:Audience` | Token audience, validated on every request |
-| `JWT:DurationInMinutes` | Access-token lifetime; must be a positive number |
+| `JWT:DurationInMinutes` | Access-token lifetime; must be a positive number. `appsettings.json` defaults it to 30 (the security-stamp cache revokes changed/reset passwords near-instantly, so a longer life is safe and cuts refresh traffic behind shared cafe/CGNAT IPs); an environment value overrides the default, so remove or update any old `JWT__DurationInMinutes=10` |
 | `Cors:AllowedOrigins` | Array of exact client origins (scheme + host, no trailing slash). Unset falls back to localhost:5173 — wrong in production |
 | `Client:BaseUrl` | Public site origin (e.g. `https://clutched.example.com`), the base of guest support-ticket links emailed to guests. Optional: unset falls back to the first `Cors:AllowedOrigins` entry. If set it must be an absolute http(s) URL or startup refuses |
 | `ForwardedHeaders:ForwardLimit` | **Required outside Development** (startup refuses to guess). Proxy hops in front of the API: `1` for a single proxy (App Service alone, nginx, IIS), `2` for Cloudflare in front of App Service. Too high lets any caller forge `X-Forwarded-For` and bypass every per-IP limit; too low leaves a proxy address as the client IP. With `2`, also restrict the App Service origin to Cloudflare IPs (see deploy checklist) |
