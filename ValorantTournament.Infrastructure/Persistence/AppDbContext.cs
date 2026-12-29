@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using ValorantTournament.Domain.Entites;
+using ValorantTournament.Infrastructure.Services;
 
 namespace ValorantTournament.Infrastructure.Persistence
 {
@@ -28,6 +29,34 @@ namespace ValorantTournament.Infrastructure.Persistence
         public DbSet<UserProfileChangeLog> UserProfileChangeLogs { get; set; }
         public DbSet<SupportTicket> SupportTickets { get; set; }
         public DbSet<SupportTicketMessage> SupportTicketMessages { get; set; }
+
+        // Public-read cache invalidation (see PublicReadCache): a save
+        // that touches tournament-shaped data bumps the cache version so
+        // the next public read reloads. Identity writes — refresh-token
+        // rotation on every login and refresh — must not, or the cache
+        // would flush exactly when the crowd arrives.
+        private bool TouchesPublicData() => ChangeTracker.Entries().Any(e =>
+            e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted
+            && e.Entity is Tournament or Team or TeamMember or TeamInvite
+                or Round or Match or MatchMap or MatchResultLog or Map
+                or TournamentAdmin);
+
+        public override int SaveChanges(bool acceptAllChangesOnSuccess)
+        {
+            var bump = TouchesPublicData();
+            var result = base.SaveChanges(acceptAllChangesOnSuccess);
+            if (bump) PublicReadCache.Bump();
+            return result;
+        }
+
+        public override async Task<int> SaveChangesAsync(
+            bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+        {
+            var bump = TouchesPublicData();
+            var result = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+            if (bump) PublicReadCache.Bump();
+            return result;
+        }
 
         protected override void OnModelCreating(ModelBuilder builder)
         {

@@ -1,6 +1,8 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
+using ValorantTournament.Infrastructure.Services;
 using System.Text.RegularExpressions;
 using ValorantTournament.Application.DTOs;
 using ValorantTournament.Application.DTOs.TournamentDTOs;
@@ -22,16 +24,23 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private readonly AppDbContext _context;
         private readonly ISaveFileService _files;
         private readonly ILogger<TournamentService> _logger;
+        private readonly IMemoryCache? _cache;
 
         public TournamentService(AppDbContext context, ISaveFileService files,
-            ILogger<TournamentService> logger)
+            ILogger<TournamentService> logger, IMemoryCache? cache = null)
         {
             _context = context;
             _files = files;
             _logger = logger;
+            _cache = cache;
         }
 
-        public async Task<TournamentListResponseDTO> GetAllAsync(string? status)
+        public Task<TournamentListResponseDTO> GetAllAsync(string? status) =>
+            PublicReadCache.GetOrCreateAsync(_cache,
+                $"tournaments:{(status ?? string.Empty).Trim().ToLowerInvariant()}",
+                () => GetAllCoreAsync(status));
+
+        private async Task<TournamentListResponseDTO> GetAllCoreAsync(string? status)
         {
             var query = _context.Tournaments.AsNoTracking().AsQueryable();
 
@@ -63,7 +72,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<TournamentResponseDTO> GetByIdAsync(int id)
+        public Task<TournamentResponseDTO> GetByIdAsync(int id) =>
+            PublicReadCache.GetOrCreateAsync(_cache, $"tournament:id:{id}",
+                () => GetByIdCoreAsync(id));
+
+        private async Task<TournamentResponseDTO> GetByIdCoreAsync(int id)
         {
             var row = await _context.Tournaments
                 .AsNoTracking()
@@ -82,7 +95,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<TournamentResponseDTO> GetBySlugAsync(string slug)
+        public Task<TournamentResponseDTO> GetBySlugAsync(string slug) =>
+            PublicReadCache.GetOrCreateAsync(_cache,
+                $"tournament:slug:{(slug ?? string.Empty).Trim().ToLowerInvariant()}",
+                () => GetBySlugCoreAsync(slug));
+
+        private async Task<TournamentResponseDTO> GetBySlugCoreAsync(string slug)
         {
             var clean = (slug ?? string.Empty).Trim().ToLowerInvariant();
 

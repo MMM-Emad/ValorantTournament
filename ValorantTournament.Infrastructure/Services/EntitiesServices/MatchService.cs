@@ -1,5 +1,7 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
+using ValorantTournament.Infrastructure.Services;
 using ValorantTournament.Application.DTOs.MatchDTOs;
 using ValorantTournament.Application.Exceptions;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
@@ -16,14 +18,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private const int MaxMapScore = 30;
         private readonly AppDbContext _context;
         private readonly ILogger<MatchService> _logger;
+        private readonly IMemoryCache? _cache;
 
-        public MatchService(AppDbContext context, ILogger<MatchService> logger)
+        public MatchService(AppDbContext context, ILogger<MatchService> logger,
+            IMemoryCache? cache = null)
         {
             _context = context;
             _logger = logger;
+            _cache = cache;
         }
 
-        public async Task<MatchListResponseDTO> GetByTournamentAsync(int tournamentId, bool isAdmin)
+        public Task<MatchListResponseDTO> GetByTournamentAsync(int tournamentId, bool isAdmin) =>
+            PublicReadCache.GetOrCreateAsync(_cache,
+                $"matches:{tournamentId}:{(isAdmin ? "admin" : "public")}",
+                () => GetByTournamentCoreAsync(tournamentId, isAdmin));
+
+        private async Task<MatchListResponseDTO> GetByTournamentCoreAsync(int tournamentId, bool isAdmin)
         {
             if (!isAdmin && !await IsBracketPublishedAsync(tournamentId))
                 return new MatchListResponseDTO
@@ -33,11 +43,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Matches = new List<MatchDTO>()
                 };
 
+            // Maps only: Include(Tournament) joined the tournament row
+            // (Rules text included) onto every match-map row, repeating
+            // it thousands of times per request. Tournament name/slug
+            // and the rounds load once and attach in memory.
             var matches = await _context.Matches
                 .AsNoTracking()
-                .Include(m => m.Round)
                 .Include(m => m.Maps)
-                .Include(m => m.Tournament)
                 .Where(m => m.TournamentId == tournamentId)
                 .OrderBy(m => m.Round!.IsLowerBracket)
                 .ThenBy(m => m.Round!.RoundNumber)
@@ -47,18 +59,41 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (matches.Count == 0)
                 return new MatchListResponseDTO { IsSuccess = true, Message = "No matches yet." };
 
-            var teamNames = await _context.Teams
+            var tournament = await _context.Tournaments
+                .AsNoTracking()
+                .Where(t => t.Id == tournamentId)
+                .Select(t => new Tournament { Id = t.Id, Name = t.Name, Slug = t.Slug })
+                .FirstOrDefaultAsync();
+            var roundsById = await _context.Rounds
+                .AsNoTracking()
+                .Where(r => r.TournamentId == tournamentId)
+                .ToDictionaryAsync(r => r.Id);
+            foreach (var match in matches)
+            {
+                match.Tournament = tournament!;
+                if (roundsById.TryGetValue(match.RoundId, out var round))
+                    match.Round = round;
+            }
+
+            var teamRows = await _context.Teams
                 .AsNoTracking()
                 .Where(t => t.TournamentId == tournamentId)
-                .ToDictionaryAsync(t => t.Id, t => t.Name);
+                .Select(t => new { t.Id, t.Name, t.Status })
+                .ToListAsync();
+            var teamNames = teamRows.ToDictionary(t => t.Id, t => t.Name);
+            var withdrawnTeamIds = teamRows
+                .Where(t => t.Status == TeamStatus.Withdrawn)
+                .Select(t => t.Id)
+                .ToHashSet();
 
-            var logs = await _context.MatchResultLogs
+            var logRows = await _context.MatchResultLogs
                 .AsNoTracking()
                 .Where(l => l.Match!.TournamentId == tournamentId)
+                .Select(l => new { l.MatchId, l.TeamAScore, l.TeamBScore, l.CreatedAt, l.Id })
                 .ToListAsync();
 
-            var scores = MatchMapper.LatestScores(logs);
-            var withdrawnTeamIds = await WithdrawnTeamIdsAsync(tournamentId);
+            var scores = MatchMapper.LatestScores(
+                logRows.Select(l => (l.MatchId, l.TeamAScore, l.TeamBScore, l.CreatedAt, l.Id)));
             var locked = MatchMapper.LockedMatches(matches, withdrawnTeamIds);
 
             return new MatchListResponseDTO
@@ -73,13 +108,28 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         {
             var match = await _context.Matches
                 .AsNoTracking()
-                .Include(m => m.Round)
                 .Include(m => m.Maps)
-                .Include(m => m.Tournament)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
 
             if (match is null)
                 return new MatchResponseDTO { IsSuccess = false, Message = "Match not found." };
+
+            // Name/slug/published only, not the whole tournament row
+            // with its Rules text, on an endpoint hit every veto step.
+            match.Tournament = await _context.Tournaments
+                .AsNoTracking()
+                .Where(t => t.Id == match.TournamentId)
+                .Select(t => new Tournament
+                {
+                    Id = t.Id,
+                    Name = t.Name,
+                    Slug = t.Slug,
+                    BracketPublishedAt = t.BracketPublishedAt
+                })
+                .FirstOrDefaultAsync() ?? null!;
+            match.Round = await _context.Rounds
+                .AsNoTracking()
+                .FirstOrDefaultAsync(r => r.Id == match.RoundId) ?? null!;
 
             if (!isAdmin && match.Tournament is not null && match.Tournament.BracketPublishedAt is null)
                 return new MatchResponseDTO { IsSuccess = false, Message = "The bracket has not been published yet." };

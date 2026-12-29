@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.OpenApi;
 using ValorantTournament.API.Json;
 using ValorantTournament.API.Middleware;
@@ -93,6 +94,21 @@ namespace ValorantTournament.API
                 });
             });
 
+            // Bracket/match/team payloads are large, repetitive JSON;
+            // Brotli/Gzip cut them by roughly an order of magnitude on
+            // the wire. EnableForHttps is required or nothing compresses
+            // in production. The payloads carry no per-request secrets
+            // reflected into attacker-controlled content, so the usual
+            // compression-oracle concern does not apply here.
+            builder.Services.AddResponseCompression(options =>
+            {
+                options.EnableForHttps = true;
+                options.Providers.Add<BrotliCompressionProvider>();
+                options.Providers.Add<GzipCompressionProvider>();
+                options.MimeTypes = ResponseCompressionDefaults.MimeTypes
+                    .Concat(new[] { "application/json" });
+            });
+
             builder.Services.AddControllers()
                 .AddJsonOptions(options =>
                  {
@@ -162,6 +178,8 @@ namespace ValorantTournament.API
                 app.UseHsts();
                 app.UseHttpsRedirection();
             }
+
+            app.UseResponseCompression();
 
             app.UseCors();
 

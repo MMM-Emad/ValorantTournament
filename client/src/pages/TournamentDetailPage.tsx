@@ -18,7 +18,6 @@ import { shareTournament } from '../lib/share'
 import { getTournamentBySlug, updateTournamentDiscord, updateTournamentRules } from '../api/tournaments'
 import { listTeams } from '../api/teams'
 import { generateBracket, getBracket, publishBracket } from '../api/bracket'
-import { listMatches } from '../api/matches'
 import { isNotFound } from '../api/http'
 import { errorMessage } from '../lib/api'
 import { useSession } from '../lib/session'
@@ -44,7 +43,7 @@ export default function TournamentDetailPage() {
   const [tournament, setTournament] = useState<Tournament | null>(null)
   const [teams, setTeams] = useState<Team[]>([])
   const [bracket, setBracket] = useState<Bracket | null>(null)
-  const [matches, setMatches] = useState<Match[]>([])
+  const [teamsLoaded, setTeamsLoaded] = useState(false)
   const [onlyMine, setOnlyMine] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -84,7 +83,7 @@ export default function TournamentDetailPage() {
     setBracket(null)
     setBracketNote('')
     setTeams([])
-    setMatches([])
+    setTeamsLoaded(false)
     setLoading(true)
     getTournamentBySlug(slug ?? '')
       .then(async (found) => {
@@ -94,28 +93,34 @@ export default function TournamentDetailPage() {
           // Each section fails on its own: one broken request must not
           // dress the rest up as empty ("No teams yet", "Not drawn yet").
           const failures: string[] = []
-          const [list, drawn, played] = await Promise.all([
-            listTeams(found.id).catch(() => {
-              failures.push('teams')
-              return null
-            }),
+          // Teams load up front only for a signed-in viewer (my-team and
+          // the register panel read them on Overview). An anonymous
+          // visitor — the match-day crowd — pays for the team list only
+          // when they open the Teams tab (effect below). Matches are
+          // not fetched at all: the bracket already carries the same
+          // match DTOs, and the Matches tab derives from it.
+          const [list, drawn] = await Promise.all([
+            meId
+              ? listTeams(found.id).catch(() => {
+                  failures.push('teams')
+                  return null
+                })
+              : Promise.resolve(null),
             getBracket(found.id).catch(() => {
               failures.push('bracket')
               return null
             }),
-            listMatches(found.id).catch(() => {
-              failures.push('matches')
-              return null
-            }),
           ])
           if (!alive) return
-          if (list) setTeams(list)
+          if (list) {
+            setTeams(list)
+            setTeamsLoaded(true)
+          }
           if (drawn) {
             setBracket(drawn.bracket ?? null)
             setBracketNote(drawn.bracket ? '' : drawn.message ?? '')
             setBracketPublished(Boolean(drawn.bracket?.bracketPublishedAt))
           }
-          if (played) setMatches(played)
           if (alive) {
             setSectionError(
               failures.length
@@ -137,6 +142,30 @@ export default function TournamentDetailPage() {
       alive = false
     }
   }, [slug, reloadKey, meId])
+
+  // Lazy team list: the Teams tab for everyone, the Bracket tab for an
+  // admin (the draw control counts registered teams and pending
+  // withdrawals). Signed-in viewers already loaded it above.
+  const tournamentId = tournament?.id
+  const adminHere = tournamentId !== undefined && canManage(tournamentId)
+  useEffect(() => {
+    if (!tournamentId || teamsLoaded) return
+    if (tab !== 'Teams' && !(tab === 'Bracket' && adminHere)) return
+    let alive = true
+    listTeams(tournamentId)
+      .then((list) => {
+        if (!alive) return
+        setTeams(list)
+        setTeamsLoaded(true)
+      })
+      .catch(() => {
+        if (alive)
+          setSectionError('Could not load the teams. What you see may be incomplete.')
+      })
+    return () => {
+      alive = false
+    }
+  }, [tournamentId, tab, adminHere, teamsLoaded])
 
   if (loading) {
     return (
@@ -202,11 +231,15 @@ export default function TournamentDetailPage() {
   // refetch both so the Matches tab never links to deleted matches and
   // the header/rules lock follow the new state.
   const refreshAfterBracketChange = async () => {
-    const [played, fresh] = await Promise.all([
-      listMatches(tournament.id).catch(() => null),
+    const [drawn, fresh] = await Promise.all([
+      getBracket(tournament.id).catch(() => null),
       getTournamentBySlug(slug ?? '').catch(() => null),
     ])
-    if (played) setMatches(played)
+    if (drawn) {
+      setBracket(drawn.bracket ?? null)
+      setBracketNote(drawn.bracket ? '' : drawn.message ?? '')
+      setBracketPublished(Boolean(drawn.bracket?.bracketPublishedAt))
+    }
     if (fresh) setTournament(fresh)
   }
 
@@ -272,6 +305,22 @@ export default function TournamentDetailPage() {
       setRegisterBusy(false)
     }
   }
+
+  // The Matches tab reads the same DTOs out of the bracket instead of
+  // downloading every match a second time. Grand final rides outside
+  // the upper rounds in the bracket DTO, so it joins here explicitly.
+  const matches: Match[] = bracket
+    ? [
+        ...bracket.upperBracket.flatMap((r) => r.matches),
+        ...bracket.lowerBracket.flatMap((r) => r.matches),
+        ...(bracket.grandFinal ? [bracket.grandFinal] : []),
+      ].sort(
+        (a, b) =>
+          Number(a.isLowerBracket) - Number(b.isLowerBracket) ||
+          a.roundNumber - b.roundNumber ||
+          a.positionInRound - b.positionInRound,
+      )
+    : []
 
   const shownMatches =
     onlyMine && myTeamIds.length > 0
@@ -908,7 +957,9 @@ export default function TournamentDetailPage() {
                   </button>
                 </div>
               )}
-              {teams.length === 0 ? (
+              {!teamsLoaded && !sectionError ? (
+                <PanelSkeleton lines={4} />
+              ) : teams.length === 0 ? (
               sectionError ? (
                 <EmptyState title="Could not load the teams" hint="Use Retry above; this is a load failure, not an empty list." />
               ) : (

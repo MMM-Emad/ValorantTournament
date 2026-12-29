@@ -1,4 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+using ValorantTournament.Infrastructure.Services;
 using ValorantTournament.Application.DTOs.TeamDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
@@ -21,18 +23,46 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         private readonly AppDbContext _context;
         private readonly ITournamentAdminService _tournamentAdmins;
+        private readonly IMemoryCache? _cache;
 
-        public TeamService(AppDbContext context, ITournamentAdminService tournamentAdmins)
+        public TeamService(AppDbContext context, ITournamentAdminService tournamentAdmins,
+            IMemoryCache? cache = null)
         {
             _context = context;
             _tournamentAdmins = tournamentAdmins;
+            _cache = cache;
         }
 
-        public async Task<TeamListResponseDTO> GetByTournamentAsync(int tournamentId, string? viewerUserId = null)
-        {
-            var tournamentExists = await _context.Tournaments.AnyAsync(t => t.Id == tournamentId);
+        public Task<TeamListResponseDTO> GetByTournamentAsync(int tournamentId, string? viewerUserId = null) =>
+            // Only the anonymous payload is cached: a signed-in viewer
+            // can see join codes (captain) and contact ids (members and
+            // tournament admins), which must never be shared. The crowd
+            // on match day is anonymous, and that is the expensive read.
+            viewerUserId is null
+                ? PublicReadCache.GetOrCreateAsync(_cache, $"teams:{tournamentId}",
+                    () => GetByTournamentCoreAsync(tournamentId, null))
+                : GetByTournamentCoreAsync(tournamentId, viewerUserId);
 
-            if (!tournamentExists)
+        private async Task<TeamListResponseDTO> GetByTournamentCoreAsync(int tournamentId, string? viewerUserId)
+        {
+            // Name/slug/status/dates once, not the whole tournament row
+            // (Rules text included) joined onto every team.
+            var tournament = await _context.Tournaments
+                .AsNoTracking()
+                .Where(t => t.Id == tournamentId)
+                .Select(t => new Tournament
+                {
+                    Id = t.Id,
+                    Name = t.Name,
+                    Slug = t.Slug,
+                    Status = t.Status,
+                    RegistrationOpenAt = t.RegistrationOpenAt,
+                    RegistrationCloseAt = t.RegistrationCloseAt,
+                    BracketGeneratedAt = t.BracketGeneratedAt
+                })
+                .FirstOrDefaultAsync();
+
+            if (tournament is null)
                 return new TeamListResponseDTO { Message = "Tournament not found!" };
 
             // The admins of this tournament are the one non-member audience that needs the contact
@@ -41,20 +71,31 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var teams = await _context.Teams
                 .AsNoTracking()
-                .Include(t => t.Tournament)
                 .Include(t => t.Members)
-                .Include(t => t.Invites)
-                .AsSplitQuery()
                 .Where(t => t.TournamentId == tournamentId)
                 .OrderBy(t => t.Name)
                 .ToListAsync();
+            foreach (var team in teams)
+                team.Tournament = tournament;
 
-            var users = await LoadUsersAsync(teams);
+            // Pending-invite counts by GroupBy instead of loading every
+            // historical invite row just to count the live ones.
+            var now = DateTime.UtcNow;
+            var pendingCounts = await _context.TeamInvites
+                .AsNoTracking()
+                .Where(i => i.Team!.TournamentId == tournamentId
+                    && i.Status == InviteStatus.Pending && i.ExpiresAt > now)
+                .GroupBy(i => i.TeamId)
+                .Select(g => new { TeamId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(g => g.TeamId, g => g.Count);
+
+            var users = await LoadTournamentUsersAsync(tournamentId);
 
             return new TeamListResponseDTO
             {
                 IsSuccess = true,
-                Teams = teams.Select(t => ToDTO(t, users, viewerUserId, viewerRunsTournament)).ToList()
+                Teams = teams.Select(t => ToDTO(t, users, viewerUserId, viewerRunsTournament,
+                    pendingCounts.GetValueOrDefault(t.Id))).ToList()
             };
         }
 
@@ -1207,6 +1248,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return await LoadUserCardsAsync(ids);
         }
 
+        // Whole-tournament user cards via a join on TeamMembers, instead
+        // of collecting every member id and sending them back as
+        // thousands of SQL parameters in an IN list.
+        private async Task<Dictionary<string, UserCard>> LoadTournamentUsersAsync(int tournamentId)
+        {
+            var cards = await _context.TeamMembers
+                .AsNoTracking()
+                .Where(m => m.TournamentId == tournamentId)
+                .Join(_context.Users.AsNoTracking(),
+                    m => m.UserId, u => u.Id,
+                    (m, u) => new UserCard(u.Id, u.UserName, u.RiotId, u.DiscordId))
+                .Distinct()
+                .ToListAsync();
+            return cards.ToDictionary(c => c.Id);
+        }
+
         private async Task<Dictionary<string, UserCard>> LoadInvitedUsersAsync(List<TeamInvite> invites)
         {
             // Invited players and the captains who sent the invites, in one
@@ -1358,7 +1415,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         // The join code only ever reaches the captain: every other caller passes no
         // viewer, so the public team list and the match pages stay code free.
-        private static TeamDTO ToDTO(Team team, Dictionary<string, UserCard> users, string? viewerUserId = null, bool viewerRunsTournament = false) => new TeamDTO
+        private static TeamDTO ToDTO(Team team, Dictionary<string, UserCard> users, string? viewerUserId = null, bool viewerRunsTournament = false, int? pendingInvites = null) => new TeamDTO
         {
             Id = team.Id,
             TournamentId = team.TournamentId,
@@ -1373,9 +1430,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             MemberCount = team.Members.Count,
             MinMembers = MinTeamSize,
             MaxMembers = MaxTeamSize,
-            PendingInvites = team.Invites.Count(i => i.Status == InviteStatus.Pending && i.ExpiresAt > DateTime.UtcNow),
+            PendingInvites = pendingInvites
+                ?? team.Invites.Count(i => i.Status == InviteStatus.Pending && i.ExpiresAt > DateTime.UtcNow),
             InviteSlotsLeft = Math.Max(0, MaxTeamSize - team.Members.Count
-                - team.Invites.Count(i => i.Status == InviteStatus.Pending && i.ExpiresAt > DateTime.UtcNow)),
+                - (pendingInvites
+                    ?? team.Invites.Count(i => i.Status == InviteStatus.Pending && i.ExpiresAt > DateTime.UtcNow))),
             CreatedAt = team.CreatedAt,
             // The role is derived from CaptainUserId, the one authority:
             // a stored Role that disagrees (a transfer before this was

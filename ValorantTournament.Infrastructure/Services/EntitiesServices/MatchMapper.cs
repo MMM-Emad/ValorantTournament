@@ -150,7 +150,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         }
 
         public static Dictionary<int, (int TeamAScore, int TeamBScore)> LatestScores(IEnumerable<MatchResultLog> logs) =>
-            logs
+            LatestScores(logs.Select(l => (l.MatchId, l.TeamAScore, l.TeamBScore, l.CreatedAt, l.Id)));
+
+        // Projection-fed twin: the bracket/match-list reads only need the
+        // latest score per match, so they select these five columns
+        // instead of loading every log row with its note and admin id.
+        public static Dictionary<int, (int TeamAScore, int TeamBScore)> LatestScores(
+            IEnumerable<(int MatchId, int TeamAScore, int TeamBScore, DateTime CreatedAt, int Id)> rows) =>
+            rows
                 .GroupBy(l => l.MatchId)
                 .ToDictionary(
                     g => g.Key,

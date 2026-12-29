@@ -1,4 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+using ValorantTournament.Infrastructure.Services;
 using ValorantTournament.Application.DTOs.BracketDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
@@ -10,13 +12,24 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
     public class BracketService : IBracketService
     {
         private readonly AppDbContext _context;
+        private readonly IMemoryCache? _cache;
 
-        public BracketService(AppDbContext context)
+        public BracketService(AppDbContext context, IMemoryCache? cache = null)
         {
             _context = context;
+            _cache = cache;
         }
 
-        public async Task<BracketResponseDTO> GetAsync(int tournamentId, bool isAdmin)
+        public Task<BracketResponseDTO> GetAsync(int tournamentId, bool isAdmin) =>
+            // Two variants only: the draft bracket an admin sees and the
+            // published one everyone else sees. Any write to bracket
+            // data bumps the cache version, so a live refetch after a
+            // result lands never reads a stale bracket.
+            PublicReadCache.GetOrCreateAsync(_cache,
+                $"bracket:{tournamentId}:{(isAdmin ? "admin" : "public")}",
+                () => GetCoreAsync(tournamentId, isAdmin));
+
+        private async Task<BracketResponseDTO> GetCoreAsync(int tournamentId, bool isAdmin)
         {
             var tournament = await _context.Tournaments
                 .AsNoTracking()
@@ -45,30 +58,33 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var matches = await _context.Matches
                 .AsNoTracking()
                 .Include(m => m.Maps)
-                .Include(m => m.Tournament)
-                // Without this the round is null on every match, so the DTO reports an
-                // empty round name, round 0, and loses the round time it falls back to.
-                .Include(m => m.Round)
                 .Where(m => m.TournamentId == tournamentId)
                 .OrderBy(m => m.PositionInRound)
                 .ToListAsync();
 
-            var teamNames = await _context.Teams
-                .AsNoTracking()
-                .Where(t => t.TournamentId == tournamentId)
-                .ToDictionaryAsync(t => t.Id, t => t.Name);
+            // No Include(Tournament)/Include(Round) on the matches query:
+            // joining the tournament row (Rules text included) onto every
+            // match-map row repeated it thousands of times per request.
+            // The tournament and rounds are already loaded once above;
+            // attach them in memory for the mapper instead.
+            var roundsById = rounds.ToDictionary(r => r.Id);
+            foreach (var match in matches)
+            {
+                match.Tournament = tournament;
+                if (roundsById.TryGetValue(match.RoundId, out var round))
+                    match.Round = round;
+            }
 
-            var logs = await _context.MatchResultLogs
-                .AsNoTracking()
-                .Where(l => l.Match!.TournamentId == tournamentId)
-                .ToListAsync();
+            var (teamNames, withdrawnTeamIds) = await TeamNamesAndWithdrawnAsync(tournamentId);
+
+            var logs = await LatestScoreRowsAsync(tournamentId);
 
             return new BracketResponseDTO
             {
                 IsSuccess = true,
                 Message = rounds.Count == 0 ? "Bracket has not been generated yet." : "Bracket loaded.",
                 Bracket = BuildDTO(tournament, rounds, matches, teamNames, MatchMapper.LatestScores(logs),
-                    await WithdrawnTeamIdsAsync(tournamentId))
+                    withdrawnTeamIds)
             };
         }
 
@@ -510,28 +526,28 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var allMatches = await _context.Matches
                 .AsNoTracking()
                 .Include(m => m.Maps)
-                .Include(m => m.Tournament)
-                .Include(m => m.Round)
                 .Where(m => m.TournamentId == tournamentId)
                 .OrderBy(m => m.PositionInRound)
                 .ToListAsync();
 
-            var teamNames = await _context.Teams
-                .AsNoTracking()
-                .Where(t => t.TournamentId == tournamentId)
-                .ToDictionaryAsync(t => t.Id, t => t.Name);
+            var allRoundsById = allRounds.ToDictionary(r => r.Id);
+            foreach (var match in allMatches)
+            {
+                match.Tournament = tournament;
+                if (allRoundsById.TryGetValue(match.RoundId, out var round))
+                    match.Round = round;
+            }
 
-            var logs = await _context.MatchResultLogs
-                .AsNoTracking()
-                .Where(l => l.Match!.TournamentId == tournamentId)
-                .ToListAsync();
+            var (teamNames, withdrawnTeamIds) = await TeamNamesAndWithdrawnAsync(tournamentId);
+
+            var logs = await LatestScoreRowsAsync(tournamentId);
 
             return new BracketResponseDTO
             {
                 IsSuccess = true,
                 Message = "Bracket generated.",
                 Bracket = BuildDTO(tournament, allRounds, allMatches, teamNames, MatchMapper.LatestScores(logs),
-                    await WithdrawnTeamIdsAsync(tournamentId))
+                    withdrawnTeamIds)
             };
         }
 
@@ -633,7 +649,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return await GetAsync(round.TournamentId, isAdmin: true);
         }
 
-        public async Task<StandingsResponseDTO> GetStandingsAsync(int tournamentId)
+        public Task<StandingsResponseDTO> GetStandingsAsync(int tournamentId) =>
+            PublicReadCache.GetOrCreateAsync(_cache, $"standings:{tournamentId}",
+                () => GetStandingsCoreAsync(tournamentId));
+
+        private async Task<StandingsResponseDTO> GetStandingsCoreAsync(int tournamentId)
         {
             var tournament = await _context.Tournaments
                 .AsNoTracking()
@@ -658,12 +678,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Where(m => m.TournamentId == tournamentId)
                 .ToListAsync();
 
-            var logs = await _context.MatchResultLogs
-                .AsNoTracking()
-                .Where(l => l.Match!.TournamentId == tournamentId)
-                .ToListAsync();
-
-            var scores = MatchMapper.LatestScores(logs);
+            var scores = MatchMapper.LatestScores(await LatestScoreRowsAsync(tournamentId));
             var rows = teams.ToDictionary(t => t.Id, t => new StandingRowDTO
             {
                 TeamId = t.Id,
@@ -741,12 +756,30 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return 1;
         }
 
-        private async Task<HashSet<int>> WithdrawnTeamIdsAsync(int tournamentId) =>
-            (await _context.Teams
+        // Team names and the withdrawn set in one small projection
+        // instead of two queries.
+        private async Task<(Dictionary<int, string> Names, HashSet<int> Withdrawn)>
+            TeamNamesAndWithdrawnAsync(int tournamentId)
+        {
+            var rows = await _context.Teams
                 .AsNoTracking()
-                .Where(t => t.TournamentId == tournamentId && t.Status == TeamStatus.Withdrawn)
-                .Select(t => t.Id)
-                .ToListAsync()).ToHashSet();
+                .Where(t => t.TournamentId == tournamentId)
+                .Select(t => new { t.Id, t.Name, t.Status })
+                .ToListAsync();
+            return (rows.ToDictionary(t => t.Id, t => t.Name),
+                rows.Where(t => t.Status == TeamStatus.Withdrawn).Select(t => t.Id).ToHashSet());
+        }
+
+        private async Task<List<(int MatchId, int TeamAScore, int TeamBScore, DateTime CreatedAt, int Id)>>
+            LatestScoreRowsAsync(int tournamentId)
+        {
+            var rows = await _context.MatchResultLogs
+                .AsNoTracking()
+                .Where(l => l.Match!.TournamentId == tournamentId)
+                .Select(l => new { l.MatchId, l.TeamAScore, l.TeamBScore, l.CreatedAt, l.Id })
+                .ToListAsync();
+            return rows.Select(l => (l.MatchId, l.TeamAScore, l.TeamBScore, l.CreatedAt, l.Id)).ToList();
+        }
 
         private static BracketDTO BuildDTO(
             Tournament tournament,
