@@ -185,6 +185,10 @@ namespace ValorantTournament.API
 
             app.UseAuthentication();
 
+            // Captures the login email for the per-(account, IP) bucket;
+            // must run before the rate limiter that reads it.
+            app.UseMiddleware<LoginAccountBucketMiddleware>();
+
             // After authentication, so a signed-in player is counted by user id, and before
             // authorization, so a request that will be refused is still counted.
             app.UseRateLimiter();

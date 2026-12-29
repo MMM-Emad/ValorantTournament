@@ -65,6 +65,15 @@ namespace ValorantTournament.API.RateLimiting
         // and register creates accounts, it does not guess at existing ones.
         private const int AuthEntryPermitsPerMinute = 150;
 
+        // Login only, on top of the per-IP budget: 10 a minute per
+        // (account, IP). The progressive delay already brakes guessing
+        // at one account, but 150/min per IP left credential stuffing
+        // across many accounts roomy; this caps each account's share
+        // without touching the cafe case, where every player signs in
+        // to a different account. Keyed by IP as well as account, so an
+        // attacker cannot spend the owner's own bucket from elsewhere.
+        private const int LoginAccountPermitsPerMinute = 10;
+
         // Refresh is chatty by design (tabs, SignalR reconnects, one retry),
         // and every player behind one cafe/CGNAT IP refreshes on the same
         // token-expiry rhythm: 300 a minute per IP with a short queue lets
@@ -149,15 +158,37 @@ namespace ValorantTournament.API.RateLimiting
                         }));
 
                 // One bucket per endpoint, per IP, roomy for shared NAT.
+                // Login additionally chains the per-(account, IP) bucket
+                // when LoginAccountBucketMiddleware captured an email;
+                // both must grant, so stuffing hits the account cap
+                // while a cafe of distinct accounts only ever sees the
+                // IP budget. Register never carries the account key.
                 options.AddPolicy(RateLimitPolicies.AuthEntry, context =>
-                    RateLimitPartition.GetFixedWindowLimiter(
-                        "auth-entry:ip:" + ClientIp(context) + ":" + NormalizedPath(context),
-                        _ => new FixedWindowRateLimiterOptions
-                        {
-                            PermitLimit = AuthEntryPermitsPerMinute,
-                            Window = WindowLength,
-                            QueueLimit = 0
-                        }));
+                {
+                    if (context.Items.TryGetValue(
+                            LoginAccountBucketMiddleware.AccountKeyItem, out var account)
+                        && account is string accountKey)
+                    {
+                        var ipKey = "auth-entry:ip:" + ClientIp(context)
+                            + ":" + NormalizedPath(context);
+                        var accountBucketKey = "login-account:ip:"
+                            + ClientIp(context) + ":" + accountKey;
+                        return RateLimitPartition.Get(
+                            "auth-entry-chained:" + accountBucketKey,
+                            _ => new SharedChainedLimiter(
+                                LoginChainedLimiter, (ipKey, accountBucketKey)));
+                    }
+
+                    // Same shared limiter the chained login path uses, so
+                    // malformed-body logins and register count against
+                    // the very same per-IP partitions, not a twin counter.
+                    var ipOnlyKey = "auth-entry:ip:" + ClientIp(context)
+                        + ":" + NormalizedPath(context);
+                    return RateLimitPartition.Get(
+                        ipOnlyKey,
+                        _ => new SharedChainedLimiter(
+                            AuthEntryIpLimiter, (ipOnlyKey, string.Empty)));
+                });
 
                 options.AddPolicy(RateLimitPolicies.Session, context =>
                     RateLimitPartition.GetFixedWindowLimiter(
@@ -306,6 +337,77 @@ namespace ValorantTournament.API.RateLimiting
         {
             var userId = UserId(context);
             return userId is null ? "ip:" + ClientIp(context) : "user:" + userId;
+        }
+
+        // Shared partitioned limiters behind the auth-entry policy.
+        // Static because the policy hands out partitions of these very
+        // instances: login's chained limiter and register's plain one
+        // must count against the same per-IP partitions. The resource
+        // is the pair of partition keys, computed by the policy from
+        // the live request; the limiters themselves never see an
+        // HttpContext, so a cached partition cannot go stale.
+        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+            AuthEntryIpLimiter =
+                PartitionedRateLimiter.Create<(string IpKey, string AccountKey), string>(
+                    resource => RateLimitPartition.GetFixedWindowLimiter(
+                        resource.IpKey,
+                        _ => new FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = AuthEntryPermitsPerMinute,
+                            Window = WindowLength,
+                            QueueLimit = 0
+                        }));
+
+        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+            LoginAccountLimiter =
+                PartitionedRateLimiter.Create<(string IpKey, string AccountKey), string>(
+                    resource => RateLimitPartition.GetFixedWindowLimiter(
+                        resource.AccountKey,
+                        _ => new FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = LoginAccountPermitsPerMinute,
+                            Window = WindowLength,
+                            QueueLimit = 0
+                        }));
+
+        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+            LoginChainedLimiter =
+                PartitionedRateLimiter.CreateChained(AuthEntryIpLimiter, LoginAccountLimiter);
+
+        // Delegates to a shared partitioned limiter without owning it:
+        // the rate-limiting middleware disposes partition limiters when
+        // they idle out, and that must not dispose the shared inner
+        // limiters every other partition still counts against.
+        private sealed class SharedChainedLimiter : RateLimiter
+        {
+            private readonly PartitionedRateLimiter<(string IpKey, string AccountKey)> _inner;
+            private readonly (string IpKey, string AccountKey) _resource;
+
+            public SharedChainedLimiter(
+                PartitionedRateLimiter<(string IpKey, string AccountKey)> inner,
+                (string IpKey, string AccountKey) resource)
+            {
+                _inner = inner;
+                _resource = resource;
+            }
+
+            // Null: this wrapper is cheap and the inner partitions
+            // idle out on their own schedule.
+            public override TimeSpan? IdleDuration => null;
+
+            public override RateLimiterStatistics? GetStatistics() => _inner.GetStatistics(_resource);
+
+            protected override RateLimitLease AttemptAcquireCore(int permitCount) =>
+                _inner.AttemptAcquire(_resource, permitCount);
+
+            protected override ValueTask<RateLimitLease> AcquireAsyncCore(
+                int permitCount, CancellationToken cancellationToken) =>
+                _inner.AcquireAsync(_resource, permitCount, cancellationToken);
+
+            protected override void Dispose(bool disposing)
+            {
+                // Shared inner limiter outlives this partition wrapper.
+            }
         }
 
         private static string ClientIp(HttpContext context)
