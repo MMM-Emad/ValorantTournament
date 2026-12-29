@@ -110,6 +110,24 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (!registrationLock.Acquired)
                 return new BracketResponseDTO { IsSuccess = false, Message = "The tournament is busy right now, please try again in a moment." };
 
+            // Exclusive map-pool lock second (lock order is always
+            // registration -> map-pool; veto starts and pool edits take
+            // only the map-pool lock, so nothing inverts it). A redraw
+            // deletes every match, and VetoSession cascades from Match:
+            // without this, a veto start could land between the
+            // veto-existence check below and the commit, and its new
+            // session would be cascade-deleted with the old match —
+            // the captain was told the veto started, then it is gone.
+            // Starts hold the lock Shared, so this waits for in-flight
+            // starts (the check then sees their sessions and refuses)
+            // and blocks new ones until the redraw commits. Redraws
+            // are rare; starts waiting out the timeout only happens
+            // while one is actually running.
+            await using var poolLock = await MapPoolLockScope
+                .BeginAsync(_context, exclusive: true);
+            if (!poolLock.Acquired)
+                return new BracketResponseDTO { IsSuccess = false, Message = "Vetoes are starting right now. Try again in a moment." };
+
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId);
             if (tournament is null)
                 return new BracketResponseDTO { IsSuccess = false, Message = "Tournament not found." };
