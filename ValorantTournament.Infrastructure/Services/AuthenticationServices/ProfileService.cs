@@ -340,8 +340,9 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             try
             {
                 _context.ChangeTracker.Clear();
-                user = await _userManager.FindByIdAsync(user.Id)
-                    ?? throw new InvalidOperationException("Account vanished mid-change.");
+                var reloaded = await _userManager.FindByIdAsync(user.Id);
+                if (reloaded is null) return Fail("Account not found.");
+                user = reloaded;
                 await using var transaction = await _context.Database.BeginTransactionAsync();
 
                 var result = await _userManager.ChangePasswordAsync(

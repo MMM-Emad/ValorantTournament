@@ -1,5 +1,6 @@
 ﻿using System.Collections.Concurrent;
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Http;
@@ -748,19 +749,33 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return await DeleteGuestTicketAsync(ticket);
         }
 
-        public async Task<TicketResponseDTO> ResendGuestLinkAsync(ResendGuestLinkForm form)
+        public async Task<TicketResponseDTO> ResendGuestLinkAsync(
+            ResendGuestLinkForm form, CancellationToken cancellationToken = default)
         {
             // One answer whether or not a ticket exists, like forgot
             // password: the endpoint must not confirm an open ticket.
+            // Same for the clock: a hit waits on Brevo while a miss
+            // (no ticket, budget spent, expired, honeypot) would return
+            // at once, so every path is padded to the same floor —
+            // otherwise response time alone enumerates which emails
+            // hold an open guest ticket, 10 tries an hour per address.
             const string answer = "If an open ticket exists for that email, " +
                 "a new link is on its way.";
+            var started = Stopwatch.StartNew();
+            async Task<TicketResponseDTO> AnswerAsync()
+            {
+                var remaining = TimeSpan.FromMilliseconds(400) - started.Elapsed;
+                if (remaining > TimeSpan.Zero)
+                    await Task.Delay(remaining, cancellationToken);
+                return new TicketResponseDTO { IsSuccess = true, Message = answer };
+            }
 
             if (!string.IsNullOrWhiteSpace(form.Website))
-                return new TicketResponseDTO { IsSuccess = true, Message = answer };
+                return await AnswerAsync();
 
             var email = NormalizeEmail(form.Email);
             if (email is null || !TryConsumeResendBudget(email))
-                return new TicketResponseDTO { IsSuccess = true, Message = answer };
+                return await AnswerAsync();
 
             var idleCutoff = GuestIdleCutoff();
             var ticket = await _context.SupportTickets
@@ -773,9 +788,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 // Send first, rotate only on success. Rotating first and
                 // mailing in the background meant a Brevo failure killed
                 // the working old link and the new one never arrived.
-                // Awaited here, so a hit answers slower than a miss — a
-                // timing hint the 1/minute budget already blunts, and the
-                // answer text stays identical either way.
+                // Awaited here; AnswerAsync pads every path to the same
+                // floor so the wait does not betray the hit.
                 var token = NewGuestToken();
                 var mail = EmailTemplates.GuestTicketOpened(ticket.Title, GuestTicketUrl(token));
                 try
@@ -788,7 +802,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 {
                     RefundGuestEmail();
                     _logger.LogError(ex, "Sending a guest ticket resend link failed.");
-                    return new TicketResponseDTO { IsSuccess = true, Message = answer };
+                    return await AnswerAsync();
                 }
 
                 ticket.GuestTokenHash = HashToken(token);
@@ -804,11 +818,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     _logger.LogWarning(
                         "Guest link rotation lost a race after sending; ticket {TicketId}.",
                         ticket.Id);
-                    return new TicketResponseDTO { IsSuccess = true, Message = answer };
+                    return await AnswerAsync();
                 }
             }
 
-            return new TicketResponseDTO { IsSuccess = true, Message = answer };
+            return await AnswerAsync();
         }
 
         private const string GuestOpenedMessage =

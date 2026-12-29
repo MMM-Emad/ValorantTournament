@@ -19,7 +19,7 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
         Task<TicketResponseDTO> GetGuestAsync(string token);
         Task<TicketResponseDTO> ReplyGuestAsync(string token, ReplyTicketForm form);
         Task<TicketResponseDTO> CloseGuestAsync(string token);
-        Task<TicketResponseDTO> ResendGuestLinkAsync(ResendGuestLinkForm form);
+        Task<TicketResponseDTO> ResendGuestLinkAsync(ResendGuestLinkForm form, CancellationToken cancellationToken = default);
 
         // Retention purge, run by the hourly background service — never
         // inside a request, where deleting a batch of screenshots could

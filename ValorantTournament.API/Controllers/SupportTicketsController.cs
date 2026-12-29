@@ -151,7 +151,7 @@ namespace ValorantTournament.API.Controllers
         [HttpPost("guest/resend-link")]
         public async Task<IActionResult> ResendGuestLink([FromBody] ResendGuestLinkForm form)
         {
-            var result = await _tickets.ResendGuestLinkAsync(form);
+            var result = await _tickets.ResendGuestLinkAsync(form, HttpContext.RequestAborted);
             return Respond(result);
         }
 
