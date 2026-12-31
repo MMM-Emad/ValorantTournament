@@ -377,7 +377,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // 409 for typing the right password. Same gate as refresh.
             var sessionGate = SessionGateFor(user.Id);
             await sessionGate.WaitAsync(cancellationToken);
-            (string Token, DateTime ExpiresOn, string RefreshToken, DateTime RefreshTokenExpiration, string? Role) session;
+            (string Token, DateTime ExpiresOn, string RefreshToken, DateTime RefreshTokenExpiration, string? Role, bool IsAdmin) session;
             try
             {
                 var stampAtPasswordCheck = user.SecurityStamp;
@@ -398,7 +398,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 sessionGate.Release();
             }
 
-            var flags = await SessionFlagsAsync(user.Id, session.Role == "Admin");
+            var flags = await SessionFlagsAsync(user.Id, session.IsAdmin);
             loginResponse.HasManagedTournaments = flags.HasManagedTournaments;
             loginResponse.PendingInvitesCount = flags.PendingInvitesCount;
             loginResponse.Message = "Logged successfully!";
@@ -1141,7 +1141,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         // login gets a fresh token instead of sharing the account's one active token
         // across devices, so revoking one session leaves the others alone and reuse of
         // a rotated token can be told apart from a second device signing in.
-        private async Task<(string Token, DateTime ExpiresOn, string RefreshToken, DateTime RefreshTokenExpiration, string? Role)> CreateSessionAsync(AppUser user)
+        private async Task<(string Token, DateTime ExpiresOn, string RefreshToken, DateTime RefreshTokenExpiration, string? Role, bool IsAdmin)> CreateSessionAsync(AppUser user)
         {
             var (roles, claims) = await LoadRolesAndClaimsAsync(user);
             var jwtSecurityToken = CreateJwtToken(user, roles, claims);
@@ -1166,7 +1166,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 throw new ConflictException("Could not save the new session.");
             }
 
-            return (new JwtSecurityTokenHandler().WriteToken(jwtSecurityToken), jwtSecurityToken.ValidTo, plainToken, newRefreshToken.ExpiresOn, roles.FirstOrDefault());
+            return (new JwtSecurityTokenHandler().WriteToken(jwtSecurityToken), jwtSecurityToken.ValidTo, plainToken, newRefreshToken.ExpiresOn, roles.FirstOrDefault(), roles.Contains("Admin"));
         }
     }
 }

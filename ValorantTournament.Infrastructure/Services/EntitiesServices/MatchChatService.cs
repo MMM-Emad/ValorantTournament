@@ -19,12 +19,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
     {
         private const long MaxImageSize = 5 * 1024 * 1024;
 
-        // Room caps, so one room cannot grow (or upload) without bound
-        // for the life of a match: 500 messages, 30 of them screenshots.
-        // A room already past a cap (sent before the caps existed) simply
-        // refuses further posts of that kind; its history still pages.
-        private const int MaxMessagesPerRoom = 500;
-        private const int MaxImagesPerRoom = 30;
+        // No per-room message/image cap: only the two captains and the
+        // admin can post, and a hard cap locked a busy room permanently
+        // -- including the result screenshot at the end of the match.
+        // Abuse is bounded by the per-player rate limits instead
+        // (50 messages/min, 10 images/min).
         private const int PageSize = 200;
         private static readonly string[] AllowedExtensions = { ".png", ".jpg", ".jpeg", ".webp" };
 
@@ -211,13 +210,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // rooms (or lose one to the unique index) after the upload.
             var room = await GetOrCreateRoomAsync(matchId, teamId);
 
-            // Caps before the upload, so a full room refuses without
-            // orphaning a fresh Cloudinary asset. Re-checked under the
-            // chat lock below, where the count cannot move.
-            refusal = await CapRefusalAsync(room.Id, image is not null);
-            if (refusal is not null)
-                return new MatchMessageResponseDTO { IsSuccess = false, Message = refusal };
-
             string? imageUrl = null;
             string? publicId = null;
 
@@ -243,7 +235,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             }
 
             // The insert runs under the match's chat lock (see
-            // MatchChatLockScope): the cap count is exact, and a revert
+            // MatchChatLockScope): a revert
             // cleanup or tournament delete tearing this room down either
             // already committed — the room check below then refuses
             // instead of posting into the new pairing's room — or waits
@@ -267,7 +259,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     lockedRefusal =
                         "This chat was reset while you were sending, so the message was not posted.";
                 }
-                else if ((lockedRefusal = await CapRefusalAsync(room.Id, image is not null)) is null)
+                else
                 {
                     message = new MatchMessage
                     {
@@ -316,24 +308,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 Message = "Message sent.",
                 Sent = ToDTO(message!, names, teamId)
             };
-        }
-
-        private async Task<string?> CapRefusalAsync(int roomId, bool hasImage)
-        {
-            var total = await _context.MatchMessages
-                .CountAsync(m => m.MatchRoomId == roomId);
-            if (total >= MaxMessagesPerRoom)
-                return $"This room is full ({MaxMessagesPerRoom} messages), so no more can be posted.";
-
-            if (hasImage)
-            {
-                var images = await _context.MatchMessages
-                    .CountAsync(m => m.MatchRoomId == roomId && m.ImageUrl != null);
-                if (images >= MaxImagesPerRoom)
-                    return $"This room already has {MaxImagesPerRoom} screenshots, so no more can be uploaded.";
-            }
-
-            return null;
         }
 
         private async Task<string?> WriteRefusalAsync(int matchId, string userId, bool isAdmin, int? teamId)
