@@ -210,9 +210,14 @@ in hours, so move to a paid Brevo plan (or SES/Resend) before the event
 and raise `SupportTickets:MaxGuestEmailsPerDay` and
 `SupportTickets:MaxOpenGuestTickets` (150-200) to match. Cloudinary free
 is 25 credits/month; screenshots are compressed in the browser before
-upload (~250 KB WebP instead of 2-5 MB PNG), which stretches it a long
-way, but a paid Cloudinary plan (or Azure Blob + Cloudflare) is still the
-safe call for ~1,000 matches of screenshots plus banners. Cloudflare
+upload (~250 KB WebP instead of 2-5 MB PNG, banners to 1280px), the
+server refuses images over 2 MB, captains cap at 15 screenshots per
+room (30 per room, admin exempt), ticket screenshots cap at 5 per
+ticket and 5 per account per day, and all image uploads together
+cap at 40/hour per IP -- so normal tournament use is ~5-9 credits
+and one address cannot drain the tier with throwaway accounts. A
+paid Cloudinary plan (or Azure Blob + Cloudflare) is still the safe
+call for ~1,000 matches of screenshots plus banner bandwidth. Cloudflare
 Turnstile on guest-ticket creation is deferred: it needs a site key and
 secret from the Cloudflare dashboard, and the per-IP guest limits plus
 the caps above bound the abuse meanwhile. Same deferral for Register
@@ -296,9 +301,11 @@ delete the asset with the row. It needs no preflight, but it cannot
 backfill: messages sent before it have a null public id, and their
 screenshots leak in Cloudinary when their room is torn down. Those
 orphans are bounded by the pre-migration chat volume; clean them up by
-hand in Cloudinary if the account matters. New rooms are also capped
-at 500 messages / 30 screenshots, which older rooms may already exceed
-— they refuse further posts of that kind and keep their history.
+hand in Cloudinary if the account matters. Captain screenshots cap at
+15 per captain per room and 30 per room (admin exempt, so a result
+screenshot can always be posted by staff); older rooms may already
+exceed that — captains there refuse further screenshots and keep
+their history, text is uncapped.
 
 ## Deploy checklist
 

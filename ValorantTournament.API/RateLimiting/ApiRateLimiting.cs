@@ -99,9 +99,20 @@ namespace ValorantTournament.API.RateLimiting
 
         // 10 screenshots a minute per player, on top of the message
         // budget: a result screenshot per map plus retries fits easily,
-        // while a loop cannot push 50 Cloudinary uploads a minute (and
-        // the room itself caps at 30 screenshots total).
+        // while a loop cannot push 50 Cloudinary uploads a minute.
+        // The room also caps captains at 15 screenshots each / 30 a
+        // room in MatchChatService (admin exempt).
         private const int ChatImagePermitsPerMinute = 10;
+
+        // 40 image uploads an hour per IP across chat and support
+        // tickets together. Per-account caps do not bind throwaway
+        // accounts (registration needs no email confirmation), so
+        // this is the bound one address cannot multiply: at the 2 MB
+        // server cap it is at most ~80 MB an hour into Cloudinary
+        // from one IP, against a 25-credit monthly free tier. A cafe
+        // of real captains posting result screenshots fits: a round
+        // of BO3s is a handful of screenshots per team, not 40.
+        private const int ImageUploadPermitsPerHourPerIp = 40;
 
         // 20 a minute per player: plenty for a support thread, far below a loop.
         private const int TicketWritePermitsPerMinute = 20;
@@ -190,7 +201,7 @@ namespace ValorantTournament.API.RateLimiting
                         return RateLimitPartition.Get(
                             "auth-entry-chained:" + accountBucketKey,
                             _ => new SharedChainedLimiter(
-                                LoginChainedLimiter, (ipKey, accountBucketKey)));
+                                LoginChainedLimiter, (ipKey, accountBucketKey, string.Empty)));
                     }
 
                     var ipOnlyKey = "auth-entry:ip:" + ClientIp(context)
@@ -202,7 +213,7 @@ namespace ValorantTournament.API.RateLimiting
                         return RateLimitPartition.Get(
                             "register-chained:" + dayKey,
                             _ => new SharedChainedLimiter(
-                                RegisterChainedLimiter, (ipOnlyKey, dayKey)));
+                                RegisterChainedLimiter, (ipOnlyKey, dayKey, string.Empty)));
                     }
                     // Same shared limiter the chained login path uses, so
                     // malformed-body logins count against the very same
@@ -210,7 +221,7 @@ namespace ValorantTournament.API.RateLimiting
                     return RateLimitPartition.Get(
                         ipOnlyKey,
                         _ => new SharedChainedLimiter(
-                            AuthEntryIpLimiter, (ipOnlyKey, string.Empty)));
+                            AuthEntryIpLimiter, (ipOnlyKey, string.Empty, string.Empty)));
                 });
 
                 options.AddPolicy(RateLimitPolicies.Session, context =>
@@ -250,39 +261,63 @@ namespace ValorantTournament.API.RateLimiting
                         return RateLimitPartition.Get(
                             "chat-chained:" + imageKey,
                             _ => new SharedChainedLimiter(
-                                ChatChainedLimiter, (messageKey, imageKey)));
+                                ChatChainedLimiter,
+                                (messageKey, imageKey, ImageIpKey(context))));
                     }
 
                     return RateLimitPartition.Get(
                         messageKey,
                         _ => new SharedChainedLimiter(
-                            ChatMessageLimiter, (messageKey, string.Empty)));
+                            ChatMessageLimiter, (messageKey, string.Empty, string.Empty)));
                 });
 
-                // Per player, like chat uploads.
+                // Per player, like chat uploads. A post carrying a
+                // screenshot additionally chains the shared per-IP
+                // image bucket (ChatImageBucketMiddleware flags it),
+                // so throwaway accounts cannot multiply uploads.
                 options.AddPolicy(RateLimitPolicies.TicketWrite, context =>
-                    RateLimitPartition.GetFixedWindowLimiter(
-                        "ticket-write:" + ClientKey(context),
-                        _ => new FixedWindowRateLimiterOptions
-                        {
-                            PermitLimit = TicketWritePermitsPerMinute,
-                            Window = WindowLength,
-                            QueueLimit = 0
-                        }));
+                {
+                    var ticketKey = "ticket-write:" + ClientKey(context);
+                    if (context.Items.ContainsKey(ChatImageBucketMiddleware.HasImageItem))
+                    {
+                        return RateLimitPartition.Get(
+                            "ticket-chained:" + ticketKey,
+                            _ => new SharedChainedLimiter(
+                                TicketChainedLimiter,
+                                (ticketKey, string.Empty, ImageIpKey(context))));
+                    }
+
+                    return RateLimitPartition.Get(
+                        ticketKey,
+                        _ => new SharedChainedLimiter(
+                            TicketWriteLimiter,
+                            (ticketKey, string.Empty, string.Empty)));
+                });
 
                 // IP only, never ClientKey: a guest endpoint has no
                 // account to key on, and keying by an attached JWT let
                 // one address multiply its budget with spare accounts.
                 options.AddPolicy(RateLimitPolicies.GuestTicket, context =>
-                    RateLimitPartition.GetFixedWindowLimiter(
-                        "guest-ticket:ip:" + ClientIp(context) + ":"
-                            + context.Request.Method + ":" + NormalizedPath(context),
-                        _ => new FixedWindowRateLimiterOptions
-                        {
-                            PermitLimit = GuestPermitLimit(context),
-                            Window = TimeSpan.FromHours(1),
-                            QueueLimit = 0
-                        }));
+                {
+                    var guestKey = "guest-ticket:ip:" + ClientIp(context) + ":"
+                        + context.Request.Method + ":" + NormalizedPath(context);
+                    // Guest screenshots count against the same per-IP
+                    // image bucket as chat/ticket uploads.
+                    if (context.Items.ContainsKey(ChatImageBucketMiddleware.HasImageItem))
+                    {
+                        return RateLimitPartition.Get(
+                            "guest-chained:" + guestKey,
+                            _ => new SharedChainedLimiter(
+                                GuestChainedLimiter,
+                                (guestKey, string.Empty, ImageIpKey(context))));
+                    }
+
+                    return RateLimitPartition.Get(
+                        guestKey,
+                        _ => new SharedChainedLimiter(
+                            GuestTicketLimiter,
+                            (guestKey, string.Empty, string.Empty)));
+                });
 
                 options.OnRejected = async (rejected, cancellationToken) =>
                 {
@@ -327,8 +362,14 @@ namespace ValorantTournament.API.RateLimiting
                         ChatImageBucketMiddleware.HasImageItem)
                     ? "Too many screenshots at once. Wait a minute and try again."
                     : "Too many messages at once. Wait a minute and try again.",
-                RateLimitPolicies.TicketWrite => "Too many ticket messages at once. Wait a minute and try again.",
-                RateLimitPolicies.GuestTicket => "Too many guest ticket requests from this network. Wait a while and try again.",
+                RateLimitPolicies.TicketWrite => context.Items.ContainsKey(
+                        ChatImageBucketMiddleware.HasImageItem)
+                    ? "Too many screenshots from this network. Wait a while and try again."
+                    : "Too many ticket messages at once. Wait a minute and try again.",
+                RateLimitPolicies.GuestTicket => context.Items.ContainsKey(
+                        ChatImageBucketMiddleware.HasImageItem)
+                    ? "Too many screenshots from this network. Wait a while and try again."
+                    : "Too many guest ticket requests from this network. Wait a while and try again.",
                 _ => "Too many requests from this network. Wait a minute and try again."
             };
         }
@@ -345,19 +386,6 @@ namespace ValorantTournament.API.RateLimiting
             return anonymous ? "ip:" + ClientIp(context) : ClientKey(context);
         }
 
-        private static int GuestPermitLimit(HttpContext context)
-        {
-            var path = NormalizedPath(context);
-            if (path.EndsWith("/resend-link", StringComparison.Ordinal))
-                return GuestResendPermitsPerHour;
-            if (path.EndsWith("/close", StringComparison.Ordinal))
-                return GuestClosePermitsPerHour;
-            if (path.EndsWith("/reply", StringComparison.Ordinal))
-                return GuestReplyPermitsPerHour;
-            return HttpMethods.IsGet(context.Request.Method)
-                ? GuestReadPermitsPerHour
-                : GuestCreatePermitsPerHour;
-        }
 
         private static string NormalizedPath(HttpContext context) =>
             (context.Request.Path.Value ?? string.Empty).TrimEnd('/').ToLowerInvariant();
@@ -378,6 +406,9 @@ namespace ValorantTournament.API.RateLimiting
             return userId is null ? "ip:" + ClientIp(context) : "user:" + userId;
         }
 
+        private static string ImageIpKey(HttpContext context) =>
+            "image-upload:ip:" + ClientIp(context);
+
         // Shared partitioned limiters behind the auth-entry policy.
         // Static because the policy hands out partitions of these very
         // instances: login's chained limiter and register's plain one
@@ -385,11 +416,11 @@ namespace ValorantTournament.API.RateLimiting
         // is the pair of partition keys, computed by the policy from
         // the live request; the limiters themselves never see an
         // HttpContext, so a cached partition cannot go stale.
-        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+        private static readonly PartitionedRateLimiter<(string PrimaryKey, string SecondaryKey, string ImageIpKey)>
             AuthEntryIpLimiter =
-                PartitionedRateLimiter.Create<(string IpKey, string AccountKey), string>(
+                PartitionedRateLimiter.Create<(string PrimaryKey, string SecondaryKey, string ImageIpKey), string>(
                     resource => RateLimitPartition.GetFixedWindowLimiter(
-                        resource.IpKey,
+                        resource.PrimaryKey,
                         _ => new FixedWindowRateLimiterOptions
                         {
                             PermitLimit = AuthEntryPermitsPerMinute,
@@ -397,11 +428,11 @@ namespace ValorantTournament.API.RateLimiting
                             QueueLimit = 0
                         }));
 
-        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+        private static readonly PartitionedRateLimiter<(string PrimaryKey, string SecondaryKey, string ImageIpKey)>
             LoginAccountLimiter =
-                PartitionedRateLimiter.Create<(string IpKey, string AccountKey), string>(
+                PartitionedRateLimiter.Create<(string PrimaryKey, string SecondaryKey, string ImageIpKey), string>(
                     resource => RateLimitPartition.GetFixedWindowLimiter(
-                        resource.AccountKey,
+                        resource.SecondaryKey,
                         _ => new FixedWindowRateLimiterOptions
                         {
                             PermitLimit = LoginAccountPermitsPerMinute,
@@ -409,15 +440,15 @@ namespace ValorantTournament.API.RateLimiting
                             QueueLimit = 0
                         }));
 
-        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+        private static readonly PartitionedRateLimiter<(string PrimaryKey, string SecondaryKey, string ImageIpKey)>
             LoginChainedLimiter =
                 PartitionedRateLimiter.CreateChained(AuthEntryIpLimiter, LoginAccountLimiter);
 
-        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+        private static readonly PartitionedRateLimiter<(string PrimaryKey, string SecondaryKey, string ImageIpKey)>
             RegisterDailyLimiter =
-                PartitionedRateLimiter.Create<(string IpKey, string AccountKey), string>(
+                PartitionedRateLimiter.Create<(string PrimaryKey, string SecondaryKey, string ImageIpKey), string>(
                     resource => RateLimitPartition.GetFixedWindowLimiter(
-                        resource.AccountKey,
+                        resource.SecondaryKey,
                         _ => new FixedWindowRateLimiterOptions
                         {
                             PermitLimit = RegisterPermitsPerDay,
@@ -425,18 +456,18 @@ namespace ValorantTournament.API.RateLimiting
                             QueueLimit = 0
                         }));
 
-        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+        private static readonly PartitionedRateLimiter<(string PrimaryKey, string SecondaryKey, string ImageIpKey)>
             RegisterChainedLimiter =
                 PartitionedRateLimiter.CreateChained(AuthEntryIpLimiter, RegisterDailyLimiter);
 
         // The same shared shape for chat: the message bucket every post
         // counts against, plus the image bucket screenshot posts chain
         // on. The tuple's second key is the image partition.
-        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+        private static readonly PartitionedRateLimiter<(string PrimaryKey, string SecondaryKey, string ImageIpKey)>
             ChatMessageLimiter =
-                PartitionedRateLimiter.Create<(string IpKey, string AccountKey), string>(
+                PartitionedRateLimiter.Create<(string PrimaryKey, string SecondaryKey, string ImageIpKey), string>(
                     resource => RateLimitPartition.GetFixedWindowLimiter(
-                        resource.IpKey,
+                        resource.PrimaryKey,
                         _ => new FixedWindowRateLimiterOptions
                         {
                             PermitLimit = ChatUploadPermitsPerMinute,
@@ -444,11 +475,11 @@ namespace ValorantTournament.API.RateLimiting
                             QueueLimit = 0
                         }));
 
-        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+        private static readonly PartitionedRateLimiter<(string PrimaryKey, string SecondaryKey, string ImageIpKey)>
             ChatImageLimiter =
-                PartitionedRateLimiter.Create<(string IpKey, string AccountKey), string>(
+                PartitionedRateLimiter.Create<(string PrimaryKey, string SecondaryKey, string ImageIpKey), string>(
                     resource => RateLimitPartition.GetFixedWindowLimiter(
-                        resource.AccountKey,
+                        resource.SecondaryKey,
                         _ => new FixedWindowRateLimiterOptions
                         {
                             PermitLimit = ChatImagePermitsPerMinute,
@@ -456,9 +487,74 @@ namespace ValorantTournament.API.RateLimiting
                             QueueLimit = 0
                         }));
 
-        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+        // The shared per-IP image bucket every screenshot post counts
+        // against, whichever surface it came through.
+        private static readonly PartitionedRateLimiter<(string PrimaryKey, string SecondaryKey, string ImageIpKey)>
+            ImageIpLimiter =
+                PartitionedRateLimiter.Create<(string PrimaryKey, string SecondaryKey, string ImageIpKey), string>(
+                    resource => RateLimitPartition.GetFixedWindowLimiter(
+                        resource.ImageIpKey,
+                        _ => new FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = ImageUploadPermitsPerHourPerIp,
+                            Window = TimeSpan.FromHours(1),
+                            QueueLimit = 0
+                        }));
+
+        private static readonly PartitionedRateLimiter<(string PrimaryKey, string SecondaryKey, string ImageIpKey)>
             ChatChainedLimiter =
-                PartitionedRateLimiter.CreateChained(ChatMessageLimiter, ChatImageLimiter);
+                PartitionedRateLimiter.CreateChained(
+                    ChatMessageLimiter, ChatImageLimiter, ImageIpLimiter);
+
+        private static readonly PartitionedRateLimiter<(string PrimaryKey, string SecondaryKey, string ImageIpKey)>
+            TicketWriteLimiter =
+                PartitionedRateLimiter.Create<(string PrimaryKey, string SecondaryKey, string ImageIpKey), string>(
+                    resource => RateLimitPartition.GetFixedWindowLimiter(
+                        resource.PrimaryKey,
+                        _ => new FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = TicketWritePermitsPerMinute,
+                            Window = WindowLength,
+                            QueueLimit = 0
+                        }));
+
+        private static readonly PartitionedRateLimiter<(string PrimaryKey, string SecondaryKey, string ImageIpKey)>
+            TicketChainedLimiter =
+                PartitionedRateLimiter.CreateChained(TicketWriteLimiter, ImageIpLimiter);
+
+        // Guest budgets differ per endpoint, so the permit limit rides
+        // in the partition key's suffix (the policy builds the key
+        // from method+path, and the limit is read back from the same two):
+        // each endpoint key gets its own partition with its own limit,
+        // exactly as the unchained policy did.
+        private static readonly PartitionedRateLimiter<(string PrimaryKey, string SecondaryKey, string ImageIpKey)>
+            GuestTicketLimiter =
+                PartitionedRateLimiter.Create<(string PrimaryKey, string SecondaryKey, string ImageIpKey), string>(
+                    resource => RateLimitPartition.GetFixedWindowLimiter(
+                        resource.PrimaryKey,
+                        _ => new FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = GuestPermitLimitForKey(resource.PrimaryKey),
+                            Window = TimeSpan.FromHours(1),
+                            QueueLimit = 0
+                        }));
+
+        private static readonly PartitionedRateLimiter<(string PrimaryKey, string SecondaryKey, string ImageIpKey)>
+            GuestChainedLimiter =
+                PartitionedRateLimiter.CreateChained(GuestTicketLimiter, ImageIpLimiter);
+
+        private static int GuestPermitLimitForKey(string guestKey)
+        {
+            if (guestKey.EndsWith("/resend-link", StringComparison.Ordinal))
+                return GuestResendPermitsPerHour;
+            if (guestKey.EndsWith("/close", StringComparison.Ordinal))
+                return GuestClosePermitsPerHour;
+            if (guestKey.EndsWith("/reply", StringComparison.Ordinal))
+                return GuestReplyPermitsPerHour;
+            return guestKey.Contains(":GET:", StringComparison.Ordinal)
+                ? GuestReadPermitsPerHour
+                : GuestCreatePermitsPerHour;
+        }
 
         // Delegates to a shared partitioned limiter without owning it:
         // the rate-limiting middleware disposes partition limiters when
@@ -466,12 +562,12 @@ namespace ValorantTournament.API.RateLimiting
         // limiters every other partition still counts against.
         private sealed class SharedChainedLimiter : RateLimiter
         {
-            private readonly PartitionedRateLimiter<(string IpKey, string AccountKey)> _inner;
-            private readonly (string IpKey, string AccountKey) _resource;
+            private readonly PartitionedRateLimiter<(string PrimaryKey, string SecondaryKey, string ImageIpKey)> _inner;
+            private readonly (string PrimaryKey, string SecondaryKey, string ImageIpKey) _resource;
 
             public SharedChainedLimiter(
-                PartitionedRateLimiter<(string IpKey, string AccountKey)> inner,
-                (string IpKey, string AccountKey) resource)
+                PartitionedRateLimiter<(string PrimaryKey, string SecondaryKey, string ImageIpKey)> inner,
+                (string PrimaryKey, string SecondaryKey, string ImageIpKey) resource)
             {
                 _inner = inner;
                 _resource = resource;

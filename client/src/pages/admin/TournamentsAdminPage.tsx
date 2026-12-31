@@ -442,7 +442,7 @@ export default function TournamentsAdminPage() {
                 onPick={setBannerFile}
               />
             </div>
-            <p className="mt-2 text-xs text-val-muted">png, jpg or webp, up to 5 MB.</p>
+            <p className="mt-2 text-xs text-val-muted">png, jpg or webp, up to 5 MB (compressed before upload).</p>
           </div>
 
           <div className="sm:col-span-2">

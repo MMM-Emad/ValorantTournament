@@ -56,7 +56,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // Guest mail reserves against the shared EmailQuotaGuard
         // guest share (35/day by default), so a create/close loop
         // can waste guest mail, never the password-reset reserve.
-        private const long MaxImageSize = 5 * 1024 * 1024;
+        // Client-compressed screenshots are ~250 KB WebP, so 2 MB is
+        // headroom; the cap bounds one upload's Cloudinary cost when
+        // compression is bypassed (free tier is 25 credits/month).
+        private const long MaxImageSize = 2 * 1024 * 1024;
+
+        // Screenshot caps for the player/guest side (admin replies are
+        // exempt -- staff answering many tickets must not hit a daily
+        // wall, and their uploads are not the abuse vector): 5 images
+        // per ticket and 5 per rolling day per account (per email for
+        // guests). Registration needs no email confirmation, so
+        // without these, throwaway accounts at the 20/min ticket-write
+        // limit could each fill a ticket with 50 x 5 MB and drain the
+        // Cloudinary quota in minutes. Five screenshots is plenty to
+        // show a problem; text stays at the 50-message cap.
+        private const int MaxImagesPerTicket = 5;
+        private const int MaxImagesPerUserPerDay = 5;
         private static readonly string[] AllowedExtensions = { ".png", ".jpg", ".jpeg", ".webp" };
 
         private readonly AppDbContext _context;
@@ -157,6 +172,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // retained closed tickets as a side effect.
             await TrimClosedTicketsAsync(userId);
 
+            if (form.Image is not null
+                && await ImageCapRefusalAsync(null, userId, null) is { } capRefusal)
+                return Fail(capRefusal);
+
             var (imageUrl, publicId, uploadError) = await SaveImageAsync(form.Image, cancellationToken);
             if (uploadError is not null) return Fail(uploadError);
 
@@ -226,6 +245,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (count >= MaxMessagesPerTicket)
                 return Fail($"This ticket has reached {MaxMessagesPerTicket} messages. Close it and open a new one.");
 
+            // Owner only: an admin replying here is exempt (see caps).
+            if (form.Image is not null && ticket.UserId == userId
+                && await ImageCapRefusalAsync(ticket.Id, userId, null) is { } capRefusal)
+                return Fail(capRefusal);
+
             var (imageUrl, publicId, uploadError) = await SaveImageAsync(form.Image, cancellationToken);
             if (uploadError is not null) return Fail(uploadError);
 
@@ -260,6 +284,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     {
                         await DeleteQuietlyAsync(publicId);
                         return Fail($"This ticket has reached {MaxMessagesPerTicket} messages. Close it and open a new one.");
+                    }
+                    // Rechecked inside the transaction: parallel replies
+                    // at the cap edge both passed the pre-upload check.
+                    if (publicId is not null && fresh.UserId == userId
+                        && await ImageCapRefusalAsync(fresh.Id, userId, null) is { } freshCap)
+                    {
+                        await DeleteQuietlyAsync(publicId);
+                        return Fail(freshCap);
                     }
 
                     fromAdmin = fresh.UserId != userId;
@@ -530,6 +562,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var bodyError = ValidateBody(form.Body, form.Image, out var body);
             if (bodyError is not null) return Fail(bodyError);
 
+            if (form.Image is not null
+                && await ImageCapRefusalAsync(null, null, email) is { } capRefusal)
+                return Fail(capRefusal);
+
             var idleCutoff = GuestIdleCutoff();
             // An expired ticket for this email is deleted now rather than
             // left for the purge: the filtered unique index still sees
@@ -548,7 +584,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             // Capacity is checked before the screenshot upload, not only
             // inside the insert transaction: a full queue must not still
-            // accept 5MB uploads to Cloudinary just to refuse them. The
+            // accept 2MB uploads to Cloudinary just to refuse them. The
             // recount under the create lock below stays the real gate.
             if (await _context.SupportTickets.AsNoTracking()
                     .CountAsync(t => t.UserId == null && t.Status == TicketStatus.Open
@@ -720,6 +756,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 return Fail($"This ticket has reached {MaxMessagesPerTicket} messages. " +
                     "Close it and open a new one.");
 
+            if (form.Image is not null
+                && await ImageCapRefusalAsync(ticket.Id, null, ticket.GuestEmail) is { } capRefusal)
+                return Fail(capRefusal);
+
             var (imageUrl, publicId, uploadError) = await SaveImageAsync(form.Image, cancellationToken);
             if (uploadError is not null) return Fail(uploadError);
 
@@ -748,6 +788,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         await DeleteQuietlyAsync(publicId);
                         return Fail($"This ticket has reached {MaxMessagesPerTicket} messages. " +
                             "Close it and open a new one.");
+                    }
+                    if (publicId is not null
+                        && await ImageCapRefusalAsync(fresh.Id, null, fresh.GuestEmail) is { } freshCap)
+                    {
+                        await DeleteQuietlyAsync(publicId);
+                        return Fail(freshCap);
                     }
 
                     var now = DateTime.UtcNow;
@@ -1390,6 +1436,53 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return false;
         }
 
+        // Null when this sender may still attach a screenshot. The
+        // per-ticket count is the player/guest side only (FromAdmin
+        // false), so admin screenshots never spend the player's five.
+        // The daily count is a rolling 24 hours across every ticket
+        // the account (or guest email) has touched, closed ones
+        // included while retained; deleted guest tickets fall out of
+        // the count, which the per-IP image bucket backstops.
+        private async Task<string?> ImageCapRefusalAsync(
+            int? ticketId, string? userId, string? guestEmail)
+        {
+            if (ticketId is not null)
+            {
+                var inTicket = await _context.SupportTicketMessages.AsNoTracking()
+                    .CountAsync(m => m.SupportTicketId == ticketId
+                        && !m.FromAdmin && m.ImageUrl != null);
+                if (inTicket >= MaxImagesPerTicket)
+                    return $"This ticket already has {MaxImagesPerTicket} screenshots. " +
+                        "Describe the rest in text, or close it and open a new one.";
+            }
+
+            var since = DateTime.UtcNow.AddDays(-1);
+            int today;
+            if (userId is not null)
+            {
+                today = await _context.SupportTicketMessages.AsNoTracking()
+                    .CountAsync(m => m.SenderUserId == userId
+                        && m.ImageUrl != null && m.SentAt >= since);
+            }
+            else if (guestEmail is not null)
+            {
+                today = await _context.SupportTicketMessages.AsNoTracking()
+                    .CountAsync(m => !m.FromAdmin && m.ImageUrl != null
+                        && m.SentAt >= since
+                        && m.SupportTicket!.GuestEmail != null
+                        && m.SupportTicket.GuestEmail == guestEmail);
+            }
+            else
+            {
+                return null;
+            }
+
+            return today >= MaxImagesPerUserPerDay
+                ? $"You have already sent {MaxImagesPerUserPerDay} screenshots today. " +
+                    "Describe the rest in text and try again tomorrow."
+                : null;
+        }
+
         private async Task<(string? Url, string? PublicId, string? Error)> SaveImageAsync(
             IFormFile? image, CancellationToken cancellationToken)
         {
@@ -1397,7 +1490,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (image.Length == 0)
                 return (null, null, "The screenshot is empty.");
             if (image.Length > MaxImageSize)
-                return (null, null, "A screenshot is at most 5 MB.");
+                return (null, null, "A screenshot is at most 2 MB.");
             var extension = Path.GetExtension(image.FileName).ToLowerInvariant();
             if (!AllowedExtensions.Contains(extension))
                 return (null, null, "A screenshot has to be png, jpg or webp.");

@@ -2,13 +2,16 @@ using System.Text;
 
 namespace ValorantTournament.API.RateLimiting
 {
-    // Posting to a match room carries two budgets (see ApiRateLimiting):
-    // 50 messages a minute per player, and inside that 10 screenshot
-    // uploads a minute, because every image is a Cloudinary upload and
-    // text is not. The rate limiter runs before model binding, so it
-    // cannot see whether the multipart form carries an image; this
-    // middleware answers that one question first and stashes it in
-    // HttpContext.Items, the same shape as LoginAccountBucketMiddleware.
+    // Every screenshot upload is a Cloudinary upload and text is not,
+    // so image posts carry extra budgets (see ApiRateLimiting): chat
+    // screenshots 10 a minute per player, and all image uploads --
+    // chat and support tickets together -- 40 an hour per IP, so
+    // throwaway accounts behind one address cannot multiply the
+    // per-account caps into a quota drain. The rate limiter runs
+    // before model binding, so it cannot see whether the multipart
+    // form carries an image; this middleware answers that one
+    // question first and stashes it in HttpContext.Items, the same
+    // shape as LoginAccountBucketMiddleware.
     //
     // It scans only the first 64 KB for the image part's header. The
     // real client sends the (<= 2,000 character) body first, then the
@@ -21,7 +24,7 @@ namespace ValorantTournament.API.RateLimiting
     // spends the sender's own tighter bucket.
     public class ChatImageBucketMiddleware
     {
-        public const string HasImageItem = "chat-has-image";
+        public const string HasImageItem = "has-image";
 
         private const int MaxScanBytes = 64 * 1024;
 
@@ -35,7 +38,7 @@ namespace ValorantTournament.API.RateLimiting
         public async Task InvokeAsync(HttpContext context)
         {
             if (HttpMethods.IsPost(context.Request.Method)
-                && IsChatPath(context.Request.Path.Value)
+                && IsImageUploadPath(context.Request.Path.Value)
                 && (context.Request.ContentType ?? string.Empty)
                     .StartsWith("multipart/form-data", StringComparison.OrdinalIgnoreCase))
             {
@@ -45,17 +48,35 @@ namespace ValorantTournament.API.RateLimiting
             await _next(context);
         }
 
-        // /api/match/{matchId}/chat, and nothing else.
-        private static bool IsChatPath(string? path)
+        // The multipart posts that can carry a screenshot:
+        // /api/match/{matchId}/chat, ticket create/reply, and guest
+        // ticket create/reply. Nothing else is scanned.
+        private static bool IsImageUploadPath(string? path)
         {
             var segments = (path ?? string.Empty)
                 .TrimEnd('/')
                 .Split('/', StringSplitOptions.RemoveEmptyEntries);
-            return segments.Length == 4
-                && string.Equals(segments[0], "api", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(segments[1], "match", StringComparison.OrdinalIgnoreCase)
-                && int.TryParse(segments[2], out _)
-                && string.Equals(segments[3], "chat", StringComparison.OrdinalIgnoreCase);
+            if (segments.Length < 2
+                || !string.Equals(segments[0], "api", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (string.Equals(segments[1], "match", StringComparison.OrdinalIgnoreCase))
+                return segments.Length == 4
+                    && int.TryParse(segments[2], out _)
+                    && string.Equals(segments[3], "chat", StringComparison.OrdinalIgnoreCase);
+
+            if (!string.Equals(segments[1], "tickets", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            return segments.Length == 2
+                || (segments.Length == 3
+                    && string.Equals(segments[2], "guest", StringComparison.OrdinalIgnoreCase))
+                || (segments.Length == 4
+                    && string.Equals(segments[2], "guest", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(segments[3], "reply", StringComparison.OrdinalIgnoreCase))
+                || (segments.Length == 4
+                    && int.TryParse(segments[2], out _)
+                    && string.Equals(segments[3], "reply", StringComparison.OrdinalIgnoreCase));
         }
 
         private static async Task CaptureHasImageAsync(HttpContext context)

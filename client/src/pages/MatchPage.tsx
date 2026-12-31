@@ -768,7 +768,7 @@ export default function MatchPage() {
                   disabled={played}
                   onChange={(e) => {
                     const file = e.target.files?.[0] ?? null
-                    // Same 5 MB pre-check as the ticket forms: refuse here
+                    // Same pre-compression size check as the ticket forms: refuse here
                     // with a clear message instead of after a full upload.
                     const sizeError = imageSizeError(file)
                     if (sizeError) toast.error(sizeError)

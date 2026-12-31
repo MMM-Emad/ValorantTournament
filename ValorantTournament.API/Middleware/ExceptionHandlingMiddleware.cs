@@ -141,11 +141,11 @@ namespace ValorantTournament.API.Middleware
                     // Kestrel's own refusals (oversized body, malformed
                     // request) carry their real status; they are not 500s.
                     // 413 gets its real reason: "could not be read" sends
-                    // a player with a 6MB screenshot hunting for a bug
+                    // a player with an oversized screenshot hunting for a bug
                     // that is just the size limit.
                     BadHttpRequestException badHttp when badHttp.StatusCode == 413 =>
                         (HttpStatusCode.RequestEntityTooLarge,
-                         "That upload is too large. Screenshots must be at most 5 MB."),
+                         "That upload is too large. Images must be at most 2 MB."),
                     BadHttpRequestException badHttp =>
                         ((HttpStatusCode)badHttp.StatusCode, "The request could not be read."),
                     BadRequestException => (HttpStatusCode.BadRequest, ex.Message),

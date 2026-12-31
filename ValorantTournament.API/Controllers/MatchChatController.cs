@@ -56,7 +56,7 @@ namespace ValorantTournament.API.Controllers
         // 10 a minute (ChatImageBucketMiddleware flags them).
         [EnableRateLimiting(RateLimitPolicies.ChatUpload)]
         [HttpPost]
-        [RequestBodySizeLimit(6 * 1024 * 1024)]
+        [RequestBodySizeLimit(3 * 1024 * 1024)]
         public async Task<IActionResult> Send(int matchId, [FromForm] SendMatchMessageForm form)
         {
             var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, CurrentUserId);

@@ -19,13 +19,24 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
     // where only that team's captain and the admin talk.
     public class MatchChatService : IMatchChatService
     {
-        private const long MaxImageSize = 5 * 1024 * 1024;
+        // The client compresses screenshots to ~250 KB WebP before
+        // upload, so 2 MB server-side is generous headroom, not a
+        // squeeze -- and it caps what one upload can cost the
+        // Cloudinary free tier (25 credits/month) if compression is
+        // bypassed.
+        private const long MaxImageSize = 2 * 1024 * 1024;
 
-        // No per-room message/image cap: only the two captains and the
-        // admin can post, and a hard cap locked a busy room permanently
-        // -- including the result screenshot at the end of the match.
-        // Abuse is bounded by the per-player rate limits instead
-        // (50 messages/min, 10 images/min).
+        // Screenshot caps for captains (admins exempt, so the admin
+        // can always post the result): 15 per captain per room and
+        // 30 per room. A BO5 needs about five result screenshots, so
+        // 15 is three series' worth -- the final screenshot is never
+        // the one refused unless a captain spent the budget on junk,
+        // and even then the admin's own upload stays open. Without
+        // a cap, one captain at the 10/min image rate limit could
+        // push gigabytes an hour into Cloudinary. Text is uncapped:
+        // it costs no quota, and a message cap locked busy rooms.
+        private const int MaxImagesPerCaptainPerRoom = 15;
+        private const int MaxImagesPerRoom = 30;
         private const int PageSize = 200;
         private static readonly string[] AllowedExtensions = { ".png", ".jpg", ".jpeg", ".webp" };
 
@@ -218,6 +229,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (image is not null)
             {
+                // Cap check before the upload, not only under the lock
+                // below: a full room must not still accept screenshots
+                // to Cloudinary just to refuse them.
+                if (!isAdmin)
+                {
+                    var capRefusal = await ImageCapRefusalAsync(room.Id, userId);
+                    if (capRefusal is not null)
+                        return new MatchMessageResponseDTO { IsSuccess = false, Message = capRefusal };
+                }
+
                 var saved = await SaveImageAsync(image, cancellationToken);
 
                 if (saved.Error is not null)
@@ -261,6 +282,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 {
                     lockedRefusal =
                         "This chat was reset while you were sending, so the message was not posted.";
+                }
+                else if (imageUrl is not null && !isAdmin
+                    && await ImageCapRefusalAsync(room.Id, userId) is { } capRefusal)
+                {
+                    // Rechecked under the lock: two screenshots racing
+                    // at the cap edge both passed the pre-upload check.
+                    lockedRefusal = capRefusal;
                 }
                 else
                 {
@@ -311,6 +339,27 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 Message = "Message sent.",
                 Sent = ToDTO(message!, names, teamId)
             };
+        }
+
+        // Null when this captain may still post a screenshot here.
+        // Counts image rows only (legacy rows included: they carry an
+        // ImageUrl even when the public id was never recorded).
+        private async Task<string?> ImageCapRefusalAsync(int roomId, string userId)
+        {
+            var mine = await _context.MatchMessages.AsNoTracking()
+                .CountAsync(m => m.MatchRoomId == roomId
+                    && m.SenderUserId == userId && m.ImageUrl != null);
+            if (mine >= MaxImagesPerCaptainPerRoom)
+                return $"You have already posted {MaxImagesPerCaptainPerRoom} screenshots " +
+                    "in this room. Ask the admin to post any further result screenshot.";
+
+            var roomImages = await _context.MatchMessages.AsNoTracking()
+                .CountAsync(m => m.MatchRoomId == roomId && m.ImageUrl != null);
+            if (roomImages >= MaxImagesPerRoom)
+                return $"This room already has {MaxImagesPerRoom} screenshots. " +
+                    "Ask the admin to post any further result screenshot.";
+
+            return null;
         }
 
         private async Task<string?> WriteRefusalAsync(int matchId, string userId, bool isAdmin, int? teamId)
@@ -413,7 +462,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 return (null, null, "The screenshot is empty.");
 
             if (image.Length > MaxImageSize)
-                return (null, null, "A screenshot is at most 5 MB.");
+                return (null, null, "A screenshot is at most 2 MB.");
 
             var extension = Path.GetExtension(image.FileName).ToLowerInvariant();
 

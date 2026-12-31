@@ -17,7 +17,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
     public class TournamentService : ITournamentService
     {
         // A banner is a card image, so it is held to the same shape as a chat screenshot.
-        private const long MaxBannerSize = 5 * 1024 * 1024;
+        // Client compresses banners to <=1280px WebP (~150 KB); 2 MB
+        // server-side bounds one upload's Cloudinary cost and the
+        // bandwidth every home-page visitor then pays for it.
+        private const long MaxBannerSize = 2 * 1024 * 1024;
         private const int MaxRulesLength = 10000;
         private static readonly string[] AllowedBannerExtensions = { ".png", ".jpg", ".jpeg", ".webp" };
 
@@ -424,7 +427,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 return new TournamentResponseDTO { Message = "Choose an image for the banner!" };
 
             if (banner.Length > MaxBannerSize)
-                return new TournamentResponseDTO { Message = "A banner is at most 5 MB!" };
+                return new TournamentResponseDTO { Message = "A banner is at most 2 MB!" };
 
             var extension = Path.GetExtension(banner.FileName).ToLowerInvariant();
 
