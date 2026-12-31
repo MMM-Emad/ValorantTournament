@@ -74,6 +74,14 @@ namespace ValorantTournament.API.RateLimiting
                 if (document.RootElement.ValueKind != JsonValueKind.Object)
                     return;
 
+                // Keep scanning to the last email property: with a
+                // duplicated field, model binding (System.Text.Json)
+                // binds the last occurrence, so keying the bucket on
+                // the first would let a decoy first email — rotating,
+                // or simply empty — spend a partition that is never
+                // authenticated against while the real address in the
+                // second field guesses under the IP budget alone.
+                string? email = null;
                 foreach (var property in document.RootElement.EnumerateObject())
                 {
                     if (!string.Equals(property.Name, "email", StringComparison.OrdinalIgnoreCase)
@@ -82,16 +90,15 @@ namespace ValorantTournament.API.RateLimiting
                         continue;
                     }
 
-                    var email = property.Value.GetString()?.Trim().ToLowerInvariant();
-                    if (!string.IsNullOrEmpty(email))
-                    {
-                        // Hashed: the limiter keeps partition keys in a
-                        // dictionary, and raw addresses need not sit there.
-                        context.Items[AccountKeyItem] = Convert.ToHexString(
-                            SHA256.HashData(Encoding.UTF8.GetBytes(email)));
-                    }
+                    email = property.Value.GetString()?.Trim().ToLowerInvariant();
+                }
 
-                    return;
+                if (!string.IsNullOrEmpty(email))
+                {
+                    // Hashed: the limiter keeps partition keys in a
+                    // dictionary, and raw addresses need not sit there.
+                    context.Items[AccountKeyItem] = Convert.ToHexString(
+                        SHA256.HashData(Encoding.UTF8.GetBytes(email)));
                 }
             }
             catch (JsonException)

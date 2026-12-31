@@ -174,8 +174,12 @@ export default function TournamentCard({ tournament }: { tournament: Tournament 
                 tournament={tournament}
                 className="text-val-red"
                 fallback={
+                  // Registration reaches the fallback only once the
+                  // bracket is drawn (before that the countdown shows
+                  // Opens/Closes in), so this line must agree with the
+                  // Closed chip and date row above it, not reopen it.
                   status === 'Registration'
-                    ? 'Registration open'
+                    ? 'Registration closed'
                     : status === 'Running'
                       ? 'Bracket in progress'
                       : status === 'Finished'
