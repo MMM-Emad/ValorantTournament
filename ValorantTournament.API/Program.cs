@@ -121,10 +121,12 @@ namespace ValorantTournament.API
             // Same UTC converters as the controllers: hub payloads carry
             // DateTimes too (chat SentAt), and the default protocol would
             // write them without the Z the client reads as UTC.
-            // Singleton: the filter holds the per-connection call windows.
-            builder.Services.AddSingleton<HubInvocationRateLimitFilter>();
+            // One shared instance: the filter holds the per-connection call
+            // windows. AddFilter<T>() would go through HubFilterFactory and
+            // build a fresh filter per invocation, so the windows would
+            // always be empty and the limit would never trigger.
             builder.Services.AddSignalR(options =>
-                    options.AddFilter<HubInvocationRateLimitFilter>())
+                    options.AddFilter(new HubInvocationRateLimitFilter()))
                 .AddJsonProtocol(options =>
                 {
                     options.PayloadSerializerOptions.Converters.Add(new UtcDateTimeConverter());
