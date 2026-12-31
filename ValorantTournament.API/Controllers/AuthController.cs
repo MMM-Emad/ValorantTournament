@@ -77,9 +77,16 @@ namespace ValorantTournament.API.Controllers
             // The client IP scopes the progressive login delay, so guesses from one
             // address can never slow the account owner down from another. Forwarded
             // headers are already applied by the time this runs.
+            // MapToIPv4 like the rate limiter's ClientIp: behind a
+            // dual-stack socket the same player arrives as
+            // ::ffff:1.2.3.4 here and 1.2.3.4 there, and the
+            // progressive-delay bucket must not split in two.
+            var ip = HttpContext.Connection.RemoteIpAddress;
+            if (ip is not null && ip.IsIPv4MappedToIPv6)
+                ip = ip.MapToIPv4();
             var result = await _authService.LoginAsync(
                 loginDTO,
-                HttpContext.Connection.RemoteIpAddress?.ToString(),
+                ip?.ToString(),
                 HttpContext.RequestAborted);
 
             if (!string.IsNullOrEmpty(result.RefreshToken))

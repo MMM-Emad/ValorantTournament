@@ -53,6 +53,12 @@ function tokenStillFresh(token: string | null): token is string {
 // 15s dedupe so a failed refresh is retried on a later reconnect attempt
 // instead of on every factory call.
 let reconnectStaleToken: string | null | undefined
+// The stale token belongs to the account that dropped. On an identity
+// change it must not ride into the next account's first reconnect (and
+// with no room open there is no per-connection handler to clear it).
+onIdentityChange(() => {
+  reconnectStaleToken = undefined
+})
 let forcedRefresh: Promise<string | null> | null = null
 let lastForcedRefreshAt = 0
 

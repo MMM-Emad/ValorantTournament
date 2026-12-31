@@ -32,7 +32,12 @@ export default function VetoPage() {
 
   const load = useCallback(async (silent = false, prefetched?: Awaited<ReturnType<typeof getMatch>>) => {
     const seq = ++loadSeq.current
-    if (!silent) setLoading(true)
+    if (!silent) {
+      setLoading(true)
+      // A previous match's failure must not label this one: switching
+      // routes to a match that 404s showed the old error message.
+      setLoadError('')
+    }
     try {
       const result = prefetched ?? (await getMatch(matchId))
       if (seq !== loadSeq.current) return
@@ -74,7 +79,9 @@ export default function VetoPage() {
         if (!isNotFound(err)) setLoadError(errorMessage(err))
       }
     } finally {
-      if (!silent) setLoading(false)
+      // A superseded load finishing late must not drop the skeleton
+      // while its replacement (e.g. after a route switch) is in flight.
+      if (!silent && seq === loadSeq.current) setLoading(false)
     }
   }, [matchId, canManage])
 
@@ -85,8 +92,13 @@ export default function VetoPage() {
   // MatchLock's silent check: refetch the match only while it stays
   // locked; once open, a full silent load pulls the veto in.
   const checkUnlock = useCallback(async () => {
+    // Snapshot the load sequence: a route switch (or any newer load)
+    // while this check is in flight means its result is for a match
+    // that is no longer on screen.
+    const seq = loadSeq.current
     try {
       const result = await getMatch(matchId)
+      if (seq !== loadSeq.current) return
       setMatch(result.match)
       if (result.match && (!result.match.isLocked || canManage(result.match.tournamentId)))
         void load(true, result)
@@ -113,6 +125,10 @@ export default function VetoPage() {
 
   const inRoom =
     match !== null &&
+    // While a route switch loads, `match` is still the previous match;
+    // joining the new match's room on its say-so connects as the wrong
+    // room's captain/admin.
+    match.id === matchId &&
     !(match.isLocked && !canManage(match.tournamentId)) &&
     (canManage(match.tournamentId) ||
       (myTeamId !== null && (myTeamId === match.teamAId || myTeamId === match.teamBId)))

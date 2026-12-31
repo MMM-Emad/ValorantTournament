@@ -68,6 +68,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private readonly AppDbContext _context;
         private readonly ISaveFileService _files;
         private readonly IServiceScopeFactory _scopeFactory;
+        private readonly IEmailQueue _emailQueue;
         private readonly IConfiguration _configuration;
         private readonly ILogger<SupportTicketService> _logger;
 
@@ -82,12 +83,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private readonly int _maxGuestEmailsPerDay;
 
         public SupportTicketService(AppDbContext context, ISaveFileService files,
-            IServiceScopeFactory scopeFactory, IConfiguration configuration,
+            IServiceScopeFactory scopeFactory, IEmailQueue emailQueue,
+            IConfiguration configuration,
             ILogger<SupportTicketService> logger)
         {
             _context = context;
             _files = files;
             _scopeFactory = scopeFactory;
+            _emailQueue = emailQueue;
             _configuration = configuration;
             _logger = logger;
             _maxOpenGuestTickets = ConfigInt(configuration,
@@ -1123,22 +1126,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         // Best effort in the background, like the password-reset send: the
         // response never waits on Brevo, and a failure is logged, not
-        // surfaced. The guest can always ask for a fresh link.
+        // surfaced. The guest can always ask for a fresh link. The
+        // bounded queue drains in order, so the ticket link lands
+        // before any admin-replied notice queued after it. A full
+        // queue drops the mail and refunds the daily-budget
+        // reservation the caller made for it, so a dropped send does
+        // not spend quota no mail used.
         private void SendGuestEmailInBackground(string email, (string Subject, string Html) mail)
         {
-            _ = Task.Run(async () =>
+            if (!_emailQueue.TryEnqueue(
+                    new SendEmailJob(email, mail.Subject, mail.Html)))
             {
-                try
-                {
-                    using var scope = _scopeFactory.CreateScope();
-                    var emailService = scope.ServiceProvider.GetRequiredService<IEmailService>();
-                    await emailService.SendEmailAsync(email, mail.Subject, mail.Html);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Sending a guest ticket email failed.");
-                }
-            });
+                RefundGuestEmail();
+                _logger.LogError(
+                    "Email queue full; guest ticket email dropped.");
+            }
         }
 
         private string ClientOrigin()

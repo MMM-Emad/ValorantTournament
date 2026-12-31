@@ -12,6 +12,10 @@ export default function ResetPasswordPage() {
   const state =
     (location.state as { email?: string; notice?: string; from?: string } | null) ?? null
 
+  // Same sanitised destination the submit path uses: state.from is
+  // caller-supplied, so the back link must not carry it raw into ?from=.
+  const destination = safeReturnTo(location.search, state)
+
   const [email, setEmail] = useState(state?.email ?? '')
   const [code, setCode] = useState('')
   const [password, setPassword] = useState('')
@@ -30,7 +34,6 @@ export default function ResetPasswordPage() {
     try {
       await resetPassword(email.trim(), code.trim(), password)
       session.clear()
-      const destination = safeReturnTo(location.search, state)
       navigate(destination ? `/login?from=${encodeURIComponent(destination)}` : '/login', {
         state: { email: email.trim(), notice: 'Password changed. Sign in with the new one.' },
       })
@@ -121,7 +124,7 @@ export default function ResetPasswordPage() {
 
       <p className="mt-6 text-xs text-val-muted">
         <Link
-          to={state?.from ? `/login?from=${encodeURIComponent(state.from)}` : '/login'}
+          to={destination ? `/login?from=${encodeURIComponent(destination)}` : '/login'}
           className="text-val-red underline-offset-4 hover:underline"
         >
           Back to sign in

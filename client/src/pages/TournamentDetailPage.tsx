@@ -92,6 +92,12 @@ export default function TournamentDetailPage() {
     setBracketNote('')
     setTeams([])
     setTeamsLoaded(false)
+    // The previous slug's tournament and errors must not survive into
+    // this one: a failed fetch here otherwise rendered the old
+    // tournament under the new URL, and a 404 showed the old error.
+    setTournament(null)
+    setLoadError('')
+    setSectionError('')
     setLoading(true)
     getTournamentBySlug(slug ?? '')
       .then(async (found) => {
@@ -155,9 +161,12 @@ export default function TournamentDetailPage() {
   // admin (the draw control counts registered teams and pending
   // withdrawals). Signed-in viewers already loaded it above.
   const tournamentId = tournament?.id
+  const tournamentSlug = tournament?.slug
   const adminHere = tournamentId !== undefined && canManage(tournamentId)
   useEffect(() => {
-    if (!tournamentId || teamsLoaded) return
+    // While a slug switch loads, `tournament` can still be the previous
+    // one; fetching its teams would mark them loaded for the new page.
+    if (!tournamentId || tournamentSlug !== slug || teamsLoaded) return
     if (tab !== 'Teams' && !(tab === 'Bracket' && adminHere)) return
     let alive = true
     listTeams(tournamentId)
@@ -173,7 +182,7 @@ export default function TournamentDetailPage() {
     return () => {
       alive = false
     }
-  }, [tournamentId, tab, adminHere, teamsLoaded])
+  }, [tournamentId, tournamentSlug, slug, tab, adminHere, teamsLoaded])
 
   // Derived lists memoized: at 300 teams / 1,022 matches the grouping and
   // filtering must not redo O(N^2) array copies on every render (the page

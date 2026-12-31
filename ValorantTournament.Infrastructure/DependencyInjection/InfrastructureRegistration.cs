@@ -252,6 +252,15 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
             services.AddScoped<IAuthService, AuthService>();
             services.AddScoped<IProfileService, ProfileService>();
             services.AddScoped<IEmailService, BrevoEmailService>();
+            // Singleton bounded queue + its one draining worker: the
+            // fire-and-forget sends (password-reset codes, guest ticket
+            // mail) enqueue here instead of spawning a Task.Run each,
+            // so a mail-provider hang queues bounded work in order
+            // instead of unbounded thread-pool work out of order.
+            services.AddSingleton<EmailQueue>();
+            services.AddSingleton<IEmailQueue>(
+                sp => sp.GetRequiredService<EmailQueue>());
+            services.AddHostedService<EmailBackgroundService>();
             services.AddScoped<IOTPService, OTPService>();
             // Singleton: the service holds one Cloudinary client (and its
             // HttpClient) for the process. Scoped meant a fresh client on

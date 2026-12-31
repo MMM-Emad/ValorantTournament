@@ -54,7 +54,6 @@ namespace ValorantTournament.Application.DTOs.ProfileDTOs
     public class RequestEmailChangeDTO
     {
         [Required]
-        [EmailAddress]
         [EmailDomain]
         [MaxLength(256)]
         public string NewEmail { get; set; } = null!;
@@ -69,7 +68,6 @@ namespace ValorantTournament.Application.DTOs.ProfileDTOs
     public class ConfirmEmailChangeDTO
     {
         [Required]
-        [EmailAddress]
         [EmailDomain]
         [MaxLength(256)]
         public string NewEmail { get; set; } = null!;

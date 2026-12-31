@@ -85,6 +85,16 @@ export default function MatchPage() {
   const [vetoForbidden, setVetoForbidden] = useState(false)
   const chatBox = useRef<HTMLDivElement | null>(null)
   const chatNearBottom = useRef(true)
+  // Route switches keep this component mounted: a slow load/refresh for
+  // the previous match must not land on the new one. loadSeq orders
+  // overlapping loads; matchIdRef lets the silent paths (which must not
+  // supersede a load and strand the skeleton) check they are still
+  // talking about the match on screen.
+  const loadSeq = useRef(0)
+  const matchIdRef = useRef(matchId)
+  useEffect(() => {
+    matchIdRef.current = matchId
+  }, [matchId])
 
   const setMapScore = (mapNumber: number, side: 'a' | 'b', value: string) =>
     setMapScores((prev) => ({
@@ -98,9 +108,17 @@ export default function MatchPage() {
   const userId = user?.id
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     setLoading(true)
+    // The previous match's error/veto must not describe this one: a 404
+    // here would otherwise show the old failure, and a locked or
+    // signed-out view never refetches the veto to replace the stale one.
+    setLoadError('')
+    setVeto(null)
+    setVetoForbidden(false)
     try {
       const result = await getMatch(matchId)
+      if (seq !== loadSeq.current) return
       setMatch(result.match)
       setTime(toLocalInput(result.match?.ownScheduledAt ?? null))
       // A locked room the viewer does not run answers veto/chat with
@@ -110,19 +128,24 @@ export default function MatchPage() {
       if (signedIn && !lockedForViewer) {
         try {
           const vetoResult = await getVeto(matchId)
+          if (seq !== loadSeq.current) return
           setVeto(vetoResult.veto)
           setVetoForbidden(false)
         } catch (err) {
+          if (seq !== loadSeq.current) return
           const status = (err as { response?: { status?: number } })?.response?.status
           setVetoForbidden(status === 403)
           setVeto(null)
         }
       }
     } catch (err) {
+      if (seq !== loadSeq.current) return
       setMatch(null)
       if (!isNotFound(err)) setLoadError(errorMessage(err))
     } finally {
-      setLoading(false)
+      // A superseded load finishing late must not drop the skeleton
+      // while its replacement is still in flight.
+      if (seq === loadSeq.current) setLoading(false)
     }
   }, [matchId, signedIn, canManage])
 
@@ -131,12 +154,18 @@ export default function MatchPage() {
   }, [load])
 
   const refresh = useCallback(async (prefetched?: Awaited<ReturnType<typeof getMatch>>) => {
+    // A refresh still in flight when the route switches to another
+    // match belongs to the old one; landing it would overwrite the new
+    // match (or pair its veto with the old match's data).
+    if (matchId !== matchIdRef.current) return
     try {
       const result = prefetched ?? (await getMatch(matchId))
+      if (matchId !== matchIdRef.current) return
       setMatch(result.match)
       if (result.match?.isLocked && !canManage(result.match.tournamentId)) return
       try {
         const vetoResult = await getVeto(matchId)
+        if (matchId !== matchIdRef.current) return
         setVeto(vetoResult.veto)
         setVetoForbidden(false)
       } catch (err) {
@@ -144,6 +173,7 @@ export default function MatchPage() {
         // refresh: after an admin reset the veto is gone (404), and a
         // 403 means it is no longer ours to see. Transient failures
         // keep the last summary instead of flickering it away.
+        if (matchId !== matchIdRef.current) return
         const status = (err as { response?: { status?: number } })?.response?.status
         if (status === 403 || isNotFound(err)) {
           setVetoForbidden(status === 403)
@@ -161,6 +191,7 @@ export default function MatchPage() {
   const checkUnlock = useCallback(async () => {
     try {
       const result = await getMatch(matchId)
+      if (matchId !== matchIdRef.current) return
       setMatch(result.match)
       if (result.match && (!result.match.isLocked || canManage(result.match.tournamentId)))
         void refresh(result)

@@ -619,8 +619,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Where(m => m.TournamentId == tournamentId)
                 .Select(m => new { m.TeamAId, m.TeamBId })
                 .ToListAsync();
+            // Nulls filtered out: a bye slot's null inside the NOT IN
+            // below makes SQL answer UNKNOWN for every team, so the
+            // completeness check silently never found a missing team.
             var inBracket = bracketMatches
                 .SelectMany(m => new[] { m.TeamAId, m.TeamBId })
+                .Where(id => id.HasValue)
+                .Select(id => id!.Value)
+                .Distinct()
                 .ToList();
             var missing = await _context.Teams
                 .Where(t => t.TournamentId == tournamentId

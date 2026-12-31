@@ -1,6 +1,5 @@
 ﻿using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -18,7 +17,6 @@ using ValorantTournament.Application.Interfaces.EmailVerficaionInterfaces;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Domain.Enums;
 using ValorantTournament.Infrastructure.Persistence;
-using ValorantTournament.Infrastructure.Services.EmailVerficationServices;
 using ValorantTournament.Infrastructure.Settings;
 
 namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
@@ -30,7 +28,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         private readonly AppDbContext _context;
         private readonly JWT _jwt;
         private readonly IOTPService _OTPService;
-        private readonly IServiceScopeFactory _scopeFactory;
+        private readonly IEmailQueue _emailQueue;
         private readonly ILogger<AuthService> _logger;
 
         // A real Identity v3 hash (PBKDF2-HMAC-SHA512, 100k iterations, the
@@ -175,14 +173,14 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     $"Could not {action}: " + string.Join(", ", result.Errors.Select(e => e.Description)));
         }
 
-        public AuthService(UserManager<AppUser> userManager, RoleManager<IdentityRole> roleManager, AppDbContext context, IOptions<JWT> jwt, IOTPService oTPService, IServiceScopeFactory scopeFactory, ILogger<AuthService> logger)
+        public AuthService(UserManager<AppUser> userManager, RoleManager<IdentityRole> roleManager, AppDbContext context, IOptions<JWT> jwt, IOTPService oTPService, IEmailQueue emailQueue, ILogger<AuthService> logger)
         {
             _roleManager = roleManager;
             _userManager = userManager;
             _context = context;
             _jwt = jwt.Value;
             _OTPService = oTPService;
-            _scopeFactory = scopeFactory;
+            _emailQueue = emailQueue;
             _logger = logger;
         }
 
@@ -429,6 +427,10 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
             if (userId is null)
             {
+                // Deliberately no ClearRefreshCookie for an unknown
+                // token: a stale request replaying a deleted token can
+                // land after the owner signed in again, and clearing
+                // would delete the fresh cookie that sign-in just set.
                 loginResponse.Message = "Invalid Refresh Token!";
                 return loginResponse;
             }
@@ -460,6 +462,16 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
                 if (!refreshToken.IsActive)
                 {
+                    // Expired (revoked or not): this cookie can never
+                    // rotate again, so clear it instead of leaving the
+                    // browser to present it on every visit. A revoked-
+                    // but-unexpired token is not cleared here — that is
+                    // the two-tabs race, and deleting the cookie could
+                    // kill the fresh one the winning tab just set; the
+                    // reuse branch below clears once theft is confirmed.
+                    if (refreshToken.IsExpired)
+                        loginResponse.ClearRefreshCookie = true;
+
                     // A revoked-but-unexpired token presented again means somebody kept a copy
                     // of a token that was already rotated away: the classic stolen-cookie
                     // signal. Kill every session the account has, not just this one. The short
@@ -608,26 +620,16 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // existing address answer seconds slower than an unknown one,
             // which is the same existence oracle the vague message exists to
             // close (and a broken sender must not turn it into a 400 vs 200
-            // either). A fresh scope, because this request's scoped services
-            // are disposed when the response goes out. The OTP budget and
-            // the release-on-failure still apply, just in the background;
-            // a process shutdown mid-send can drop one code, and the player
-            // asks again after the cooldown the release restores.
-            var email = user.Email;
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    using var scope = _scopeFactory.CreateScope();
-                    var otpService = scope.ServiceProvider.GetRequiredService<IOTPService>();
-                    var emailService = scope.ServiceProvider.GetRequiredService<IEmailService>();
-                    await SendPasswordResetOtpAsync(email, otpService, emailService);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Sending the password reset code to {Email} failed.", email);
-                }
-            });
+            // either). The bounded email queue drains it in the
+            // background; the OTP is generated there, so the budget and
+            // the release-on-failure still apply at send time and a
+            // dropped job spends no cooldown. A process shutdown with
+            // the job still queued can drop one code, and the player
+            // asks again.
+            if (!_emailQueue.TryEnqueue(new PasswordResetOtpJob(user.Email!)))
+                _logger.LogError(
+                    "Email queue full; password reset code for {Email} dropped.",
+                    user.Email);
 
             response.Message = "If an account with that email exists, a password reset code has been sent.";
             response.IsSuccess = true;
@@ -1122,28 +1124,6 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 .ToList();
             foreach (var token in excessRevoked)
                 user.RefreshTokens.Remove(token);
-        }
-
-        private static async Task SendPasswordResetOtpAsync(
-            string email, IOTPService otpService, IEmailService emailService)
-        {
-            // On cooldown or over the hourly budget nothing is sent and the
-            // caller still answers with the same vague success: the code
-            // already in the inbox stays valid, and the response must not
-            // reveal whether the address exists or was mailed recently.
-            if (!otpService.TryGenerateAndStoreOtp(email, out var otp))
-                return;
-
-            var (subject, htmlBody) = EmailTemplates.PasswordResetOtp(otp);
-            try
-            {
-                await emailService.SendEmailAsync(email, subject, htmlBody);
-            }
-            catch
-            {
-                otpService.ReleaseOtp(email, otp);
-                throw;
-            }
         }
 
         // One place issues the session: the JWT plus a refresh token of its own. Every

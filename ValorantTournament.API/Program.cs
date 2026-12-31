@@ -16,6 +16,14 @@ namespace ValorantTournament.API
         {
             var builder = WebApplication.CreateBuilder(args);
 
+            // 1 MB global request-body ceiling: every JSON body this API
+            // takes is a few KB, so the Kestrel default (~28 MB) only
+            // sized the abuse. The image-upload endpoints opt back up
+            // to 6 MB with [RequestSizeLimit], which overrides this
+            // per request before the body is read.
+            builder.WebHost.ConfigureKestrel(options =>
+                options.Limits.MaxRequestBodySize = 1024 * 1024);
+
             // Behind Cloudflare or Azure App Service the request reaches the app as plain HTTP
             // from the proxy, and the real scheme and client IP travel in the X-Forwarded-*
             // headers. Without this the app answers every call with a redirect to https the

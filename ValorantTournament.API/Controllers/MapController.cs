@@ -49,7 +49,7 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(badRequest);
             }
 
-            var response = ApiResponse.Success(result, "Map added successfully");
+            var response = ApiResponse.Success(result, result.Message);
             return Ok(response);
         }
 
@@ -69,7 +69,7 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(ApiResponse.BadRequest(new List<string> { result.Message }));
             }
 
-            return Ok(ApiResponse.Success(result, "Map updated successfully"));
+            return Ok(ApiResponse.Success(result, result.Message));
         }
 
         [Authorize(Roles = "Admin")]
@@ -92,7 +92,7 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(badRequest);
             }
 
-            var response = ApiResponse.Updated("Map status updated successfully");
+            var response = ApiResponse.Updated(result.Message);
             return Ok(response);
         }
 

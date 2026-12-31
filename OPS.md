@@ -8,7 +8,9 @@ it covers only what an operator needs, not how the code works.
 > (`OTPService`, in-memory cache), the tournament-admin cache
 > (`TournamentAdminCache`, 60-second entries invalidated on admin
 > add/remove), the feedback rate limiter
-> (`FeedbackRateLimiter`), the progressive login delay and refresh gates
+> (`FeedbackRateLimiter`), the background email queue
+> (`EmailQueue`, bounded in-process; queued mail is dropped on restart),
+> the progressive login delay and refresh gates
 > (`AuthService`), the per-IP rate-limit partitions, the SignalR groups
 > (no backplane) and the public-read cache (`PublicReadCache`, 15-second
 > entries for tournament/bracket/team/map reads) all live in process

@@ -18,7 +18,6 @@ namespace ValorantTournament.Application.DTOs.AuthDTOs
         public string RiotId { get; set; }
 
         [Required]
-        [EmailAddress]
         [EmailDomain]
         [MaxLength(256)]
         public string Email { get; set; }
