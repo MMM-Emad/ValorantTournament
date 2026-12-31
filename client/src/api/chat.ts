@@ -1,6 +1,7 @@
-﻿import { api, API_URL } from '../lib/api'
+import { api, API_URL } from '../lib/api'
 import type { ApiEnvelope } from '../lib/api'
 import type { ChatChannel, ChatMessage } from '../types'
+import { compressImage } from '../lib/imageUpload'
 
 type ChatResponse = {
   isSuccess: boolean
@@ -29,7 +30,7 @@ export async function sendChat(
 ) {
   const form = new FormData()
   if (body.trim()) form.append('body', body.trim())
-  if (image) form.append('image', image)
+  if (image) form.append('image', await compressImage(image))
   if (teamId) form.append('teamId', String(teamId))
   const { data } = await api.post<ApiEnvelope<SendResponse>>(`/api/match/${matchId}/chat`, form)
   return data.data.sent

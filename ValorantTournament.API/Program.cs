@@ -1,5 +1,6 @@
-﻿using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.ResponseCompression;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.OpenApi;
 using ValorantTournament.API.Json;
 using ValorantTournament.API.Middleware;
@@ -120,7 +121,10 @@ namespace ValorantTournament.API
             // Same UTC converters as the controllers: hub payloads carry
             // DateTimes too (chat SentAt), and the default protocol would
             // write them without the Z the client reads as UTC.
-            builder.Services.AddSignalR()
+            // Singleton: the filter holds the per-connection call windows.
+            builder.Services.AddSingleton<HubInvocationRateLimitFilter>();
+            builder.Services.AddSignalR(options =>
+                    options.AddFilter<HubInvocationRateLimitFilter>())
                 .AddJsonProtocol(options =>
                 {
                     options.PayloadSerializerOptions.Converters.Add(new UtcDateTimeConverter());

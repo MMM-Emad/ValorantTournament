@@ -1,7 +1,8 @@
-﻿import { api } from '../lib/api'
+import { api } from '../lib/api'
 import { del, get, patch, post, put, toApiError } from './http'
 import type { ApiEnvelope } from '../lib/api'
 import type { Tournament, TournamentList, TournamentResult } from '../types'
+import { compressImage } from '../lib/imageUpload'
 
 export async function listTournaments(status?: string): Promise<Tournament[]> {
   const result = await get<TournamentList>('/api/tournament', status ? { status } : undefined)
@@ -74,7 +75,7 @@ export async function uploadTournamentBanner(
   file: File,
 ): Promise<Tournament | null> {
   const form = new FormData()
-  form.append('banner', file)
+  form.append('banner', await compressImage(file))
 
   try {
     const { data } = await api.post<ApiEnvelope<TournamentResult>>(

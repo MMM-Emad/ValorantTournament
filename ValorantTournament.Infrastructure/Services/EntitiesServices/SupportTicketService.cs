@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -40,7 +40,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private const int MaxMessagesPerTicket = 50;
         private const int PageSize = 20;
         private const int PurgeBatch = 50;
-        private const int MaxOpenGuestTickets = 50;
         private const int MaxClosedTicketsPerUser = 3;
         private const int MaxGuestNameLength = 60;
         private static readonly TimeSpan ClosedRetention = TimeSpan.FromDays(30);
@@ -58,7 +57,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // mail, never the auth mail. In memory like the other budgets
         // (single instance); a restart refills it, which only matters
         // under an active flood.
-        private const int MaxGuestEmailsPerDay = 100;
         private static readonly object GuestEmailGate = new();
         private static DateTime _guestEmailDayUtc;
         private static int _guestEmailsToday;
@@ -71,6 +69,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private readonly IConfiguration _configuration;
         private readonly ILogger<SupportTicketService> _logger;
 
+        // Guest caps are configuration, not constants: the defaults
+        // (50 open, 100 emails/day) protect the shared Brevo quota on
+        // an ordinary day, but a 300-team tournament day needs both
+        // raised deliberately (SupportTickets:MaxOpenGuestTickets /
+        // SupportTickets:MaxGuestEmailsPerDay) alongside a paid mail
+        // plan — see OPS.md. Clamped so a typo cannot disable the
+        // ceiling entirely or set it negative.
+        private readonly int _maxOpenGuestTickets;
+        private readonly int _maxGuestEmailsPerDay;
+
         public SupportTicketService(AppDbContext context, ISaveFileService files,
             IServiceScopeFactory scopeFactory, IConfiguration configuration,
             ILogger<SupportTicketService> logger)
@@ -80,7 +88,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             _scopeFactory = scopeFactory;
             _configuration = configuration;
             _logger = logger;
+            _maxOpenGuestTickets = ConfigInt(configuration,
+                "SupportTickets:MaxOpenGuestTickets", 50, 1, 10000);
+            _maxGuestEmailsPerDay = ConfigInt(configuration,
+                "SupportTickets:MaxGuestEmailsPerDay", 100, 0, 100000);
         }
+
+        private static int ConfigInt(IConfiguration configuration, string key,
+            int fallback, int min, int max) =>
+            int.TryParse(configuration[key], out var value)
+                ? Math.Clamp(value, min, max)
+                : fallback;
 
         public async Task<MyTicketResponseDTO> GetMineAsync(string userId)
         {
@@ -524,7 +542,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (await _context.SupportTickets.AsNoTracking()
                     .CountAsync(t => t.UserId == null && t.Status == TicketStatus.Open
                                      && t.LastMessageAt >= idleCutoff)
-                >= MaxOpenGuestTickets)
+                >= _maxOpenGuestTickets)
                 return Fail("Guest support is full right now. Please try again later, " +
                     "or reach us from the contact page.");
 
@@ -593,7 +611,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 var openGuests = await _context.SupportTickets
                     .CountAsync(t => t.UserId == null && t.Status == TicketStatus.Open
                                      && t.LastMessageAt >= idleCutoff);
-                if (openGuests >= MaxOpenGuestTickets)
+                if (openGuests >= _maxOpenGuestTickets)
                 {
                     await transaction.RollbackAsync();
                     RefundGuestEmail();
@@ -984,7 +1002,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             }
         }
 
-        private static bool TryReserveGuestEmail()
+        private bool TryReserveGuestEmail()
         {
             lock (GuestEmailGate)
             {
@@ -994,7 +1012,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     _guestEmailDayUtc = today;
                     _guestEmailsToday = 0;
                 }
-                if (_guestEmailsToday >= MaxGuestEmailsPerDay) return false;
+                if (_guestEmailsToday >= _maxGuestEmailsPerDay) return false;
                 _guestEmailsToday++;
                 return true;
             }

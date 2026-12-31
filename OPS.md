@@ -188,11 +188,28 @@ variables, `:` becomes `__` (e.g. `JWT__Key`, `Cors__AllowedOrigins__0`).
 | `CloudinarySettings:CloudName` | Image uploads (match screenshots) |
 | `CloudinarySettings:ApiKey` | Cloudinary API key |
 | `CloudinarySettings:ApiSecret` | Cloudinary API secret |
+| `SupportTickets:MaxOpenGuestTickets` | Optional guest-ticket cap, default 50. Raise to 150-200 for a large tournament day (with the mail plan below) |
+| `SupportTickets:MaxGuestEmailsPerDay` | Optional guest-email ceiling, default 100/day. It protects the shared Brevo quota; raise only with a paid plan whose daily quota covers OTP + guest mail together |
 | `AllowedHosts` | Host names the API answers for (e.g. `api.example.com`). `appsettings.json` ships `*`; set the real API host in production settings so a spoofed `Host` header is rejected |
 | `ASPNETCORE_ENVIRONMENT` | `Production` when deployed (enables HTTPS redirect, disables Swagger) |
 
 The API refuses to start if the `JWT:*` keys are missing or the duration is
 not positive, and names the missing keys in the startup error.
+
+### Tournament-day quotas (300 teams / ~1,000 spectators)
+
+Free tiers do not survive a tournament day. Brevo free is 300 emails/day
+shared by OTP, email change, and guest tickets — 1,500 players exhaust it
+in hours, so move to a paid Brevo plan (or SES/Resend) before the event
+and raise `SupportTickets:MaxGuestEmailsPerDay` and
+`SupportTickets:MaxOpenGuestTickets` (150-200) to match. Cloudinary free
+is 25 credits/month; screenshots are compressed in the browser before
+upload (~250 KB WebP instead of 2-5 MB PNG), which stretches it a long
+way, but a paid Cloudinary plan (or Azure Blob + Cloudflare) is still the
+safe call for ~1,000 matches of screenshots plus banners. Cloudflare
+Turnstile on guest-ticket creation is deferred: it needs a site key and
+secret from the Cloudflare dashboard, and the per-IP guest limits plus
+the caps above bound the abuse meanwhile.
 
 ## Database migrations and legacy data
 

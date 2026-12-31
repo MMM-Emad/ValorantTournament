@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
@@ -83,8 +83,19 @@ namespace ValorantTournament.API.Hubs
 
         public Task<bool> JoinPrivateChat(int matchId, int teamId) => JoinRoomAsync(matchId, teamId);
 
+        // One connection serves one page: shared room plus at most two
+        // private channels, a few matches across tabs at worst. Past ten
+        // rooms it is farming groups, and every joined room is sweep
+        // work every 30 seconds — refuse before the access queries run.
+        private const int MaxRoomsPerConnection = 10;
+
         private async Task<bool> JoinRoomAsync(int matchId, int? teamId)
         {
+            if (Connections.TryGetValue(Context.ConnectionId, out var existing)
+                && existing.Channels.Count >= MaxRoomsPerConnection
+                && !existing.Channels.ContainsKey(new ChannelKey(matchId, teamId)))
+                return false;
+
             var userId = CurrentUserId(Context.User);
 
             if (userId is null || TokenExpired(Context.User))
