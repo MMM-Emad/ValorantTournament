@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.SignalR;
 using System.Security.Claims;
 using ValorantTournament.API.Authorization;
 using ValorantTournament.API.Hubs;
+using ValorantTournament.API.Middleware;
 using ValorantTournament.API.RateLimiting;
 using ValorantTournament.Application.DTOs.ChatDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
@@ -55,7 +56,7 @@ namespace ValorantTournament.API.Controllers
         // 10 a minute (ChatImageBucketMiddleware flags them).
         [EnableRateLimiting(RateLimitPolicies.ChatUpload)]
         [HttpPost]
-        [RequestSizeLimit(6 * 1024 * 1024)]
+        [RequestBodySizeLimit(6 * 1024 * 1024)]
         public async Task<IActionResult> Send(int matchId, [FromForm] SendMatchMessageForm form)
         {
             var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, CurrentUserId);
