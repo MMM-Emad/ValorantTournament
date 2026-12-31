@@ -17,6 +17,7 @@ import {
   removeTournamentAdmin,
 } from '../../api/tournamentAdmins'
 import { useAdminScope } from '../../lib/adminScope'
+import { imageSizeError } from '../../lib/imageUpload'
 import { useSession } from '../../lib/session'
 import { toast } from '../../lib/toast'
 import type { Tournament, TournamentAdmin, TournamentStatus } from '../../types'
@@ -66,6 +67,7 @@ function BannerPicker({
   disabled?: boolean
   onPick: (file: File) => void
 }) {
+  const [error, setError] = useState('')
   return (
     <div className="flex items-center gap-3">
       <div className="h-14 w-40 shrink-0 overflow-hidden border border-line bg-ink-2">
@@ -95,13 +97,25 @@ function BannerPicker({
             onChange={(e) => {
               const picked = e.target.files?.[0]
               e.target.value = ''
-              if (picked) onPick(picked)
+              if (!picked) return
+              // Same pick-time ceiling as the screenshot forms: this
+              // picker had no size check at all, so a huge banner went
+              // straight to decode/upload. Compression and the final
+              // 2 MB upload check happen in compressBanner.
+              const sizeError = imageSizeError(picked)
+              if (sizeError) {
+                setError(sizeError)
+                return
+              }
+              setError('')
+              onPick(picked)
             }}
           />
         </label>
         {fileName && (
           <p className="mt-2 max-w-[220px] truncate text-xs text-val-muted">{fileName}</p>
         )}
+        {error && <p className="mt-2 max-w-[260px] text-xs text-val-red">{error}</p>}
       </div>
     </div>
   )
@@ -442,7 +456,7 @@ export default function TournamentsAdminPage() {
                 onPick={setBannerFile}
               />
             </div>
-            <p className="mt-2 text-xs text-val-muted">png, jpg or webp, up to 5 MB (compressed before upload).</p>
+            <p className="mt-2 text-xs text-val-muted">png, jpg or webp, up to 20 MB (compressed before upload).</p>
           </div>
 
           <div className="sm:col-span-2">

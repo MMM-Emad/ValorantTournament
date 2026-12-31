@@ -150,6 +150,96 @@ const MatchCard = memo(function MatchCard({
   )
 })
 
+// Set/change/clear one round's time. Shared by the side-by-side column
+// header and the single-round header: the single-round view is the
+// default past 32 teams, and without the editor there an admin had to
+// open the full side-by-side canvas just to set a round time.
+function RoundTimeEditor({
+  round,
+  onSaved,
+  tournamentId,
+}: {
+  round: BracketRound
+  onSaved: () => void
+  tournamentId: number
+}) {
+  // Round times are a tournament admin's to set, on their own tournament.
+  const { canManage } = useAdminScope()
+  const isAdmin = canManage(tournamentId)
+  // The grand final is drawn as its own column with a synthetic id, so its real round id
+  // comes from the match itself.
+  const roundId = round.id > 0 ? round.id : round.matches[0]?.roundId
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(toLocalInput(round.scheduledAt))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  if (!isAdmin || roundId === undefined) return null
+
+  async function save(next: string | null) {
+    setBusy(true)
+    setError('')
+    try {
+      await setRoundTime(roundId!, next)
+      setEditing(false)
+      toast.success(next ? 'Round time saved.' : 'Round time cleared.')
+      onSaved()
+    } catch (e) {
+      setError(e instanceof Error ? errorMessage(e) : 'Could not save the time.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mt-2 max-w-xs">
+      {editing ? (
+        <div className="space-y-1">
+          <input
+            type="datetime-local"
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            className="w-full border border-line bg-ink-deep px-2 py-1 text-xs text-val-white"
+          />
+          <div className="flex gap-2 text-xs uppercase tracking-[0.08em]">
+            <button
+              disabled={busy}
+              onClick={() => void save(value ? new Date(value).toISOString() : null)}
+              className="text-val-red disabled:opacity-50"
+            >
+              Save
+            </button>
+            <button disabled={busy} onClick={() => void save(null)} className="text-val-muted">
+              Clear
+            </button>
+            <button
+              disabled={busy}
+              onClick={() => {
+                setEditing(false)
+                setValue(toLocalInput(round.scheduledAt))
+              }}
+              className="text-val-muted"
+            >
+              Cancel
+            </button>
+          </div>
+          {error && <p className="text-xs text-val-red">{error}</p>}
+        </div>
+      ) : (
+        <button
+          onClick={() => {
+            setValue(toLocalInput(round.scheduledAt))
+            setEditing(true)
+          }}
+          className="text-xs uppercase text-val-muted/70 transition-colors hover:text-val-red"
+        >
+          {round.scheduledAt ? 'Change round time' : 'Set round time'}
+        </button>
+      )}
+    </div>
+  )
+}
+
 function RoundColumn({
   round,
   onSaved,
@@ -163,17 +253,6 @@ function RoundColumn({
   tournamentId: number
   highlightMatchId?: number | null
 }) {
-  // Round times are a tournament admin's to set, on their own tournament.
-  const { canManage } = useAdminScope()
-  const isAdmin = canManage(tournamentId)
-  // The grand final is drawn as its own column with a synthetic id, so its real round id
-  // comes from the match itself.
-  const roundId = round.id > 0 ? round.id : round.matches[0]?.roundId
-  const [editing, setEditing] = useState(false)
-  const [value, setValue] = useState(toLocalInput(round.scheduledAt))
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-
   // The connector has to stop at the middle of the first and last card, so it is
   // measured instead of guessed with percentages.
   const cardsRef = useRef<HTMLDivElement | null>(null)
@@ -226,21 +305,6 @@ function RoundColumn({
     }
   }, [linked, round.id, matchSignature])
 
-  async function save(next: string | null) {
-    setBusy(true)
-    setError('')
-    try {
-      await setRoundTime(roundId!, next)
-      setEditing(false)
-      toast.success(next ? 'Round time saved.' : 'Round time cleared.')
-      onSaved()
-    } catch (e) {
-      setError(e instanceof Error ? errorMessage(e) : 'Could not save the time.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
   return (
     <div data-round-column className="flex w-64 shrink-0 flex-col">
       <div className="border-b border-white/10 pb-2.5">
@@ -252,53 +316,7 @@ function RoundColumn({
           {round.scheduledAt ? ` - ${stamp(round.scheduledAt)}` : ''}
         </p>
 
-        {isAdmin && roundId !== undefined && (
-          <div className="mt-2">
-            {editing ? (
-              <div className="space-y-1">
-                <input
-                  type="datetime-local"
-                  value={value}
-                  onChange={(event) => setValue(event.target.value)}
-                  className="w-full border border-line bg-ink-deep px-2 py-1 text-xs text-val-white"
-                />
-                <div className="flex gap-2 text-xs uppercase tracking-[0.08em]">
-                  <button
-                    disabled={busy}
-                    onClick={() => void save(value ? new Date(value).toISOString() : null)}
-                    className="text-val-red disabled:opacity-50"
-                  >
-                    Save
-                  </button>
-                  <button disabled={busy} onClick={() => void save(null)} className="text-val-muted">
-                    Clear
-                  </button>
-                  <button
-                    disabled={busy}
-                    onClick={() => {
-                      setEditing(false)
-                      setValue(toLocalInput(round.scheduledAt))
-                    }}
-                    className="text-val-muted"
-                  >
-                    Cancel
-                  </button>
-                </div>
-                {error && <p className="text-xs text-val-red">{error}</p>}
-              </div>
-            ) : (
-              <button
-                onClick={() => {
-                  setValue(toLocalInput(round.scheduledAt))
-                  setEditing(true)
-                }}
-                className="text-xs uppercase text-val-muted/70 transition-colors hover:text-val-red"
-              >
-                {round.scheduledAt ? 'Change round time' : 'Set round time'}
-              </button>
-            )}
-          </div>
-        )}
+        <RoundTimeEditor round={round} onSaved={onSaved} tournamentId={tournamentId} />
       </div>
 
       <div ref={cardsRef} className="relative flex flex-1 flex-col justify-around gap-4 pt-4">
@@ -601,12 +619,18 @@ export default function BracketView({
   // Past 32 teams the side-by-side canvas is tens of thousands of
   // pixels tall — beyond GPU texture limits on mobile — so large
   // brackets open one round at a time. The canvas stays one toggle
-  // away for anyone who wants it.
+  // away up to 64 teams; past that it is not offered at all, because
+  // a ~40,000px canvas can take a mobile GPU (and the tab) down with
+  // it, and everything it offered is in the single-round view now.
   const large = bracket.teamCount > 32
+  const allowColumns = bracket.teamCount <= 64
 
   const [side, setSide] = useState<'upper' | 'lower'>('upper')
   const [roundId, setRoundId] = useState<number | null>(null)
   const [columns, setColumns] = useState(!large)
+  // Guard the render too, not just the toggle: a bracket that grows
+  // past 64 while this stays mounted must not keep the canvas up.
+  const showColumns = columns && allowColumns
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
   const [highlightMatchId, setHighlightMatchId] = useState<number | null>(null)
@@ -791,18 +815,20 @@ export default function BracketView({
           )}
         </div>
 
-        <button
-          onClick={() => setColumns((value) => !value)}
-          className="group inline-flex items-center gap-2.5 text-xs font-semibold uppercase text-val-red transition-colors hover:text-val-white"
-        >
-          {columns ? 'One round at a time' : 'All rounds side by side'}
-          <span aria-hidden className="transition-transform duration-200 group-hover:translate-x-1">
-            &rarr;
-          </span>
-        </button>
+        {allowColumns && (
+          <button
+            onClick={() => setColumns((value) => !value)}
+            className="group inline-flex items-center gap-2.5 text-xs font-semibold uppercase text-val-red transition-colors hover:text-val-white"
+          >
+            {showColumns ? 'One round at a time' : 'All rounds side by side'}
+            <span aria-hidden className="transition-transform duration-200 group-hover:translate-x-1">
+              &rarr;
+            </span>
+          </button>
+        )}
       </div>
 
-      {columns ? (
+      {showColumns ? (
         <BracketViewport key={side} rounds={rounds} focusIndex={focusIndex}>
           <div className="flex gap-12 p-6">
             {rounds.map((round, index) => (
@@ -849,9 +875,20 @@ export default function BracketView({
           {active && (
             <div>
               <div className="flex items-end justify-between gap-4 border-b border-white/10 pb-2.5">
-                <p className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted/70">
-                  {active.name}
-                </p>
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.08em] text-val-muted/70">
+                    {active.name}
+                  </p>
+                  {/* Keyed by round: switching rounds must not carry an
+                      open editor (and its typed value) onto the next
+                      round, where Save would write it there. */}
+                  <RoundTimeEditor
+                    key={active.id}
+                    round={active}
+                    onSaved={afterSave}
+                    tournamentId={bracket.tournamentId}
+                  />
+                </div>
                 {active.scheduledAt && (
                   <p className="text-xs uppercase tracking-[0.08em] text-val-muted/70">
                     {stamp(active.scheduledAt)}

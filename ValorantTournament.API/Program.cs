@@ -129,8 +129,8 @@ namespace ValorantTournament.API
             // Same UTC converters as the controllers: hub payloads carry
             // DateTimes too (chat SentAt), and the default protocol would
             // write them without the Z the client reads as UTC.
-            // One shared instance: the filter holds the per-connection call
-            // windows. AddFilter<T>() would go through HubFilterFactory and
+            // One shared instance: the filter holds the per-user call
+            // windows and connection counts. AddFilter<T>() would go through HubFilterFactory and
             // build a fresh filter per invocation, so the windows would
             // always be empty and the limit would never trigger.
             builder.Services.AddSignalR(options =>

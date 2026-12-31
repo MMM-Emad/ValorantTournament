@@ -81,6 +81,14 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
                         _logger.LogError(ex, "Background email send failed ({Job}).",
                             job.GetType().Name);
                     }
+                    finally
+                    {
+                        // Clears the password-reset dedup mark (see
+                        // EmailQueue) however the job ended, so a
+                        // failed or cancelled send never leaves the
+                        // address unable to ask for a new code.
+                        _queue.MarkCompleted(job);
+                    }
                 }
             }
             catch (OperationCanceledException)

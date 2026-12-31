@@ -184,10 +184,12 @@ namespace ValorantTournament.API.RateLimiting
 
                 // One bucket per endpoint, per IP, roomy for shared NAT.
                 // Login additionally chains the per-(account, IP) bucket
-                // when LoginAccountBucketMiddleware captured an email;
-                // both must grant, so stuffing hits the account cap
-                // while a cafe of distinct accounts only ever sees the
-                // IP budget. Register never carries the account key.
+                // LoginAccountBucketMiddleware captured -- the account
+                // hash, or the shared "unparsed" key for a body it
+                // could not extract an email from; both must grant, so
+                // stuffing hits the account cap while a cafe of
+                // distinct accounts only ever sees the IP budget.
+                // Register never carries the account key.
                 options.AddPolicy(RateLimitPolicies.AuthEntry, context =>
                 {
                     if (context.Items.TryGetValue(

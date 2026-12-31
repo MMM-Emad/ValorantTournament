@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -11,18 +12,33 @@ namespace ValorantTournament.API.RateLimiting
     // email from the request body before the rate limiter runs. This
     // middleware reads just that field for POST /api/auth/login, stashes
     // a hash of the normalized address in HttpContext.Items, and rewinds
-    // the body so model binding sees it untouched. Anything it cannot
-    // parse falls back to the IP-only bucket; model binding will refuse
-    // the malformed body anyway. Register is untouched.
+    // the body so model binding sees it untouched. Register is
+    // untouched.
+    //
+    // Anything it cannot extract an email from is bucketed under one
+    // shared "unparsed" key per IP instead of falling back to the
+    // IP-only budget: model binding accepts bodies this scan cannot
+    // parse -- a UTF-8 BOM, or UTF-16 with charset=utf-16, which the
+    // JSON input formatter transcodes -- so the old IP-only fallback
+    // was a 15x bypass of the account bucket for anyone who encoded
+    // the same login differently. A body with no usable email cannot
+    // authenticate anyway, so sharing the tight bucket costs a real
+    // player nothing; the real client always sends plain UTF-8.
     public class LoginAccountBucketMiddleware
     {
         public const string AccountKeyItem = "login-account-bucket-key";
 
-        // A login body is two short fields. Reading is capped so this
-        // pre-limiter step cannot be made to buffer a huge body; an
-        // oversized body still gets bucketed, under one shared key per
-        // IP, rather than skipping the account bucket by padding.
-        private const int MaxBodyBytes = 64 * 1024;
+        private const string UnparsedKey = "unparsed";
+
+        // A login body is two short fields (email <= 256, password
+        // <= 128 characters); even fully \uXXXX-escaped it stays
+        // well under 4 KB. Reading is capped there, in memory, so
+        // this pre-limiter step cannot be made to buffer -- or, past
+        // the old 30 KB buffering threshold, spool to a temp file --
+        // a huge body. A body that fills the cap is bucketed as
+        // unparsed rather than skipping the account bucket by
+        // padding the email past the scan.
+        private const int MaxBodyBytes = 4 * 1024;
 
         private readonly RequestDelegate _next;
 
@@ -48,29 +64,33 @@ namespace ValorantTournament.API.RateLimiting
         private static async Task CaptureAccountKeyAsync(HttpContext context)
         {
             var request = context.Request;
-            request.EnableBuffering();
+            // Default first: every exit that does not find an email
+            // leaves the shared unparsed bucket in place.
+            context.Items[AccountKeyItem] = UnparsedKey;
+            request.EnableBuffering(MaxBodyBytes);
 
+            var rented = ArrayPool<byte>.Shared.Rent(MaxBodyBytes);
             try
             {
-                using var buffer = new MemoryStream();
-                var chunk = new byte[8192];
+                var scanned = 0;
                 int read;
-                while ((read = await request.Body.ReadAsync(
-                           chunk, context.RequestAborted)) > 0)
+                while (scanned < MaxBodyBytes
+                       && (read = await request.Body.ReadAsync(
+                               rented.AsMemory(scanned, MaxBodyBytes - scanned),
+                               context.RequestAborted)) > 0)
                 {
-                    if (buffer.Length + read > MaxBodyBytes)
-                    {
-                        context.Items[AccountKeyItem] = "oversized";
-                        return;
-                    }
-
-                    buffer.Write(chunk, 0, read);
+                    scanned += read;
                 }
 
-                if (buffer.Length == 0)
+                // Empty, or filled the cap (oversized, or exactly at
+                // it): unparsed either way. A complete login body
+                // that large is not one the real client sends, and
+                // it still logs in under the shared bucket.
+                if (scanned == 0 || scanned == MaxBodyBytes)
                     return;
 
-                using var document = JsonDocument.Parse(buffer.ToArray());
+                using var document = JsonDocument.Parse(
+                    rented.AsMemory(0, scanned));
                 if (document.RootElement.ValueKind != JsonValueKind.Object)
                     return;
 
@@ -103,11 +123,13 @@ namespace ValorantTournament.API.RateLimiting
             }
             catch (JsonException)
             {
-                // Malformed body: IP-only bucket, model binding refuses it.
+                // Malformed (or BOM/UTF-16) body: the shared unparsed
+                // bucket set above, not the IP-only budget.
             }
             finally
             {
                 request.Body.Position = 0;
+                ArrayPool<byte>.Shared.Return(rented);
             }
         }
     }

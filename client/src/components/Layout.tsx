@@ -13,10 +13,13 @@ import { CONTACT_EMAIL, CONTACT_WHATSAPP } from '../pages/ContactPage'
 // nav badge refreshes without polling.
 export const INVITES_CHANGED = 'vt:invites-changed'
 
-// A new invite while the tab stays open shows up when the player comes
-// back to the tab, throttled like the admin-scope focus refresh: no
-// polling, and alt-tabbing cannot turn into a request per switch.
-const INVITE_FOCUS_REFRESH_MS = 45_000
+// A new invite while the tab stays open shows up on the next token
+// refresh (pendingInvitesCount, verified below), on INVITES_CHANGED, or
+// on the invites page itself. The focus refresh is only a backstop, so
+// it is throttled hard: at 45s, a thousand signed-in spectators coming
+// back to the tab were a thousand invites-list requests a minute for a
+// badge that rarely changes.
+const INVITE_FOCUS_REFRESH_MS = 10 * 60_000
 
 const publicLinks = [
   { to: '/', label: 'Home', end: true },
@@ -336,10 +339,14 @@ export default function Layout() {
     setInviteCountOwner(userId)
     setInviteCount(pendingInvitesCount ?? 0)
   }
-  const shownInviteCount = userId ? inviteCount : 0
+  const shownInviteCount = userId && !isMainAdmin ? inviteCount : 0
 
   useEffect(() => {
-    if (!userId) {
+    // A main admin cannot play, so they are never invited: no seed fetch,
+    // no focus refresh, no badge to keep current. (The render-phase owner
+    // guard above already seeded the count; pin it to zero here in case a
+    // stale session flag carried one.)
+    if (!userId || isMainAdmin) {
       setInviteCount(0)
       inviteAttemptRef.current = 0
       inviteSeededForRef.current = undefined
@@ -385,7 +392,7 @@ export default function Layout() {
       window.removeEventListener('focus', onFocus)
       window.removeEventListener(INVITES_CHANGED, load)
     }
-  }, [userId, pendingInvitesCount])
+  }, [userId, isMainAdmin, pendingInvitesCount])
 
   // Open-ticket badge for staff: fetched once when the account or scope
   // changes, then only when a ticket action fires TICKETS_CHANGED. No polling.

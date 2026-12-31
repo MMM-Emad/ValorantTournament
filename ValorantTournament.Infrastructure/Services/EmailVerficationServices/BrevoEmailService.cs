@@ -12,14 +12,17 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
 
         // One static client, but connections recycle every five minutes so
         // a Brevo DNS change is picked up instead of pinning a dead address
-        // for the process lifetime.
+        // for the process lifetime. The 10 s timeout bounds how long a
+        // hanging provider can stall the single email-queue worker --
+        // and every code queued behind the stuck send -- while staying
+        // far above a healthy Brevo round trip.
         private static readonly HttpClient HttpClient = new HttpClient(
             new SocketsHttpHandler
             {
                 PooledConnectionLifetime = TimeSpan.FromMinutes(5)
             })
         {
-            Timeout = TimeSpan.FromSeconds(30)
+            Timeout = TimeSpan.FromSeconds(10)
         };
 
         private readonly BrevoSettings _settings;

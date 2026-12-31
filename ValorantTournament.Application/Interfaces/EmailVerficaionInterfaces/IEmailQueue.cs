@@ -23,7 +23,11 @@ namespace ValorantTournament.Application.Interfaces.EmailVerficaionInterfaces
     // and refund whatever budget they reserved for the send. A single
     // worker drains the queue in order, so mail that has to arrive in
     // sequence (a guest's ticket link before the admin-replied notice
-    // pointing back at it) still does.
+    // pointing back at it) still does. Password-reset jobs are
+    // deduplicated per address while one is queued or sending, and a
+    // duplicate returns true -- a code is already on its way -- so
+    // repeated forgot-password requests cannot fill the queue with
+    // copies that would only no-op on the resend cooldown.
     public interface IEmailQueue
     {
         bool TryEnqueue(EmailJob job);

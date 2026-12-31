@@ -108,9 +108,24 @@ export function AdminScopeProvider({ children }: { children: ReactNode }) {
     listManagedTournaments()
       .then((list) => {
         if (!alive) return
+        const nextIds = list.map((t) => t.id)
+        // An unchanged scope must keep its identity: a fresh tournamentIds
+        // array on every throttled focus refresh changed canManage, and
+        // MatchPage/VetoPage key their load (and chat connection) on it —
+        // alt-tabbing back reloaded the match and wiped timing drafts
+        // even though nothing was granted or revoked.
+        const previous = resultRef.current
+        if (
+          previous?.forUserId === userId &&
+          !previous.loadError &&
+          previous.tournamentIds.length === nextIds.length &&
+          previous.tournamentIds.every((id, index) => id === nextIds[index])
+        ) {
+          return
+        }
         const next: ScopeResult = {
           forUserId: userId,
-          tournamentIds: list.map((t) => t.id),
+          tournamentIds: nextIds.length === 0 ? EMPTY_IDS : nextIds,
           loadError: false,
         }
         resultRef.current = next
@@ -123,6 +138,9 @@ export function AdminScopeProvider({ children }: { children: ReactNode }) {
         // blip. Only a first load with nothing known becomes loadError.
         const previous = resultRef.current
         if (previous?.forUserId === userId && !previous.loadError) return
+        // Already in the loadError state: keep that result's identity too,
+        // instead of handing consumers a fresh object for the same state.
+        if (previous?.forUserId === userId && previous.loadError) return
         const next: ScopeResult = { forUserId: userId, tournamentIds: EMPTY_IDS, loadError: true }
         resultRef.current = next
         setResult(next)
