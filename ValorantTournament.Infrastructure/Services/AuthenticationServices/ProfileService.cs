@@ -698,7 +698,6 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             {
                 _otpService.ReleaseOtp(OtpKey(user.Id, newEmail), otp);
                 RefundEmailChangeSend(user.Id, sendStamp);
-                _quota.Refund(EmailQuotaCategory.EmailChange);
                 return Fail("Email sending is busy right now. Try again later.");
             }
 
