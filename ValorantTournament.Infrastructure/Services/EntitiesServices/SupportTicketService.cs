@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -53,15 +53,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private static readonly object ResendGate = new();
         private static DateTime _resendBudgetPrunedAtUtc;
 
-        // Guest emails share the Brevo quota with password resets and
-        // email changes, so they get a hard global ceiling well under
-        // it: a create/close loop from many addresses can waste guest
-        // mail, never the auth mail. In memory like the other budgets
-        // (single instance); a restart refills it, which only matters
-        // under an active flood.
-        private static readonly object GuestEmailGate = new();
-        private static DateTime _guestEmailDayUtc;
-        private static int _guestEmailsToday;
+        // Guest mail reserves against the shared EmailQuotaGuard
+        // guest share (35/day by default), so a create/close loop
+        // can waste guest mail, never the password-reset reserve.
         private const long MaxImageSize = 5 * 1024 * 1024;
         private static readonly string[] AllowedExtensions = { ".png", ".jpg", ".jpeg", ".webp" };
 
@@ -71,21 +65,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private readonly IEmailQueue _emailQueue;
         private readonly IConfiguration _configuration;
         private readonly ILogger<SupportTicketService> _logger;
+        private readonly IEmailQuotaGuard _quota;
 
-        // Guest caps are configuration, not constants: the defaults
-        // (50 open, 100 emails/day) protect the shared Brevo quota on
-        // an ordinary day, but a 300-team tournament day needs both
-        // raised deliberately (SupportTickets:MaxOpenGuestTickets /
-        // SupportTickets:MaxGuestEmailsPerDay) alongside a paid mail
-        // plan — see OPS.md. Clamped so a typo cannot disable the
-        // ceiling entirely or set it negative.
+        // Guest caps are configuration, not constants: 50 open
+        // tickets (the owner's chosen cap) and a 35/day guest mail
+        // share protect the shared Brevo quota on an ordinary day;
+        // a 300-team tournament day raises both deliberately
+        // alongside a paid mail plan — see OPS.md.
         private readonly int _maxOpenGuestTickets;
-        private readonly int _maxGuestEmailsPerDay;
 
         public SupportTicketService(AppDbContext context, ISaveFileService files,
             IServiceScopeFactory scopeFactory, IEmailQueue emailQueue,
             IConfiguration configuration,
-            ILogger<SupportTicketService> logger)
+            ILogger<SupportTicketService> logger,
+            IEmailQuotaGuard? quota = null)
         {
             _context = context;
             _files = files;
@@ -93,10 +86,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             _emailQueue = emailQueue;
             _configuration = configuration;
             _logger = logger;
+            _quota = quota ?? new EmailQuotaGuard(configuration);
             _maxOpenGuestTickets = ConfigInt(configuration,
                 "SupportTickets:MaxOpenGuestTickets", 50, 1, 10000);
-            _maxGuestEmailsPerDay = ConfigInt(configuration,
-                "SupportTickets:MaxGuestEmailsPerDay", 100, 0, 100000);
         }
 
         private static int ConfigInt(IConfiguration configuration, string key,
@@ -1099,30 +1091,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             }
         }
 
-        private bool TryReserveGuestEmail()
-        {
-            lock (GuestEmailGate)
-            {
-                var today = DateTime.UtcNow.Date;
-                if (_guestEmailDayUtc != today)
-                {
-                    _guestEmailDayUtc = today;
-                    _guestEmailsToday = 0;
-                }
-                if (_guestEmailsToday >= _maxGuestEmailsPerDay) return false;
-                _guestEmailsToday++;
-                return true;
-            }
-        }
+        private bool TryReserveGuestEmail() =>
+            _quota.TryReserve(EmailQuotaCategory.GuestTicket);
 
-        private static void RefundGuestEmail()
-        {
-            lock (GuestEmailGate)
-            {
-                if (_guestEmailDayUtc == DateTime.UtcNow.Date && _guestEmailsToday > 0)
-                    _guestEmailsToday--;
-            }
-        }
+        private void RefundGuestEmail() =>
+            _quota.Refund(EmailQuotaCategory.GuestTicket);
 
         // Best effort in the background, like the password-reset send: the
         // response never waits on Brevo, and a failure is logged, not
@@ -1135,7 +1108,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private void SendGuestEmailInBackground(string email, (string Subject, string Html) mail)
         {
             if (!_emailQueue.TryEnqueue(
-                    new SendEmailJob(email, mail.Subject, mail.Html)))
+                    new SendEmailJob(email, mail.Subject, mail.Html,
+                        OnFailure: RefundGuestEmail)))
             {
                 RefundGuestEmail();
                 _logger.LogError(

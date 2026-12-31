@@ -7,7 +7,11 @@ namespace ValorantTournament.Application.Interfaces.EmailVerficaionInterfaces
     // and the release-on-failure has to wrap the actual send.
     public abstract record EmailJob;
 
-    public sealed record SendEmailJob(string ToEmail, string Subject, string HtmlBody)
+    // OnFailure refunds whatever budget the caller reserved for
+    // this send (the guest daily ceiling): the worker only knows
+    // the send failed, the caller owns the reservation.
+    public sealed record SendEmailJob(string ToEmail, string Subject, string HtmlBody,
+        Action? OnFailure = null)
         : EmailJob;
 
     public sealed record PasswordResetOtpJob(string Email) : EmailJob;

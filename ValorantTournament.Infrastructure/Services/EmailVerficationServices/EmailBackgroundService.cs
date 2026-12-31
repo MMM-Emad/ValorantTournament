@@ -17,15 +17,18 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
     {
         private readonly EmailQueue _queue;
         private readonly IServiceScopeFactory _scopeFactory;
+        private readonly IEmailQuotaGuard _quota;
         private readonly ILogger<EmailBackgroundService> _logger;
 
         public EmailBackgroundService(EmailQueue queue,
             IServiceScopeFactory scopeFactory,
-            ILogger<EmailBackgroundService> logger)
+            ILogger<EmailBackgroundService> logger,
+            IEmailQuotaGuard? quota = null)
         {
             _queue = queue;
             _scopeFactory = scopeFactory;
             _logger = logger;
+            _quota = quota ?? new EmailQuotaGuard();
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -42,9 +45,20 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
                         switch (job)
                         {
                             case SendEmailJob send:
-                                await emailService.SendEmailAsync(
-                                    send.ToEmail, send.Subject, send.HtmlBody,
-                                    stoppingToken);
+                                try
+                                {
+                                    await emailService.SendEmailAsync(
+                                        send.ToEmail, send.Subject, send.HtmlBody,
+                                        stoppingToken);
+                                }
+                                catch
+                                {
+                                    // Refund the caller's reservation:
+                                    // a failed send spent no provider
+                                    // quota.
+                                    send.OnFailure?.Invoke();
+                                    throw;
+                                }
                                 break;
                             case PasswordResetOtpJob reset:
                                 var otpService = scope.ServiceProvider
@@ -76,16 +90,31 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
             }
         }
 
-        private static async Task SendPasswordResetOtpAsync(
+        private async Task SendPasswordResetOtpAsync(
             string email, IOTPService otpService, IEmailService emailService,
             CancellationToken cancellationToken)
         {
+            // Reserved at send time, before the code exists: the
+            // reset share is the large one, but it is still a share,
+            // and a flood of reset requests must not spend the
+            // whole provider day either. No reservation, no code,
+            // same vague answer the caller already gave.
+            if (!_quota.TryReserve(EmailQuotaCategory.PasswordReset))
+            {
+                _logger.LogWarning(
+                    "Password-reset mail quota spent for today; code skipped.");
+                return;
+            }
+
             // On cooldown or over the hourly budget nothing is sent and the
             // caller still answers with the same vague success: the code
             // already in the inbox stays valid, and the response must not
             // reveal whether the address exists or was mailed recently.
             if (!otpService.TryGenerateAndStoreOtp(email, out var otp))
+            {
+                _quota.Refund(EmailQuotaCategory.PasswordReset);
                 return;
+            }
 
             var (subject, htmlBody) = EmailTemplates.PasswordResetOtp(otp);
             try
@@ -96,6 +125,7 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
             catch
             {
                 otpService.ReleaseOtp(email, otp);
+                _quota.Refund(EmailQuotaCategory.PasswordReset);
                 throw;
             }
         }

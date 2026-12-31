@@ -1,4 +1,4 @@
-﻿using System.Security.Claims;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -257,6 +257,10 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
             // mail) enqueue here instead of spawning a Task.Run each,
             // so a mail-provider hang queues bounded work in order
             // instead of unbounded thread-pool work out of order.
+            // Singleton daily mail budget: every send path reserves
+            // against the same counters, or the priority caps are
+            // fiction.
+            services.AddSingleton<IEmailQuotaGuard, EmailQuotaGuard>();
             services.AddSingleton<EmailQueue>();
             services.AddSingleton<IEmailQueue>(
                 sp => sp.GetRequiredService<EmailQueue>());

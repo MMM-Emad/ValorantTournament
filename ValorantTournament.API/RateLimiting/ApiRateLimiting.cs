@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
@@ -76,6 +76,11 @@ namespace ValorantTournament.API.RateLimiting
         // to a different account. Keyed by IP as well as account, so an
         // attacker cannot spend the owner's own bucket from elsewhere.
         private const int LoginAccountPermitsPerMinute = 10;
+
+        // Register daily ceiling per IP, on top of 150/minute: a cafe
+        // registering a whole tournament in a day fits, one address
+        // minting throwaway accounts to burn mail quota does not.
+        private const int RegisterPermitsPerDay = 200;
 
         // Refresh is chatty by design (tabs, SignalR reconnects, one retry),
         // and every player behind one cafe/CGNAT IP refreshes on the same
@@ -188,11 +193,20 @@ namespace ValorantTournament.API.RateLimiting
                                 LoginChainedLimiter, (ipKey, accountBucketKey)));
                     }
 
-                    // Same shared limiter the chained login path uses, so
-                    // malformed-body logins and register count against
-                    // the very same per-IP partitions, not a twin counter.
                     var ipOnlyKey = "auth-entry:ip:" + ClientIp(context)
                         + ":" + NormalizedPath(context);
+                    if (NormalizedPath(context).EndsWith(
+                            "/register", StringComparison.Ordinal))
+                    {
+                        var dayKey = "register-day:ip:" + ClientIp(context);
+                        return RateLimitPartition.Get(
+                            "register-chained:" + dayKey,
+                            _ => new SharedChainedLimiter(
+                                RegisterChainedLimiter, (ipOnlyKey, dayKey)));
+                    }
+                    // Same shared limiter the chained login path uses, so
+                    // malformed-body logins count against the very same
+                    // per-IP partitions, not a twin counter.
                     return RateLimitPartition.Get(
                         ipOnlyKey,
                         _ => new SharedChainedLimiter(
@@ -398,6 +412,22 @@ namespace ValorantTournament.API.RateLimiting
         private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
             LoginChainedLimiter =
                 PartitionedRateLimiter.CreateChained(AuthEntryIpLimiter, LoginAccountLimiter);
+
+        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+            RegisterDailyLimiter =
+                PartitionedRateLimiter.Create<(string IpKey, string AccountKey), string>(
+                    resource => RateLimitPartition.GetFixedWindowLimiter(
+                        resource.AccountKey,
+                        _ => new FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = RegisterPermitsPerDay,
+                            Window = TimeSpan.FromDays(1),
+                            QueueLimit = 0
+                        }));
+
+        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+            RegisterChainedLimiter =
+                PartitionedRateLimiter.CreateChained(AuthEntryIpLimiter, RegisterDailyLimiter);
 
         // The same shared shape for chat: the message bucket every post
         // counts against, plus the image bucket screenshot posts chain

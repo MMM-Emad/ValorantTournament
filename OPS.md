@@ -195,7 +195,7 @@ variables, `:` becomes `__` (e.g. `JWT__Key`, `Cors__AllowedOrigins__0`).
 | `CloudinarySettings:ApiKey` | Cloudinary API key |
 | `CloudinarySettings:ApiSecret` | Cloudinary API secret |
 | `SupportTickets:MaxOpenGuestTickets` | Optional guest-ticket cap, default 50. Raise to 150-200 for a large tournament day (with the mail plan below) |
-| `SupportTickets:MaxGuestEmailsPerDay` | Optional guest-email ceiling, default 100/day. It protects the shared Brevo quota; raise only with a paid plan whose daily quota covers OTP + guest mail together |
+| `SupportTickets:MaxGuestEmailsPerDay` | Optional guest-email ceiling, default 35/day, the guest share of the EmailQuotaGuard daily budget (285 total: 210 password reset / 35 email change / 35 guest, `EmailQuota:*` to raise together). Raise only with a paid plan whose daily quota covers OTP + guest mail together |
 | `AllowedHosts` | Host names the API answers for (e.g. `api.example.com`). `appsettings.json` ships `*`; set the real API host in production settings so a spoofed `Host` header is rejected |
 | `ASPNETCORE_ENVIRONMENT` | `Production` when deployed (enables HTTPS redirect, disables Swagger) |
 
@@ -215,7 +215,10 @@ way, but a paid Cloudinary plan (or Azure Blob + Cloudflare) is still the
 safe call for ~1,000 matches of screenshots plus banners. Cloudflare
 Turnstile on guest-ticket creation is deferred: it needs a site key and
 secret from the Cloudflare dashboard, and the per-IP guest limits plus
-the caps above bound the abuse meanwhile.
+the caps above bound the abuse meanwhile. Same deferral for Register
+and ForgotPassword: add Turnstile there too once keys exist; meanwhile
+the daily mail budget above, the 200/day per-IP register cap, and the
+email-change age/cooldown limits bound quota burning.
 
 ## Database migrations and legacy data
 

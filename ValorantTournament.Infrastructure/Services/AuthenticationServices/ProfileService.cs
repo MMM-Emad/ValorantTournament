@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using System.Net.Mail;
@@ -18,13 +18,17 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         private readonly AppDbContext _context;
         private readonly IOTPService _otpService;
         private readonly IEmailService _emailService;
+        private readonly IEmailQuotaGuard _quota;
         private readonly ILogger<ProfileService> _logger;
 
         // Email-change codes across ALL target addresses for one account:
         // the OTP budget is per address, so rotating addresses otherwise
         // resets it and one account can mail-bomb strangers / drain the
         // provider quota that password resets depend on.
-        private const int MaxEmailChangeSendsPerHour = 5;
+        // Two an hour is plenty for a typo and a retry; five let a
+        // throwaway account burn five provider mails an hour, and
+        // sixty throwaways the whole free day.
+        private const int MaxEmailChangeSendsPerHour = 2;
 
         // Bounded at 10,000 accounts with least-recently-active
         // eviction: entries used to accumulate for every account that
@@ -254,7 +258,11 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             }
         }
 
-        private static bool TryReserveEmailChangeSend(string userId, out DateTimeOffset stamp)
+        // Cooldown is per account across every target address: keyed
+        // by (account, address) it was no cooldown at all, rotating
+        // the target reset it. Returns 0 reserved, 1 cooldown,
+        // 2 hourly cap.
+        private static int TryReserveEmailChangeSend(string userId, out DateTimeOffset stamp)
         {
             var now = DateTimeOffset.UtcNow;
             stamp = now;
@@ -289,10 +297,12 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 }
 
                 sends.RemoveAll(t => t <= now.AddHours(-1));
+                if (sends.Count > 0 && sends[^1] > now.AddMinutes(-1))
+                    return 1;
                 if (sends.Count >= MaxEmailChangeSendsPerHour)
-                    return false;
+                    return 2;
                 sends.Add(now);
-                return true;
+                return 0;
             }
         }
 
@@ -352,12 +362,14 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             AppDbContext context,
             IOTPService otpService,
             IEmailService emailService,
-            ILogger<ProfileService> logger)
+            ILogger<ProfileService> logger,
+            IEmailQuotaGuard? quota = null)
         {
             _userManager = userManager;
             _context = context;
             _otpService = otpService;
             _emailService = emailService;
+            _quota = quota ?? new EmailQuotaGuard();
             _logger = logger;
         }
 
@@ -622,17 +634,43 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             if (problem is not null)
                 return Fail(problem);
 
+            // A brand-new account has no legitimate email to move
+            // away from yet — it just typed this address — but a
+            // freshly registered throwaway is exactly the account
+            // used to burn provider quota. Half an hour costs a
+            // real typo-fix a short wait and closes the instant
+            // register-then-flood path. Legacy rows with no
+            // CreatedAt read as old, not new.
+            if (user.CreatedAt > DateTime.UtcNow.AddMinutes(-30))
+                return Fail("Email changes unlock 30 minutes after " +
+                    "registration. If you mistyped your email, wait a " +
+                    "little and try again.");
+
             // Cooldown first, hourly budget second: reserving first meant
             // every impatient re-click inside the 60-second cooldown still
-            // spent one of the five hourly sends, so five clicks in a
+            // spent one of the hourly sends, so repeated clicks in a
             // minute locked the player out for the hour with one code sent.
             if (!_otpService.TryGenerateAndStoreOtp(OtpKey(user.Id, newEmail), out var otp))
                 return Fail("A code was sent recently. Wait a minute before asking for another.");
 
-            if (!TryReserveEmailChangeSend(user.Id, out var sendStamp))
+            var reserve = TryReserveEmailChangeSend(user.Id, out var sendStamp);
+            if (reserve != 0)
             {
                 _otpService.ReleaseOtp(OtpKey(user.Id, newEmail), otp);
-                return Fail("Too many email-change codes requested. Try again later.");
+                return Fail(reserve == 1
+                    ? "A code was sent recently. Wait a minute before asking for another."
+                    : "Too many email-change codes requested. Try again later.");
+            }
+
+            // Daily provider budget, email-change share: refused
+            // here rather than after Brevo says no, so the flood
+            // stops at the cap and resets keep their reserve.
+            if (!_quota.TryReserve(EmailQuotaCategory.EmailChange))
+            {
+                _otpService.ReleaseOtp(OtpKey(user.Id, newEmail), otp);
+                RefundEmailChangeSend(user.Id, sendStamp);
+                _quota.Refund(EmailQuotaCategory.EmailChange);
+                return Fail("Email sending is busy right now. Try again later.");
             }
 
             try
@@ -647,12 +685,14 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 // immediate retry is not charged for this attempt.
                 _otpService.ReleaseOtp(OtpKey(user.Id, newEmail), otp);
                 RefundEmailChangeSend(user.Id, sendStamp);
+                _quota.Refund(EmailQuotaCategory.EmailChange);
                 throw;
             }
             catch (Exception ex)
             {
                 _otpService.ReleaseOtp(OtpKey(user.Id, newEmail), otp);
                 RefundEmailChangeSend(user.Id, sendStamp);
+                _quota.Refund(EmailQuotaCategory.EmailChange);
                 _logger.LogError(ex, "Sending the email-change code for user {UserId} failed.", user.Id);
                 return Fail("Could not send the code. Try again in a minute.");
             }
@@ -763,7 +803,8 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // disposal): holding the session gate through a slow Brevo call
             // blocked this account's own tab refreshes for up to the mail
             // timeout, right after the stamp invalidation made them refresh.
-            if (!string.IsNullOrEmpty(noticeOldEmail))
+            if (!string.IsNullOrEmpty(noticeOldEmail)
+                && _quota.TryReserve(EmailQuotaCategory.EmailChange))
             {
                 try
                 {
@@ -776,6 +817,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 }
                 catch (Exception ex)
                 {
+                    _quota.Refund(EmailQuotaCategory.EmailChange);
                     _logger.LogError(ex,
                         "Sending the email-change notice for user {UserId} failed.", noticeUserId);
                 }
