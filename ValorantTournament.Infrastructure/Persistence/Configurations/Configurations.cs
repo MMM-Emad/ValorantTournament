@@ -71,6 +71,13 @@ namespace ValorantTournament.Infrastructure.Persistence
 
             b.HasIndex(x => new { x.TournamentId, x.Name }).IsUnique();
 
+            // Team counts by status run on every tournament list row, and
+            // the bracket/team projections read name + captain for every
+            // team in the tournament; covering both stops a key lookup
+            // per team at 300 teams.
+            b.HasIndex(x => new { x.TournamentId, x.Status })
+             .IncludeProperties(x => new { x.Name, x.CaptainUserId });
+
             // A join code is unique across the whole database: a player redeems it
             // without naming a tournament, so no two teams may ever share one. The
             // filter keeps the index happy for teams that still carry a null code.
@@ -128,6 +135,16 @@ namespace ValorantTournament.Infrastructure.Persistence
              .HasFilter("[Status] = 0 AND [InvitedUserId] IS NOT NULL");
             b.HasIndex(x => new { x.TeamId, x.InvitedEmail });
 
+            // GetMyInvites runs for every signed-in player and the seat
+            // count for every invite/join. Unfiltered on purpose: EF
+            // parameterizes Status == Pending, and SQL Server will not
+            // match a filtered index (WHERE [Status] = 0) against a
+            // parameter, so the status rides in the key instead.
+            b.HasIndex(x => new { x.InvitedUserId, x.Status, x.ExpiresAt })
+             .IncludeProperties(x => new { x.TeamId, x.CreatedAt });
+            b.HasIndex(x => new { x.TeamId, x.Status, x.ExpiresAt })
+             .IncludeProperties(x => x.CreatedAt);
+
             b.HasOne(x => x.Team)
              .WithMany(t => t.Invites)
              .HasForeignKey(x => x.TeamId)
@@ -158,6 +175,19 @@ namespace ValorantTournament.Infrastructure.Persistence
         public void Configure(EntityTypeBuilder<Match> b)
         {
             b.HasIndex(x => new { x.RoundId, x.PositionInRound }).IsUnique();
+
+            // Counts and unfinished checks per tournament (delete guard,
+            // finished detection) seek instead of scanning 1,022 matches.
+            b.HasIndex(x => new { x.TournamentId, x.Status });
+
+            // The champion lookup on the home/list pages: the terminal
+            // match of each finished tournament. The filter predicates
+            // are literal IS NULL / IS NOT NULL in the query, so SQL
+            // Server can match this filtered index even though the
+            // tournament ids arrive as parameters.
+            b.HasIndex(x => x.TournamentId)
+             .IncludeProperties(x => x.WinnerTeamId)
+             .HasFilter("[NextMatchId] IS NULL AND [LoserNextMatchId] IS NULL AND [WinnerTeamId] IS NOT NULL");
 
             b.HasOne(x => x.Tournament)
              .WithMany(t => t.Matches)
@@ -207,7 +237,14 @@ namespace ValorantTournament.Infrastructure.Persistence
     {
         public void Configure(EntityTypeBuilder<MatchMap> b)
         {
-            b.HasIndex(x => new { x.MatchId, x.MapNumber }).IsUnique();
+            // Covering: bracket/match reads project map, winner and
+            // scores for every entered map in the tournament.
+            b.HasIndex(x => new { x.MatchId, x.MapNumber }).IsUnique()
+             .IncludeProperties(x => new
+             {
+                 x.MapId, x.MapName, x.WinnerTeamId,
+                 x.TeamAScore, x.TeamBScore, x.SidePickedByTeamId, x.PickedSide
+             });
 
             b.HasOne(x => x.Match)
              .WithMany(m => m.Maps)
@@ -239,8 +276,12 @@ namespace ValorantTournament.Infrastructure.Persistence
             b.HasIndex(x => x.MatchId).IsUnique();
 
             // MapService asks "any veto in progress?" on every pool
-            // edit; without this it scans the whole sessions table.
-            b.HasIndex(x => x.State);
+            // edit and the resolver loads open vetoes per tournament;
+            // covering MatchId keeps both off the clustered index.
+            // Unfiltered: State == InProgress is parameterized, and a
+            // WHERE [State] = 1 filtered index would never be matched.
+            b.HasIndex(x => x.State)
+             .IncludeProperties(x => x.MatchId);
 
             b.HasOne(x => x.Match)
              .WithOne(m => m.Veto)
@@ -291,6 +332,12 @@ namespace ValorantTournament.Infrastructure.Persistence
             b.HasIndex(x => new { x.MatchId, x.TeamId })
              .IsUnique()
              .HasFilter("[TeamId] IS NOT NULL");
+            // The room lookup passes TeamId as a parameter (null for the
+            // shared room), which cannot prove the filtered indexes'
+            // predicates; this plain copy is the one it can seek. Named
+            // explicitly or EF merges it into the filtered unique index
+            // over the same columns and it never reaches the database.
+            b.HasIndex(x => new { x.MatchId, x.TeamId }, "IX_MatchRooms_MatchId_TeamId_Lookup");
 
             b.HasOne(x => x.Match)
              .WithMany(m => m.Rooms)
@@ -330,7 +377,12 @@ namespace ValorantTournament.Infrastructure.Persistence
     {
         public void Configure(EntityTypeBuilder<MatchResultLog> b)
         {
-            b.HasIndex(x => new { x.MatchId, x.CreatedAt });
+            // Latest-score projections and the history page both read
+            // newest first per match; covering the score columns keeps
+            // the bracket read off the clustered index.
+            b.HasIndex(x => new { x.MatchId, x.CreatedAt, x.Id })
+             .IsDescending(false, true, true)
+             .IncludeProperties(x => new { x.TeamAScore, x.TeamBScore, x.WinnerTeamId });
 
             b.HasOne(x => x.Match)
              .WithMany()
@@ -436,10 +488,17 @@ namespace ValorantTournament.Infrastructure.Persistence
              .IsUnique()
              .HasFilter("[GuestTokenHash] IS NOT NULL");
 
-            // The admin queue reads open first, then recent activity; the
-            // purge scans closed rows by close time. One index serves both.
+            // The admin queue reads open first, then recent activity.
             b.HasIndex(x => new { x.Status, x.LastMessageAt });
-            b.HasIndex(x => x.TournamentId);
+            // A tournament admin's queue is scoped by tournament, then
+            // the same open-first/recent order.
+            b.HasIndex(x => new { x.TournamentId, x.Status, x.LastMessageAt });
+            // The player's own ticket page and the closed-ticket trim
+            // read one user's rows by status and close time.
+            b.HasIndex(x => new { x.UserId, x.Status, x.ClosedAt })
+             .IncludeProperties(x => x.CreatedAt);
+            // The hourly purge scans closed rows by close time.
+            b.HasIndex(x => new { x.Status, x.ClosedAt });
 
             b.HasOne<AppUser>()
              .WithMany()

@@ -506,13 +506,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // left for the purge: the filtered unique index still sees
             // the row and would refuse the fresh insert as a duplicate.
             var expiredIds = await _context.SupportTickets.AsNoTracking()
-                .Where(t => t.GuestEmail == email && t.Status == TicketStatus.Open
+                .Where(t => t.GuestEmail != null && t.GuestEmail == email && t.Status == TicketStatus.Open
                             && t.LastMessageAt < idleCutoff)
                 .Select(t => t.Id)
                 .ToListAsync();
             await DeleteTicketsAsync(expiredIds);
             if (await _context.SupportTickets.AsNoTracking().AnyAsync(t =>
-                    t.GuestEmail == email && t.Status == TicketStatus.Open
+                    t.GuestEmail != null && t.GuestEmail == email && t.Status == TicketStatus.Open
                     && t.LastMessageAt >= idleCutoff))
                 return Fail("You already have an open ticket. Use the link we emailed you, " +
                     "or ask for a new link below.");
@@ -779,7 +779,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var idleCutoff = GuestIdleCutoff();
             var ticket = await _context.SupportTickets
-                .FirstOrDefaultAsync(t => t.GuestEmail == email && t.Status == TicketStatus.Open
+                .FirstOrDefaultAsync(t => t.GuestEmail != null && t.GuestEmail == email && t.Status == TicketStatus.Open
                                           && t.LastMessageAt >= idleCutoff);
             // No email budget, no rotation: killing the old link for a
             // new one that cannot be sent would lock the guest out.
@@ -844,7 +844,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .FirstOrDefaultAsync(t => t.UserId == null
                     && t.Status == TicketStatus.Open
                     && t.LastMessageAt >= cutoff
-                    && t.GuestTokenHash == hash);
+                    && t.GuestTokenHash != null && t.GuestTokenHash == hash);
         }
 
         private async Task<TicketResponseDTO> DeleteGuestTicketAsync(SupportTicket ticket)

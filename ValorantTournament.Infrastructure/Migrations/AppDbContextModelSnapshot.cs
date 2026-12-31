@@ -292,12 +292,17 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     b.HasIndex("TeamBId");
 
-                    b.HasIndex("TournamentId");
+                    b.HasIndex("TournamentId")
+                        .HasFilter("[NextMatchId] IS NULL AND [LoserNextMatchId] IS NULL AND [WinnerTeamId] IS NOT NULL");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("TournamentId"), new[] { "WinnerTeamId" });
 
                     b.HasIndex("WinnerTeamId");
 
                     b.HasIndex("RoundId", "PositionInRound")
                         .IsUnique();
+
+                    b.HasIndex("TournamentId", "Status");
 
                     b.ToTable("Matches");
                 });
@@ -361,6 +366,8 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     b.HasIndex("MatchId", "MapNumber")
                         .IsUnique();
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("MatchId", "MapNumber"), new[] { "MapId", "MapName", "WinnerTeamId", "TeamAScore", "TeamBScore", "SidePickedByTeamId", "PickedSide" });
 
                     b.ToTable("MatchMaps");
                 });
@@ -442,7 +449,10 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     b.HasIndex("EnteredByAdminId");
 
-                    b.HasIndex("MatchId", "CreatedAt");
+                    b.HasIndex("MatchId", "CreatedAt", "Id")
+                        .IsDescending(false, true, true);
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("MatchId", "CreatedAt", "Id"), new[] { "TeamAScore", "TeamBScore", "WinnerTeamId" });
 
                     b.ToTable("MatchResultLogs");
                 });
@@ -475,6 +485,8 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasIndex("MatchId", "TeamId")
                         .IsUnique()
                         .HasFilter("[TeamId] IS NOT NULL");
+
+                    b.HasIndex(new[] { "MatchId", "TeamId" }, "IX_MatchRooms_MatchId_TeamId_Lookup");
 
                     b.ToTable("MatchRooms");
                 });
@@ -583,13 +595,19 @@ namespace ValorantTournament.Infrastructure.Migrations
                         .IsUnique()
                         .HasFilter("[GuestTokenHash] IS NOT NULL");
 
-                    b.HasIndex("TournamentId");
-
                     b.HasIndex("UserId")
                         .IsUnique()
                         .HasFilter("[Status] = 0 AND [UserId] IS NOT NULL");
 
+                    b.HasIndex("Status", "ClosedAt");
+
                     b.HasIndex("Status", "LastMessageAt");
+
+                    b.HasIndex("TournamentId", "Status", "LastMessageAt");
+
+                    b.HasIndex("UserId", "Status", "ClosedAt");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("UserId", "Status", "ClosedAt"), new[] { "CreatedAt" });
 
                     b.ToTable("SupportTickets");
                 });
@@ -694,6 +712,10 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasIndex("TournamentId", "Name")
                         .IsUnique();
 
+                    b.HasIndex("TournamentId", "Status");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("TournamentId", "Status"), new[] { "Name", "CaptainUserId" });
+
                     b.ToTable("Teams");
                 });
 
@@ -744,8 +766,6 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("InvitedUserId");
-
                     b.HasIndex("Token")
                         .IsUnique();
 
@@ -754,6 +774,14 @@ namespace ValorantTournament.Infrastructure.Migrations
                     b.HasIndex("TeamId", "InvitedUserId")
                         .IsUnique()
                         .HasFilter("[Status] = 0 AND [InvitedUserId] IS NOT NULL");
+
+                    b.HasIndex("InvitedUserId", "Status", "ExpiresAt");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("InvitedUserId", "Status", "ExpiresAt"), new[] { "TeamId", "CreatedAt" });
+
+                    b.HasIndex("TeamId", "Status", "ExpiresAt");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("TeamId", "Status", "ExpiresAt"), new[] { "CreatedAt" });
 
                     b.ToTable("TeamInvites");
                 });
@@ -969,6 +997,8 @@ namespace ValorantTournament.Infrastructure.Migrations
                         .IsUnique();
 
                     b.HasIndex("State");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("State"), new[] { "MatchId" });
 
                     b.ToTable("VetoSessions");
                 });

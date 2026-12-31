@@ -110,7 +110,8 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             if (await _userManager.FindByEmailAsync(registerDTO.Email) is not null)
                 return new RegisterResponseDTO { Message = "Email is already registered!" };
 
-            if (await _userManager.Users.AnyAsync(u => u.UserName == registerDTO.UserName))
+            if (await _userManager.Users.AnyAsync(u => u.NormalizedUserName != null
+                && u.NormalizedUserName == _userManager.NormalizeName(registerDTO.UserName)))
                 return new RegisterResponseDTO { Message = "This username is already registered!" };
 
             if (await _userManager.Users.AnyAsync(u => u.DiscordId == registerDTO.DiscordId))
@@ -236,14 +237,12 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     if (attempt.CooldownUntilUtc > DateTime.UtcNow)
                         continue;
 
-                    // Reload inside the gate: the copy loaded before it can carry
-                    // a stale concurrency stamp if another tab refreshed or the
-                    // profile changed in between, and every write below would
-                    // then fail silently.
-                    _context.ChangeTracker.Clear();
-                    user = await _userManager.FindByEmailAsync(loginDto.Email.Trim())
-                        ?? throw new UnauthorizedException("Email or Password is incorrect!");
-
+                    // No reload here: the password check runs on the copy
+                    // loaded above, and the session gate below re-reads the
+                    // account and refuses if its security stamp moved in
+                    // between — a password changed while this attempt waited
+                    // out a cooldown therefore still rejects the old
+                    // password, without a second FindByEmail per login.
                     if (!await _userManager.CheckPasswordAsync(user, loginDto.Password))
                     {
                         attempt.Failures++;
@@ -264,11 +263,6 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     attempt.CooldownUntilUtc = DateTime.MinValue;
                     LoginAttempts.TryRemove(attemptKey, out _);
 
-                    if (user.AccessFailedCount > 0)
-                        EnsureSucceeded(
-                            await _userManager.ResetAccessFailedCountAsync(user),
-                            "reset the failed-login count");
-
                     break;
                 }
                 finally
@@ -286,14 +280,20 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // 409 for typing the right password. Same gate as refresh.
             var sessionGate = RefreshGates.GetOrAdd(user.Id, _ => new SemaphoreSlim(1, 1));
             await sessionGate.WaitAsync(cancellationToken);
-            (string Token, DateTime ExpiresOn, string RefreshToken, DateTime RefreshTokenExpiration) session;
-            List<string> role;
+            (string Token, DateTime ExpiresOn, string RefreshToken, DateTime RefreshTokenExpiration, string? Role) session;
             try
             {
+                var stampAtPasswordCheck = user.SecurityStamp;
                 _context.ChangeTracker.Clear();
-                user = await _userManager.FindByEmailAsync(loginDto.Email.Trim())
+                user = await _context.Users.SingleOrDefaultAsync(u => u.Id == user.Id, cancellationToken)
                     ?? throw new UnauthorizedException("Email or Password is incorrect!");
-                role = (await _userManager.GetRolesAsync(user)).ToList();
+                if (!string.Equals(user.SecurityStamp, stampAtPasswordCheck, StringComparison.Ordinal))
+                    throw new UnauthorizedException("Email or Password is incorrect!");
+                // Persisted by the session save in CreateSessionAsync; the
+                // old ResetAccessFailedCountAsync was a full Identity
+                // update (validators + user-row write) for one integer.
+                if (user.AccessFailedCount > 0)
+                    user.AccessFailedCount = 0;
                 session = await CreateSessionAsync(user);
             }
             finally
@@ -308,7 +308,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             loginResponse.IsAuthenticated = true;
             loginResponse.Token = session.Token;
             loginResponse.ExpiresOn = session.ExpiresOn;
-            loginResponse.Role = role.FirstOrDefault();
+            loginResponse.Role = session.Role;
             loginResponse.RefreshToken = session.RefreshToken;
             loginResponse.RefreshTokenExpiration = session.RefreshTokenExpiration;
 
@@ -372,16 +372,21 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                         // read as simply unknown.
                         user.RefreshTokens.Clear();
 
-                        var revokeResult = await _userManager.UpdateAsync(user);
-                        if (revokeResult.Succeeded)
+                        // Direct save, not _userManager.UpdateAsync: only
+                        // owned token rows change, and UpdateAsync paid
+                        // username/email validator queries plus a user-row
+                        // write (and concurrency-stamp rotation) for them.
+                        try
                         {
+                            await _context.SaveChangesAsync();
                             _logger.LogWarning("Refresh token reuse detected for user {UserId}; all sessions deleted.", user.Id);
                             loginResponse.ClearRefreshCookie = true;
                         }
-                        else
-                            _logger.LogError(
-                                "Refresh token reuse detected for user {UserId} but deleting sessions failed: {Errors}",
-                                user.Id, string.Join(", ", revokeResult.Errors.Select(e => e.Description)));
+                        catch (DbUpdateConcurrencyException ex)
+                        {
+                            _logger.LogError(ex,
+                                "Refresh token reuse detected for user {UserId} but deleting sessions failed.", user.Id);
+                        }
                     }
 
                     loginResponse.Message = "Inactive Refresh Token!";
@@ -399,18 +404,21 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 // The new cookie is only worth handing out if the token behind it
                 // was actually saved. On failure answer 401 with no cookie: the
                 // client's retry presents the cookie the winning tab set.
-                var updateResult = await _userManager.UpdateAsync(user);
-                if (!updateResult.Succeeded)
+                try
                 {
-                    _logger.LogWarning(
-                        "Refresh rotation for user {UserId} lost a concurrency race: {Errors}",
-                        user.Id, string.Join(", ", updateResult.Errors.Select(e => e.Description)));
+                    await _context.SaveChangesAsync();
+                }
+                catch (DbUpdateConcurrencyException ex)
+                {
+                    _logger.LogWarning(ex,
+                        "Refresh rotation for user {UserId} lost a concurrency race.", user.Id);
                     loginResponse.Message = "Inactive Refresh Token!";
                     return loginResponse;
                 }
 
                 // Create New JWT Token
-                var jwtToken = await CreateJwtToken(user);
+                var (roles, claims) = await LoadRolesAndClaimsAsync(user);
+                var jwtToken = CreateJwtToken(user, roles, claims);
 
                 loginResponse.Message = "Logged successfully!";
                 loginResponse.Id = user.Id;
@@ -419,8 +427,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 loginResponse.IsAuthenticated = true;
                 loginResponse.Token = new JwtSecurityTokenHandler().WriteToken(jwtToken);
                 loginResponse.ExpiresOn = jwtToken.ValidTo;
-                var role = await _userManager.GetRolesAsync(user);
-                loginResponse.Role = role.FirstOrDefault();
+                loginResponse.Role = roles.FirstOrDefault();
                 loginResponse.RefreshToken = plainToken;
                 loginResponse.RefreshTokenExpiration = newRefreshToken.ExpiresOn;
 
@@ -610,7 +617,8 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // The same rules the register endpoint enforces. Without them a duplicate
             // username or Riot ID failed on the unique index and the caller only heard
             // "something went wrong", with nothing to act on.
-            if (await _userManager.Users.AnyAsync(u => u.UserName == addAdminDTO.UserName))
+            if (await _userManager.Users.AnyAsync(u => u.NormalizedUserName != null
+                && u.NormalizedUserName == _userManager.NormalizeName(addAdminDTO.UserName)))
             {
                 response.Message = "This username is already registered!";
                 return response;
@@ -769,10 +777,31 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             return TimeSpan.FromSeconds(1 << steps);
         }
 
-        private async Task<JwtSecurityToken> CreateJwtToken(AppUser user)
+        // Roles and user claims in one round trip. GetClaimsAsync +
+        // GetRolesAsync (and a second GetRolesAsync for the response DTO)
+        // were three queries on every login and refresh for data that is
+        // two small indexed lookups; a UNION keeps both semantics —
+        // including claims added outside this codebase — in one.
+        private async Task<(List<string> Roles, List<Claim> Claims)> LoadRolesAndClaimsAsync(AppUser user)
         {
-            var userClaims = await _userManager.GetClaimsAsync(user);
-            var roles = await _userManager.GetRolesAsync(user);
+            var rows = await _context.UserRoles
+                .Where(ur => ur.UserId == user.Id)
+                .Join(_context.Roles, ur => ur.RoleId, r => r.Id,
+                    (ur, r) => new { Kind = 0, Type = (string?)null, Value = r.Name })
+                .Concat(_context.UserClaims
+                    .Where(c => c.UserId == user.Id)
+                    .Select(c => new { Kind = 1, Type = (string?)c.ClaimType, Value = (string?)c.ClaimValue }))
+                .ToListAsync();
+
+            var roles = rows.Where(r => r.Kind == 0 && r.Value is not null)
+                .Select(r => r.Value!).ToList();
+            var claims = rows.Where(r => r.Kind == 1 && r.Type is not null)
+                .Select(r => new Claim(r.Type!, r.Value ?? string.Empty)).ToList();
+            return (roles, claims);
+        }
+
+        private JwtSecurityToken CreateJwtToken(AppUser user, List<string> roles, List<Claim> userClaims)
+        {
             var roleClaims = new List<Claim>();
 
             foreach (var role in roles)
@@ -939,9 +968,10 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         // login gets a fresh token instead of sharing the account's one active token
         // across devices, so revoking one session leaves the others alone and reuse of
         // a rotated token can be told apart from a second device signing in.
-        private async Task<(string Token, DateTime ExpiresOn, string RefreshToken, DateTime RefreshTokenExpiration)> CreateSessionAsync(AppUser user)
+        private async Task<(string Token, DateTime ExpiresOn, string RefreshToken, DateTime RefreshTokenExpiration, string? Role)> CreateSessionAsync(AppUser user)
         {
-            var jwtSecurityToken = await CreateJwtToken(user);
+            var (roles, claims) = await LoadRolesAndClaimsAsync(user);
+            var jwtSecurityToken = CreateJwtToken(user, roles, claims);
 
             // The caps below need the existing rows; tokens are not
             // auto-included, and login/register load the user without them.
@@ -949,9 +979,21 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             var (plainToken, newRefreshToken) = GenerateRefreshToken();
             user.RefreshTokens.Add(newRefreshToken);
             TrimRefreshTokens(user);
-            EnsureSucceeded(await _userManager.UpdateAsync(user), "save the new session");
+            // Direct save, not _userManager.UpdateAsync: only owned token
+            // rows (and, on login, the reset failed count) change.
+            // UpdateAsync re-validated username/email with two queries and
+            // rewrote + locked the user row on every session issue. The
+            // security stamp is deliberately untouched here.
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                throw new ConflictException("Could not save the new session.");
+            }
 
-            return (new JwtSecurityTokenHandler().WriteToken(jwtSecurityToken), jwtSecurityToken.ValidTo, plainToken, newRefreshToken.ExpiresOn);
+            return (new JwtSecurityTokenHandler().WriteToken(jwtSecurityToken), jwtSecurityToken.ValidTo, plainToken, newRefreshToken.ExpiresOn, roles.FirstOrDefault());
         }
     }
 }

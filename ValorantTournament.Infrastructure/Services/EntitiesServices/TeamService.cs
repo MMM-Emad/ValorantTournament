@@ -465,7 +465,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var duplicate = await _context.TeamInvites.FirstOrDefaultAsync(i => i.TeamId == team.Id
                 && i.Status == InviteStatus.Pending
                 && i.ExpiresAt > now
-                && i.InvitedUserId == invited.Id);
+                && i.InvitedUserId != null && i.InvitedUserId == invited.Id);
 
             if (duplicate is not null)
                 return new InviteResponseDTO { Message = "This player already has a pending invite from you!" };
@@ -533,7 +533,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .ThenInclude(t => t.Tournament)
                 .Where(i => i.Status == InviteStatus.Pending
                             && i.ExpiresAt > now
-                            && i.InvitedUserId == userId)
+                            && i.InvitedUserId != null && i.InvitedUserId == userId)
                 .OrderByDescending(i => i.CreatedAt)
                 .ToListAsync();
 
@@ -1127,7 +1127,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // with it pending used to be refused by the very seat held for them.
             var ownInvite = await _context.TeamInvites.FirstOrDefaultAsync(i =>
                 i.TeamId == team.Id
-                && i.InvitedUserId == userId
+                && i.InvitedUserId != null && i.InvitedUserId == userId
                 && i.Status == InviteStatus.Pending
                 && i.ExpiresAt > DateTime.UtcNow);
             if (ownInvite is null && await InviteSlotsLeftAsync(team) <= 0)
@@ -1234,7 +1234,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private async Task CancelOtherInvitesAsync(string userId, int tournamentId, int? exceptInviteId = null)
         {
             var others = await _context.TeamInvites
-                .Where(i => i.InvitedUserId == userId
+                .Where(i => i.InvitedUserId != null && i.InvitedUserId == userId
                     && i.Status == InviteStatus.Pending
                     && i.Team.TournamentId == tournamentId
                     && (exceptInviteId == null || i.Id != exceptInviteId.Value))

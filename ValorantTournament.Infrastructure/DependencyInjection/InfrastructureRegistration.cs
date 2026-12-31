@@ -200,7 +200,7 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
                         var db = context.HttpContext.RequestServices
                             .GetRequiredService<AppDbContext>();
                         var valid = await SecurityStampCache.Shared.ValidateAsync(
-                            userId, stamp, async () =>
+                            userId, stamp, async cancellationToken =>
                             {
                                 // Only the stamp: project it instead of
                                 // materialising the whole user row. The
@@ -210,11 +210,11 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
                                     .AsNoTracking()
                                     .Where(u => u.Id == userId)
                                     .Select(u => new { u.SecurityStamp })
-                                    .SingleOrDefaultAsync();
+                                    .SingleOrDefaultAsync(cancellationToken);
                                 return row is null
                                     ? null
                                     : row.SecurityStamp ?? string.Empty;
-                            });
+                            }, context.HttpContext.RequestAborted);
                         if (!valid)
                             context.Fail("Session is no longer valid.");
                     },

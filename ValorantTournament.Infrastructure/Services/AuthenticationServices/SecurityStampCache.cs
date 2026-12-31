@@ -28,6 +28,16 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         private sealed record Entry(string? Stamp, DateTimeOffset ExpiresAt);
 
         private readonly ConcurrentDictionary<string, Entry> _entries = new();
+
+        // Single-flight load gates, one per account with a load in
+        // flight. Without them, the first page load after the TTL
+        // expired fired its parallel requests (4-6 is normal) straight
+        // at AspNetUsers for the same stamp. Gates are dropped once the
+        // table grows past the threshold below; a waiter already holding
+        // a dropped gate still finishes on it, and a newcomer creating a
+        // second gate for the same account costs at most one duplicate
+        // load — the generation check below keeps either store correct.
+        private readonly ConcurrentDictionary<string, SemaphoreSlim> _loadGates = new();
         private readonly TimeSpan _ttl;
         private readonly int _maxEntries;
         private readonly Func<DateTimeOffset> _clock;
@@ -67,22 +77,66 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         // current stamp (empty string for a null stamp, matching how the
         // claim is minted), or null when the account no longer exists —
         // a deleted account never matches. It runs only on a cache miss.
+        public Task<bool> ValidateAsync(
+            string userId,
+            string? stampClaim,
+            Func<Task<string?>> loadStamp) =>
+            ValidateAsync(userId, stampClaim, _ => loadStamp(), CancellationToken.None);
+
         public async Task<bool> ValidateAsync(
             string userId,
             string? stampClaim,
-            Func<Task<string?>> loadStamp)
+            Func<CancellationToken, Task<string?>> loadStamp,
+            CancellationToken cancellationToken)
         {
             if (stampClaim is null)
                 return true;
 
-            var now = _clock();
-            if (_entries.TryGetValue(userId, out var cached) && cached.ExpiresAt > now)
-                return Matches(stampClaim, cached.Stamp);
+            if (TryGetFresh(userId, out var cached))
+                return Matches(stampClaim, cached);
 
+            var gate = _loadGates.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+            // A caller that disconnects while queued stops waiting here;
+            // the load it was queued behind is unaffected, and the next
+            // caller through the gate re-checks the cache before loading.
+            await gate.WaitAsync(cancellationToken);
+            try
+            {
+                // The load we queued behind may have filled the cache.
+                if (TryGetFresh(userId, out cached))
+                    return Matches(stampClaim, cached);
+
+                return await LoadAndValidateAsync(userId, stampClaim, loadStamp, cancellationToken);
+            }
+            finally
+            {
+                gate.Release();
+                if (_loadGates.Count > 1024)
+                    _loadGates.TryRemove(userId, out _);
+            }
+        }
+
+        private bool TryGetFresh(string userId, out string? stamp)
+        {
+            if (_entries.TryGetValue(userId, out var cached) && cached.ExpiresAt > _clock())
+            {
+                stamp = cached.Stamp;
+                return true;
+            }
+            stamp = null;
+            return false;
+        }
+
+        private async Task<bool> LoadAndValidateAsync(
+            string userId,
+            string stampClaim,
+            Func<CancellationToken, Task<string?>> loadStamp,
+            CancellationToken cancellationToken)
+        {
             for (var attempt = 0; ; attempt++)
             {
                 var generation = Volatile.Read(ref _generation);
-                var stamp = await loadStamp();
+                var stamp = await loadStamp(cancellationToken);
 
                 if (Volatile.Read(ref _generation) == generation)
                 {

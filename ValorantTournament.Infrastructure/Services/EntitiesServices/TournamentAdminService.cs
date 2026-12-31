@@ -347,7 +347,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // Running the tournament and holding a player's seat in it are
             // exclusive; their pending invites here are cancelled with it.
             var invites = await _context.TeamInvites
-                .Where(i => i.InvitedUserId == user.Id
+                .Where(i => i.InvitedUserId != null && i.InvitedUserId == user.Id
                     && i.Status == InviteStatus.Pending
                     && i.Team.TournamentId == tournamentId)
                 .ToListAsync();
