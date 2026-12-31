@@ -295,6 +295,7 @@ export default function TournamentDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['tournament-teams', tournament.id] }),
       queryClient.invalidateQueries({ queryKey: ['my-teams'] }),
       queryClient.invalidateQueries({ queryKey: ['bracket', tournament.id] }),
+      queryClient.invalidateQueries({ queryKey: ['tournaments', 'all'] }),
     ])
 
   const saveTeamName = async (teamId: number) => {
@@ -321,6 +322,7 @@ export default function TournamentDetailPage() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['bracket', tournament.id] }),
       queryClient.invalidateQueries({ queryKey: ['tournament', slug ?? ''] }),
+      queryClient.invalidateQueries({ queryKey: ['tournaments', 'all'] }),
     ])
   }
   // The draw/redraw response already carries the new bracket: seed the
