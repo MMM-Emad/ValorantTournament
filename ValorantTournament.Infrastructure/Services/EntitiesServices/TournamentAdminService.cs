@@ -21,10 +21,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // Scoped per request: the authorization filter and the controller
         // both ask these questions in one request (Veto Reset and Team
         // Rename asked twice), so answers are cached for the request
-        // instead of re-querying. The tournament-admin fact also rides
-        // TournamentAdminCache across requests, invalidated on every
-        // add/remove, so a revoked admin is still refused on their next
-        // call; the main-admin fact is never cached past the request.
+        // instead of re-querying. Both facts also ride
+        // TournamentAdminCache across requests for 60 seconds: the
+        // tournament-admin fact is invalidated on every add/remove, so a
+        // revoked admin is still refused on their next call, and the
+        // main-admin fact — which no endpoint grants or revokes on an
+        // existing account — is bounded by the TTL. Without that, every
+        // ordinary player's CanManage check paid a SQL round trip on
+        // every request even with the scoped refusal already cached.
         private readonly Dictionary<string, bool> _mainAdminCache = new();
         private readonly Dictionary<(int, string), bool> _tournamentAdminCache = new();
         private readonly Dictionary<(TournamentScope, int), int?> _resolveCache = new();
@@ -45,11 +49,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (_mainAdminCache.TryGetValue(userId, out var cached))
                 return cached;
 
+            // Version first, query second, as in IsTournamentAdminAsync.
+            var version = TournamentAdminCache.Version;
+            if (TournamentAdminCache.TryGetMainAdmin(_cache, version, userId, out var shared))
+            {
+                _mainAdminCache[userId] = shared;
+                return shared;
+            }
+
             // One join instead of FindById + IsInRole: this runs on every
             // CanManage check, including ordinary players opening a bracket.
             var result = await _context.UserRoles
                 .Join(_context.Roles, ur => ur.RoleId, r => r.Id, (ur, r) => new { ur.UserId, r.Name })
                 .AnyAsync(x => x.UserId == userId && x.Name == "Admin");
+            TournamentAdminCache.SetMainAdmin(_cache, version, userId, result);
             _mainAdminCache[userId] = result;
             return result;
         }
@@ -103,8 +116,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 if (shared)
                     return true;
                 // Scoped is settled false; only the main-admin fact is
-                // left, and it is never cached past the request.
+                // left, and it rides the same cross-request cache.
                 return await IsMainAdminAsync(userId);
+            }
+            if (TournamentAdminCache.TryGetMainAdmin(_cache, version, userId, out var sharedMain))
+            {
+                _mainAdminCache[userId] = sharedMain;
+                if (sharedMain)
+                    return true;
+                // Main is settled false; only the scoped fact is left.
+                return await IsTournamentAdminAsync(tournamentId, userId);
             }
 
             // One query for both facts instead of two sequential round
@@ -126,6 +147,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             _tournamentAdminCache[(tournamentId, userId)] = facts?.IsScoped ?? false;
             TournamentAdminCache.Set(
                 _cache, version, tournamentId, userId, facts?.IsScoped ?? false);
+            TournamentAdminCache.SetMainAdmin(
+                _cache, version, userId, facts?.IsMain ?? false);
             return (facts?.IsMain ?? false) || (facts?.IsScoped ?? false);
         }
 

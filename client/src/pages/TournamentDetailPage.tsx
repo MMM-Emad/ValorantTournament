@@ -1,4 +1,5 @@
-﻿import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
+﻿import { Suspense, lazy, useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Field, Panel, PanelSkeleton, SectionTitle, ShareIcon, Skeleton, SkeletonRegion, TrophyIcon, matchStatusLabel } from '../components/ui'
 import {
@@ -18,7 +19,7 @@ import { RegistrationCountdown, TournamentStatusChip, formatDate, formatOf } fro
 import { useNow } from '../lib/countdown'
 import { shareTournament } from '../lib/share'
 import { getTournamentBySlug, updateTournamentDiscord, updateTournamentRules } from '../api/tournaments'
-import { listTeams } from '../api/teams'
+import { listMyTeams, listTeams } from '../api/teams'
 import { generateBracket, getBracket, publishBracket } from '../api/bracket'
 import { isNotFound } from '../api/http'
 import { errorMessage } from '../lib/api'
@@ -26,11 +27,15 @@ import { useSession } from '../lib/session'
 import { toast } from '../lib/toast'
 import { INVITES_CHANGED } from '../components/Layout'
 import { useAdminScope } from '../lib/adminScope'
-import type { Bracket, Match, Team, Tournament } from '../types'
+import type { Match, Team, Tournament } from '../types'
 
 const tabs = ['Overview', 'Bracket', 'Matches', 'Teams'] as const
 
 type Tab = (typeof tabs)[number]
+
+// Stable fallback so the memoized team derivations below do not
+// re-run on every render while the teams query is disabled/loading.
+const NO_TEAMS: Team[] = []
 
 const slugifyTab = (t: Tab) => t.toLowerCase()
 
@@ -42,10 +47,6 @@ export default function TournamentDetailPage() {
   const setTab = (t: Tab) =>
     setParams(t === 'Overview' ? {} : { tab: slugifyTab(t) }, { replace: true })
 
-  const [tournament, setTournament] = useState<Tournament | null>(null)
-  const [teams, setTeams] = useState<Team[]>([])
-  const [bracket, setBracket] = useState<Bracket | null>(null)
-  const [teamsLoaded, setTeamsLoaded] = useState(false)
   const [onlyMine, setOnlyMine] = useState(false)
   const [teamSearch, setTeamSearch] = useState('')
   const [teamStatus, setTeamStatus] = useState('all')
@@ -53,11 +54,7 @@ export default function TournamentDetailPage() {
   const [matchSearch, setMatchSearch] = useState('')
   const [matchStatus, setMatchStatus] = useState('all')
   const [matchPage, setMatchPage] = useState(1)
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [bracketNote, setBracketNote] = useState('')
-  const [bracketPublished, setBracketPublished] = useState(true)
   const [teamError, setTeamError] = useState('')
   // Which team's name the admin is editing, keyed by id so two cards never share it.
   const [renamingTeamId, setRenamingTeamId] = useState<number | null>(null)
@@ -70,126 +67,102 @@ export default function TournamentDetailPage() {
   const [discordDraft, setDiscordDraft] = useState('')
   const [discordError, setDiscordError] = useState('')
   const [discordBusy, setDiscordBusy] = useState(false)
-  const [reloadKey, setReloadKey] = useState(0)
   const [registerOpen, setRegisterOpen] = useState(false)
   const [newTeamName, setNewTeamName] = useState('')
   const [joinCode, setJoinCode] = useState('')
   const [registerError, setRegisterError] = useState('')
   const [registerBusy, setRegisterBusy] = useState(false)
-  const [sectionError, setSectionError] = useState('')
   // Hooks must run before the loading/not-found early returns below, in the
   // same order on every render (Rules of Hooks).
   const { canManage } = useAdminScope()
   const me = useSession()
 
   const meId = me?.id
-  useEffect(() => {
-    let alive = true
-    // Identity changed (logout/account switch on a shared device): the
-    // previous viewer's draft bracket and team data must not stay on
-    // screen while the refetch runs.
-    setBracket(null)
-    setBracketNote('')
-    setTeams([])
-    setTeamsLoaded(false)
-    // The previous slug's tournament and errors must not survive into
-    // this one: a failed fetch here otherwise rendered the old
-    // tournament under the new URL, and a 404 showed the old error.
-    setTournament(null)
-    setLoadError('')
-    setSectionError('')
-    setLoading(true)
-    getTournamentBySlug(slug ?? '')
-      .then(async (found) => {
-        if (!alive) return
-        setTournament(found)
-        if (found) {
-          // Each section fails on its own: one broken request must not
-          // dress the rest up as empty ("No teams yet", "Not drawn yet").
-          const failures: string[] = []
-          // Teams load up front only for a signed-in viewer (my-team and
-          // the register panel read them on Overview). An anonymous
-          // visitor — the match-day crowd — pays for the team list only
-          // when they open the Teams tab (effect below). Matches are
-          // not fetched at all: the bracket already carries the same
-          // match DTOs, and the Matches tab derives from it.
-          const [list, drawn] = await Promise.all([
-            meId
-              ? listTeams(found.id).catch(() => {
-                  failures.push('teams')
-                  return null
-                })
-              : Promise.resolve(null),
-            getBracket(found.id).catch(() => {
-              failures.push('bracket')
-              return null
-            }),
-          ])
-          if (!alive) return
-          if (list) {
-            setTeams(list)
-            setTeamsLoaded(true)
-          }
-          if (drawn) {
-            setBracket(drawn.bracket ?? null)
-            setBracketNote(drawn.bracket ? '' : drawn.message ?? '')
-            setBracketPublished(Boolean(drawn.bracket?.bracketPublishedAt))
-          }
-          if (alive) {
-            setSectionError(
-              failures.length
-                ? `Could not load the ${failures.join(', ')}. What you see may be incomplete.`
-                : '',
-            )
-          }
-        }
-      })
-      .catch((err) => {
-        // Only a 404 is "not found". A network or server failure says so,
-        // instead of telling the visitor the tournament was removed.
-        if (alive && !isNotFound(err)) setLoadError(errorMessage(err))
-      })
-      .finally(() => {
-        if (alive) setLoading(false)
-      })
-    return () => {
-      alive = false
-    }
-  }, [slug, reloadKey, meId])
+  const queryClient = useQueryClient()
 
-  // Lazy team list: the Teams tab for everyone, the Bracket tab for an
-  // admin (the draw control counts registered teams and pending
-  // withdrawals). Signed-in viewers already loaded it above.
+  // React Query owns every fetch on this page (the app-wide 30s staleTime
+  // in main.tsx applies; mutations below invalidate explicitly, and the
+  // cache is cleared on identity change there). Overview pays only for
+  // the tournament plus, when signed in, the viewer's own teams — the
+  // 300-team list and the full bracket load when a tab actually needs
+  // them:
+  // - my teams: the header's my-team/register state, BracketView's
+  //   highlight and the Matches "My matches" filter. /api/team/mine
+  //   includes withdrawn teams, matching what the old full-list scan
+  //   found.
+  // - bracket: the Bracket and Matches tabs (matches derive from it),
+  //   plus a finished tournament whose champion the API did not name,
+  //   where the banner falls back to the bracket's winner.
+  // - teams: the Teams tab (search/pagination), plus the admin draw
+  //   control on the Bracket tab, which counts registered teams and
+  //   pending withdrawals — and only once the bracket is known to be
+  //   undrawn, so a drawn tournament never pays for the list.
+  // Keys carry the viewer id where the answer depends on who asks (an
+  // admin sees the unpublished bracket and every team's details).
+  const tournamentQuery = useQuery({
+    queryKey: ['tournament', slug ?? '', meId ?? 'anon'],
+    queryFn: () => getTournamentBySlug(slug ?? ''),
+  })
+  const tournament = tournamentQuery.data ?? null
   const tournamentId = tournament?.id
-  const tournamentSlug = tournament?.slug
   const adminHere = tournamentId !== undefined && canManage(tournamentId)
-  useEffect(() => {
-    // While a slug switch loads, `tournament` can still be the previous
-    // one; fetching its teams would mark them loaded for the new page.
-    if (!tournamentId || tournamentSlug !== slug || teamsLoaded) return
-    if (tab !== 'Teams' && !(tab === 'Bracket' && adminHere)) return
-    let alive = true
-    listTeams(tournamentId)
-      .then((list) => {
-        if (!alive) return
-        setTeams(list)
-        setTeamsLoaded(true)
-      })
-      .catch(() => {
-        if (alive)
-          setSectionError('Could not load the teams. What you see may be incomplete.')
-      })
-    return () => {
-      alive = false
-    }
-  }, [tournamentId, tournamentSlug, slug, tab, adminHere, teamsLoaded])
+  const myTeamsQuery = useQuery({
+    queryKey: ['my-teams', meId],
+    queryFn: listMyTeams,
+    enabled: Boolean(meId),
+  })
+  const bracketNeeded =
+    tab === 'Bracket' ||
+    tab === 'Matches' ||
+    (tournament?.status === 'Finished' && !tournament.championName)
+  const bracketQuery = useQuery({
+    queryKey: ['bracket', tournamentId, meId ?? 'anon'],
+    queryFn: () => getBracket(tournamentId as number),
+    enabled: tournamentId !== undefined && bracketNeeded,
+  })
+  const bracket = bracketQuery.data?.bracket ?? null
+  const bracketNote = bracket ? '' : (bracketQuery.data?.message ?? '')
+  const bracketPublished = Boolean(bracket?.bracketPublishedAt)
+  const teamsNeeded =
+    tab === 'Teams' ||
+    (tab === 'Bracket' &&
+      adminHere &&
+      bracketQuery.isSuccess &&
+      (!bracket || bracket.upperBracket.length === 0))
+  const teamsQuery = useQuery({
+    queryKey: ['tournament-teams', tournamentId, meId ?? 'anon'],
+    queryFn: () => listTeams(tournamentId as number),
+    enabled: tournamentId !== undefined && teamsNeeded,
+  })
+  const teams = teamsQuery.data ?? NO_TEAMS
+  const teamsLoaded = teamsQuery.isSuccess
+
+  // Each section fails on its own: one broken request must not dress
+  // the rest up as empty ("No teams yet", "Not drawn yet").
+  const sectionFailures = [
+    ...(myTeamsQuery.isError ? ['your team'] : []),
+    ...(teamsQuery.isError ? ['teams'] : []),
+    ...(bracketQuery.isError ? ['bracket'] : []),
+  ]
+  const sectionError = sectionFailures.length
+    ? `Could not load the ${sectionFailures.join(', ')}. What you see may be incomplete.`
+    : ''
+  // Only a 404 is "not found". A network or server failure says so,
+  // instead of telling the visitor the tournament was removed.
+  const loadError =
+    tournamentQuery.isError && !isNotFound(tournamentQuery.error)
+      ? errorMessage(tournamentQuery.error)
+      : ''
 
   // Derived lists memoized: at 300 teams / 1,022 matches the grouping and
   // filtering must not redo O(N^2) array copies on every render (the page
   // re-renders on each countdown tick in its leaf controls' parent state).
   const myTeam = useMemo(
-    () => (me ? (teams.find((t) => t.members.some((m) => m.userId === me.id)) ?? null) : null),
-    [teams, me],
+    () =>
+      me && tournamentId !== undefined
+        ? (myTeamsQuery.data?.find((t) => t.tournamentId === tournamentId) ?? null)
+        : null,
+    [myTeamsQuery.data, me, tournamentId],
   )
   const matches = useMemo<Match[]>(
     () =>
@@ -248,7 +221,7 @@ export default function TournamentDetailPage() {
   )
 
 
-  if (loading) {
+  if (tournamentQuery.isLoading) {
     return (
       <div className="mx-auto max-w-6xl px-5 py-14">
         <SkeletonRegion label="Loading tournament">
@@ -291,6 +264,18 @@ export default function TournamentDetailPage() {
     )
   }
 
+  // Team mutations can move the team list, my-team state, bracket team
+  // names / forfeits and the tournament's counts at once. Invalidate
+  // all four; only the queries a tab has enabled refetch, the rest are
+  // marked stale for when they are next opened.
+  const invalidateAfterTeamChange = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['tournament', slug ?? ''] }),
+      queryClient.invalidateQueries({ queryKey: ['tournament-teams', tournament.id] }),
+      queryClient.invalidateQueries({ queryKey: ['my-teams'] }),
+      queryClient.invalidateQueries({ queryKey: ['bracket', tournament.id] }),
+    ])
+
   const saveTeamName = async (teamId: number) => {
     const next = teamNameDraft.trim()
     if (!next) return
@@ -300,7 +285,7 @@ export default function TournamentDetailPage() {
       await renameTeam(teamId, next)
       toast.success('Team name updated.')
       setRenamingTeamId(null)
-      setReloadKey((key) => key + 1)
+      await invalidateAfterTeamChange()
     } catch (e) {
       setTeamError(e instanceof Error ? errorMessage(e) : 'That did not work.')
     } finally {
@@ -312,16 +297,17 @@ export default function TournamentDetailPage() {
   // refetch both so the Matches tab never links to deleted matches and
   // the header/rules lock follow the new state.
   const refreshAfterBracketChange = async () => {
-    const [drawn, fresh] = await Promise.all([
-      getBracket(tournament.id).catch(() => null),
-      getTournamentBySlug(slug ?? '').catch(() => null),
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['bracket', tournament.id] }),
+      queryClient.invalidateQueries({ queryKey: ['tournament', slug ?? ''] }),
     ])
-    if (drawn) {
-      setBracket(drawn.bracket ?? null)
-      setBracketNote(drawn.bracket ? '' : drawn.message ?? '')
-      setBracketPublished(Boolean(drawn.bracket?.bracketPublishedAt))
-    }
-    if (fresh) setTournament(fresh)
+  }
+  // The draw/redraw response already carries the new bracket: seed the
+  // cache with it so the tab updates instantly, then the invalidation
+  // above refetches the authoritative copy behind it.
+  const seedBracket = (fresh: Awaited<ReturnType<typeof generateBracket>>) => {
+    if (fresh)
+      queryClient.setQueryData(['bracket', tournament.id, meId ?? 'anon'], fresh)
   }
 
   const decideWithdrawal = async (teamId: number, approve: boolean) => {
@@ -331,7 +317,7 @@ export default function TournamentDetailPage() {
       if (approve) await approveWithdrawal(teamId)
       else await rejectWithdrawal(teamId)
       toast.success(approve ? 'Withdrawal approved.' : 'Withdrawal rejected.')
-      setReloadKey((key) => key + 1)
+      await invalidateAfterTeamChange()
     } catch (e) {
       setTeamError(e instanceof Error ? errorMessage(e) : 'That did not work.')
     } finally {
@@ -345,7 +331,7 @@ export default function TournamentDetailPage() {
     try {
       await action()
       toast.success(done)
-      setReloadKey((key) => key + 1)
+      await invalidateAfterTeamChange()
     } catch (e) {
       setTeamError(e instanceof Error ? errorMessage(e) : 'That did not work.')
     } finally {
@@ -374,7 +360,7 @@ export default function TournamentDetailPage() {
       setRegisterOpen(false)
       setNewTeamName('')
       setJoinCode('')
-      setReloadKey((key) => key + 1)
+      await invalidateAfterTeamChange()
     } catch (e) {
       // Includes registration closing while the panel sat open: the
       // server's refusal shows inline, the panel stays put.
@@ -456,7 +442,9 @@ export default function TournamentDetailPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              {myTeam ? (
+              {signedIn && myTeamsQuery.isPending ? (
+                <Skeleton className="h-10 w-44" />
+              ) : myTeam ? (
                 <Button to="/team" variant="ghost" size="md">
                   You are in {myTeam.name} — My team
                 </Button>
@@ -578,7 +566,12 @@ export default function TournamentDetailPage() {
             <p className="text-sm text-val-red">{sectionError}</p>
             <button
               type="button"
-              onClick={() => setReloadKey((key) => key + 1)}
+              onClick={() => {
+                void tournamentQuery.refetch()
+                if (myTeamsQuery.isError) void myTeamsQuery.refetch()
+                if (teamsQuery.isError) void teamsQuery.refetch()
+                if (bracketQuery.isError) void bracketQuery.refetch()
+              }}
               className="shrink-0 text-xs font-semibold uppercase tracking-[0.08em] text-val-red hover:underline"
             >
               Retry
@@ -662,7 +655,7 @@ export default function TournamentDetailPage() {
                             setRulesError('')
                             try {
                               const saved = await updateTournamentRules(tournament.id, rulesDraft)
-                              if (saved) setTournament(saved)
+                              if (saved) queryClient.setQueryData(['tournament', slug ?? '', meId ?? 'anon'], saved)
                               setRulesEditing(false)
                               toast.success('Rules saved.')
                             } catch (e) {
@@ -745,7 +738,7 @@ export default function TournamentDetailPage() {
                                     tournament.id,
                                     discordDraft.trim(),
                                   )
-                                  if (saved) setTournament(saved)
+                                  if (saved) queryClient.setQueryData(['tournament', slug ?? '', meId ?? 'anon'], saved)
                                   setDiscordEditing(false)
                                   toast.success('Discord invite saved.')
                                 } catch (e) {
@@ -818,6 +811,11 @@ export default function TournamentDetailPage() {
           )}
 
           {tab === 'Bracket' && (
+            bracketQuery.isLoading ? (
+              <SkeletonRegion label="Loading bracket">
+                <PanelSkeleton lines={6} />
+              </SkeletonRegion>
+            ) : (
             <div className="space-y-10">
               {!bracket || bracket.upperBracket.length === 0 ? (
                 <div className="space-y-4">
@@ -825,7 +823,10 @@ export default function TournamentDetailPage() {
                     title={bracketNote ? 'Not published yet' : 'Not drawn yet'}
                     hint={bracketNote || 'The bracket is drawn at random once registration closes.'}
                   />
-                  {isAdmin && !sectionError && (
+                  {isAdmin && !sectionError && teamsQuery.isLoading && (
+                    <PanelSkeleton lines={1} />
+                  )}
+                  {isAdmin && !sectionError && teamsLoaded && (
                     <DrawBracketControl
                       tournament={tournament}
                       registered={drawCounts.registered}
@@ -835,7 +836,7 @@ export default function TournamentDetailPage() {
                         setBusy(true)
                         try {
                           const fresh = await generateBracket(tournament.id, false)
-                          setBracket(fresh?.bracket ?? null)
+                          seedBracket(fresh)
                           await refreshAfterBracketChange()
                           toast.success('Bracket drawn.')
                         } catch (e) {
@@ -860,7 +861,7 @@ export default function TournamentDetailPage() {
                           setBusy(true)
                           try {
                             const fresh = await generateBracket(tournament.id, true)
-                            setBracket(fresh?.bracket ?? null)
+                            seedBracket(fresh)
                             await refreshAfterBracketChange()
                             toast.success('Bracket redrawn.')
                           } catch (e) {
@@ -888,10 +889,6 @@ export default function TournamentDetailPage() {
                           setBusy(true)
                           try {
                             await publishBracket(tournament.id)
-                            const fresh = await getBracket(tournament.id)
-                            setBracket(fresh.bracket)
-                            setBracketPublished(Boolean(fresh.bracket?.bracketPublishedAt))
-                            setBracketNote('')
                             await refreshAfterBracketChange()
                             toast.success('Bracket published.')
                           } catch (e) {
@@ -920,8 +917,9 @@ export default function TournamentDetailPage() {
                       bracket={bracket}
                       myTeamId={myTeam?.id ?? null}
                       onSaved={async () => {
-                        const fresh = await getBracket(tournament.id).catch(() => null)
-                        if (fresh?.bracket) setBracket(fresh.bracket)
+                        await queryClient.invalidateQueries({
+                          queryKey: ['bracket', tournament.id],
+                        })
                       }}
                     />
                   </Suspense>
@@ -929,11 +927,18 @@ export default function TournamentDetailPage() {
               )}
 
             </div>
+            )
           )}
 
           {tab === 'Matches' && (
             matches.length === 0 ? (
-              <EmptyState title="No matches yet" hint={bracketNote || 'They show up here once the bracket is drawn.'} />
+              bracketQuery.isLoading ? (
+                <SkeletonRegion label="Loading matches">
+                  <PanelSkeleton lines={6} />
+                </SkeletonRegion>
+              ) : (
+                <EmptyState title="No matches yet" hint={bracketNote || 'They show up here once the bracket is drawn.'} />
+              )
             ) : (
               <div>
                 <div className="mb-6 flex flex-wrap gap-3">
@@ -1054,7 +1059,7 @@ export default function TournamentDetailPage() {
                   </button>
                 </div>
               )}
-              {!teamsLoaded && !sectionError ? (
+              {teamsQuery.isLoading && !sectionError ? (
                 <PanelSkeleton lines={4} />
               ) : teams.length === 0 ? (
               sectionError ? (

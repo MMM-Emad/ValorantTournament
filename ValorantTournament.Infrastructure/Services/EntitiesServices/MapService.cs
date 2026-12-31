@@ -1,5 +1,4 @@
 ﻿using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Memory;
 using ValorantTournament.Infrastructure.Services;
 using ValorantTournament.Domain.Enums;
 using ValorantTournament.Application.DTOs.MapDTOs;
@@ -14,12 +13,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // The veto needs exactly this many maps, so the pool cannot grow past it.
         private const int MaxActiveMaps = 7;
         private readonly AppDbContext _context;
-        private readonly IMemoryCache? _cache;
 
-        public MapService(AppDbContext context, IMemoryCache? cache = null)
+        public MapService(AppDbContext context)
         {
             _context = context;
-            _cache = cache;
         }
 
         public async Task<MapListResponseDTO> GetAllAsync()
@@ -33,7 +30,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         }
 
         public Task<MapListResponseDTO> GetActiveAsync() =>
-            PublicReadCache.GetOrCreateAsync(_cache, "maps:active", GetActiveCoreAsync);
+            PublicReadCache.GetOrCreateAsync("maps:active", GetActiveCoreAsync,
+                result => result.IsSuccess);
 
         private async Task<MapListResponseDTO> GetActiveCoreAsync()
         {

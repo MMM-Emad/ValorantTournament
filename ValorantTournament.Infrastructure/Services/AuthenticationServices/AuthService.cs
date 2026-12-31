@@ -847,6 +847,12 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 return response;
             }
 
+            // The new main-admin fact must not wait out the 60-second
+            // TournamentAdminCache TTL (the account is fresh, so nothing
+            // is cached for it yet, but the bump keeps the rule simple:
+            // every admin grant invalidates).
+            TournamentAdminCache.Bump();
+
             response.IsSuccess = true;
             response.Message = "Admin created successfully!";
             return response;

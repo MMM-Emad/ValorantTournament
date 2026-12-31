@@ -1,5 +1,4 @@
 ﻿using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using ValorantTournament.Infrastructure.Services;
 using ValorantTournament.Application.DTOs.MatchDTOs;
@@ -19,29 +18,53 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private const int MaxMapScore = 30;
         private readonly AppDbContext _context;
         private readonly ILogger<MatchService> _logger;
-        private readonly IMemoryCache? _cache;
         private readonly ISaveFileService? _files;
 
         // files is optional only as a test seam (the local suite builds
         // this service without Cloudinary); DI always supplies it, and
         // revert cleanup logs the ids it could not delete without it.
         public MatchService(AppDbContext context, ILogger<MatchService> logger,
-            IMemoryCache? cache = null, ISaveFileService? files = null)
+            ISaveFileService? files = null)
         {
             _context = context;
             _logger = logger;
-            _cache = cache;
             _files = files;
         }
 
         public Task<MatchListResponseDTO> GetByTournamentAsync(int tournamentId, bool isAdmin) =>
-            PublicReadCache.GetOrCreateAsync(_cache,
+            PublicReadCache.GetOrCreateAsync(
                 $"matches:{tournamentId}:{(isAdmin ? "admin" : "public")}",
-                () => GetByTournamentCoreAsync(tournamentId, isAdmin));
+                () => GetByTournamentCoreAsync(tournamentId, isAdmin),
+                result => result.IsSuccess);
 
         private async Task<MatchListResponseDTO> GetByTournamentCoreAsync(int tournamentId, bool isAdmin)
         {
-            if (!isAdmin && !await IsBracketPublishedAsync(tournamentId))
+            // Name/slug/published once, up front: it settles the
+            // not-found and unpublished answers and is attached to the
+            // matches below. A missing tournament is a failure (like
+            // the bracket/standings/team lists), not a successful empty
+            // list — otherwise probing invented ids would fill the
+            // public cache with empty successes.
+            var tournament = await _context.Tournaments
+                .AsNoTracking()
+                .Where(t => t.Id == tournamentId)
+                .Select(t => new Tournament
+                {
+                    Id = t.Id,
+                    Name = t.Name,
+                    Slug = t.Slug,
+                    BracketPublishedAt = t.BracketPublishedAt
+                })
+                .FirstOrDefaultAsync();
+            if (tournament is null)
+                return new MatchListResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "Tournament not found.",
+                    Matches = new List<MatchDTO>()
+                };
+
+            if (!isAdmin && tournament.BracketPublishedAt is null)
                 return new MatchListResponseDTO
                 {
                     IsSuccess = true,
@@ -65,18 +88,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (matches.Count == 0)
                 return new MatchListResponseDTO { IsSuccess = true, Message = "No matches yet." };
 
-            var tournament = await _context.Tournaments
-                .AsNoTracking()
-                .Where(t => t.Id == tournamentId)
-                .Select(t => new Tournament { Id = t.Id, Name = t.Name, Slug = t.Slug })
-                .FirstOrDefaultAsync();
             var roundsById = await _context.Rounds
                 .AsNoTracking()
                 .Where(r => r.TournamentId == tournamentId)
                 .ToDictionaryAsync(r => r.Id);
             foreach (var match in matches)
             {
-                match.Tournament = tournament!;
+                match.Tournament = tournament;
                 if (roundsById.TryGetValue(match.RoundId, out var round))
                     match.Round = round;
             }
@@ -806,17 +824,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .ToListAsync();
 
             return new MatchResultLogListResponseDTO { IsSuccess = true, Message = "History loaded.", Logs = logs };
-        }
-
-        private async Task<bool> IsBracketPublishedAsync(int tournamentId)
-        {
-            var publishedAt = await _context.Tournaments
-                .AsNoTracking()
-                .Where(t => t.Id == tournamentId)
-                .Select(t => t.BracketPublishedAt)
-                .FirstOrDefaultAsync();
-
-            return publishedAt is not null;
         }
 
         // Reverting a result used to leave the downstream match's veto and map rows behind, so the

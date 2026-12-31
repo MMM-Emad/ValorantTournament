@@ -1,6 +1,5 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using ValorantTournament.Infrastructure.Services;
 using System.Text.RegularExpressions;
@@ -27,21 +26,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private readonly AppDbContext _context;
         private readonly ISaveFileService _files;
         private readonly ILogger<TournamentService> _logger;
-        private readonly IMemoryCache? _cache;
 
         public TournamentService(AppDbContext context, ISaveFileService files,
-            ILogger<TournamentService> logger, IMemoryCache? cache = null)
+            ILogger<TournamentService> logger)
         {
             _context = context;
             _files = files;
             _logger = logger;
-            _cache = cache;
         }
 
         public Task<TournamentListResponseDTO> GetAllAsync(string? status) =>
-            PublicReadCache.GetOrCreateAsync(_cache,
+            PublicReadCache.GetOrCreateAsync(
                 $"tournaments:{(status ?? string.Empty).Trim().ToLowerInvariant()}",
-                () => GetAllCoreAsync(status));
+                () => GetAllCoreAsync(status),
+                result => result.IsSuccess);
 
         private async Task<TournamentListResponseDTO> GetAllCoreAsync(string? status)
         {
@@ -76,8 +74,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         }
 
         public Task<TournamentResponseDTO> GetByIdAsync(int id) =>
-            PublicReadCache.GetOrCreateAsync(_cache, $"tournament:id:{id}",
-                () => GetByIdCoreAsync(id));
+            PublicReadCache.GetOrCreateAsync($"tournament:id:{id}",
+                () => GetByIdCoreAsync(id),
+                result => result.IsSuccess);
 
         private async Task<TournamentResponseDTO> GetByIdCoreAsync(int id)
         {
@@ -99,9 +98,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         }
 
         public Task<TournamentResponseDTO> GetBySlugAsync(string slug) =>
-            PublicReadCache.GetOrCreateAsync(_cache,
+            PublicReadCache.GetOrCreateAsync(
                 $"tournament:slug:{(slug ?? string.Empty).Trim().ToLowerInvariant()}",
-                () => GetBySlugCoreAsync(slug));
+                () => GetBySlugCoreAsync(slug),
+                result => result.IsSuccess);
 
         private async Task<TournamentResponseDTO> GetBySlugCoreAsync(string? slug)
         {
@@ -617,8 +617,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             _context.Tournaments.Remove(tournament);
             await _context.SaveChangesAsync();
 
+            // The commit evicts the public cache (the saves above
+            // touched matches/rounds/tournament); no explicit bump.
             await transaction.CommitAsync();
-            PublicReadCache.Bump();
             // Its admin rows cascaded away with it; a cached true must
             // not keep answering for a tournament that no longer exists.
             TournamentAdminCache.Bump();

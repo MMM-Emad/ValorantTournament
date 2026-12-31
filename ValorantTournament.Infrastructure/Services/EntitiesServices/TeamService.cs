@@ -1,6 +1,5 @@
 ﻿using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Memory;
 using ValorantTournament.Infrastructure.Services;
 using ValorantTournament.Application.DTOs.TeamDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
@@ -24,27 +23,124 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         private readonly AppDbContext _context;
         private readonly ITournamentAdminService _tournamentAdmins;
-        private readonly IMemoryCache? _cache;
 
-        public TeamService(AppDbContext context, ITournamentAdminService tournamentAdmins,
-            IMemoryCache? cache = null)
+        public TeamService(AppDbContext context, ITournamentAdminService tournamentAdmins)
         {
             _context = context;
             _tournamentAdmins = tournamentAdmins;
-            _cache = cache;
         }
 
-        public Task<TeamListResponseDTO> GetByTournamentAsync(int tournamentId, string? viewerUserId = null) =>
-            // Only the anonymous payload is cached: a signed-in viewer
-            // can see join codes (captain) and contact ids (members and
-            // tournament admins), which must never be shared. The crowd
-            // on match day is anonymous, and that is the expensive read.
-            viewerUserId is null
-                ? PublicReadCache.GetOrCreateAsync(_cache, $"teams:{tournamentId}",
-                    () => GetByTournamentCoreAsync(tournamentId, null))
-                : GetByTournamentCoreAsync(tournamentId, viewerUserId);
+        public async Task<TeamListResponseDTO> GetByTournamentAsync(int tournamentId, string? viewerUserId = null)
+        {
+            // Only the anonymous payload is cached and shared: a signed-in
+            // viewer can see their own join code (captain) and contact ids
+            // (their team, or every team for a tournament admin), which
+            // must never ride the shared copy. Signed-in reads used to
+            // bypass the cache and re-run the whole list query — at 300
+            // teams that is the expensive read, paid by every player
+            // refreshing the tournament page. Now they copy the cached
+            // anonymous payload and patch in only their own fields,
+            // loaded fresh, so the privacy shape is exactly what the
+            // uncached read produced.
+            var anonymous = await PublicReadCache.GetOrCreateAsync(
+                $"teams:{tournamentId}",
+                () => GetByTournamentCoreAsync(tournamentId),
+                result => result.IsSuccess);
+            if (viewerUserId is null || !anonymous.IsSuccess)
+                return anonymous;
 
-        private async Task<TeamListResponseDTO> GetByTournamentCoreAsync(int tournamentId, string? viewerUserId)
+            var viewerRunsTournament = await _tournamentAdmins
+                .CanManageAsync(tournamentId, viewerUserId);
+            var myTeamIds = await _context.TeamMembers
+                .AsNoTracking()
+                .Where(m => m.TournamentId == tournamentId && m.UserId == viewerUserId)
+                .Select(m => m.TeamId)
+                .ToListAsync();
+
+            // The join code only ever reaches the captain, and both the
+            // captaincy and the code are read fresh rather than from the
+            // cached copy (which never holds a code): a regenerated code
+            // shows immediately, and a captain who just handed the team
+            // over does not keep reading it off a stale cached DTO.
+            var captainTeam = anonymous.Teams
+                .FirstOrDefault(t => t.CaptainUserId == viewerUserId);
+            var joinCode = captainTeam is null
+                ? null
+                : await _context.Teams
+                    .AsNoTracking()
+                    .Where(t => t.Id == captainTeam.Id
+                        && t.CaptainUserId == viewerUserId)
+                    .Select(t => t.JoinCode)
+                    .FirstOrDefaultAsync();
+
+            // Contact ids: every player for a tournament admin, only the
+            // viewer's own team for a member, nobody else. Loaded by
+            // joining the tournament's seats, not by sending every
+            // member id back as an IN list (2,100 ids at 300 teams is
+            // the SQL Server parameter ceiling).
+            var contactTeamIds = viewerRunsTournament
+                ? anonymous.Teams.Select(t => t.Id).ToHashSet()
+                : myTeamIds.ToHashSet();
+            var contacts = contactTeamIds.Count == 0
+                ? new Dictionary<string, (string RiotId, string DiscordId)>()
+                : (await _context.TeamMembers
+                    .AsNoTracking()
+                    .Where(m => m.TournamentId == tournamentId
+                        && (viewerRunsTournament || myTeamIds.Contains(m.TeamId)))
+                    .Join(_context.Users.AsNoTracking(),
+                        m => m.UserId, u => u.Id,
+                        (m, u) => new { u.Id, u.RiotId, u.DiscordId })
+                    .Distinct()
+                    .ToListAsync())
+                    .ToDictionary(u => u.Id, u => (u.RiotId, u.DiscordId));
+
+            // Copy, never mutate: the anonymous DTO is the shared cached
+            // object, and stamping a join code or contact ids onto it
+            // would hand them to every later visitor.
+            return new TeamListResponseDTO
+            {
+                IsSuccess = anonymous.IsSuccess,
+                Message = anonymous.Message,
+                Teams = anonymous.Teams.Select(team => new TeamDTO
+                {
+                    Id = team.Id,
+                    TournamentId = team.TournamentId,
+                    TournamentName = team.TournamentName,
+                    TournamentSlug = team.TournamentSlug,
+                    TournamentStatus = team.TournamentStatus,
+                    RegistrationOpen = team.RegistrationOpen,
+                    Name = team.Name,
+                    CaptainUserId = team.CaptainUserId,
+                    JoinCode = captainTeam is not null && team.Id == captainTeam.Id
+                        ? joinCode
+                        : null,
+                    Status = team.Status,
+                    MemberCount = team.MemberCount,
+                    MinMembers = team.MinMembers,
+                    MaxMembers = team.MaxMembers,
+                    PendingInvites = team.PendingInvites,
+                    InviteSlotsLeft = team.InviteSlotsLeft,
+                    CreatedAt = team.CreatedAt,
+                    Members = team.Members.Select(member =>
+                    {
+                        contacts.TryGetValue(member.UserId, out var contact);
+                        var show = contactTeamIds.Contains(team.Id)
+                            && contact.RiotId is not null;
+                        return new TeamMemberDTO
+                        {
+                            UserId = member.UserId,
+                            UserName = member.UserName,
+                            RiotId = show ? contact.RiotId! : string.Empty,
+                            DiscordId = show ? contact.DiscordId ?? string.Empty : string.Empty,
+                            Role = member.Role,
+                            JoinedAt = member.JoinedAt,
+                        };
+                    }).ToList(),
+                }).ToList(),
+            };
+        }
+
+        private async Task<TeamListResponseDTO> GetByTournamentCoreAsync(int tournamentId)
         {
             // Name/slug/status/dates once, not the whole tournament row
             // (Rules text included) joined onto every team.
@@ -65,10 +161,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (tournament is null)
                 return new TeamListResponseDTO { Message = "Tournament not found!" };
-
-            // The admins of this tournament are the one non-member audience that needs the contact
-            // ids, so the answer is worked out once for the whole list.
-            var viewerRunsTournament = await _tournamentAdmins.CanManageAsync(tournamentId, viewerUserId);
 
             var teams = await _context.Teams
                 .AsNoTracking()
@@ -95,8 +187,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return new TeamListResponseDTO
             {
                 IsSuccess = true,
-                Teams = teams.Select(t => ToDTO(t, users, viewerUserId, viewerRunsTournament,
-                    pendingCounts.GetValueOrDefault(t.Id))).ToList()
+                // Anonymous shape: no viewer, so no join code and no
+                // contact ids anywhere in the shared cached payload.
+                Teams = teams.Select(t => ToDTO(t, users,
+                    pendingInvites: pendingCounts.GetValueOrDefault(t.Id))).ToList()
             };
         }
 
@@ -1036,8 +1130,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 await SyncTournamentStatusAsync(team.TournamentId);
             }
 
+            // The commit evicts the public cache (the saves above
+            // touched team/invites/matches); no explicit bump.
             await transaction.CommitAsync();
-            PublicReadCache.Bump();
 
             // Every match the team stood in, plus their downstream
             // closures: its open matches just became forfeits, the

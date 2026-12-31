@@ -1,5 +1,4 @@
 ﻿using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Memory;
 using ValorantTournament.Infrastructure.Services;
 using ValorantTournament.Application.DTOs.BracketDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
@@ -12,22 +11,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
     public class BracketService : IBracketService
     {
         private readonly AppDbContext _context;
-        private readonly IMemoryCache? _cache;
 
-        public BracketService(AppDbContext context, IMemoryCache? cache = null)
+        public BracketService(AppDbContext context)
         {
             _context = context;
-            _cache = cache;
         }
 
         public Task<BracketResponseDTO> GetAsync(int tournamentId, bool isAdmin) =>
             // Two variants only: the draft bracket an admin sees and the
-            // published one everyone else sees. Any write to bracket
-            // data bumps the cache version, so a live refetch after a
+            // published one everyone else sees. Any committed write to
+            // bracket data evicts the cache, so a live refetch after a
             // result lands never reads a stale bracket.
-            PublicReadCache.GetOrCreateAsync(_cache,
+            PublicReadCache.GetOrCreateAsync(
                 $"bracket:{tournamentId}:{(isAdmin ? "admin" : "public")}",
-                () => GetCoreAsync(tournamentId, isAdmin));
+                () => GetCoreAsync(tournamentId, isAdmin),
+                result => result.IsSuccess);
 
         private async Task<BracketResponseDTO> GetCoreAsync(int tournamentId, bool isAdmin)
         {
@@ -275,6 +273,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 await _context.Rounds
                     .Where(r => r.TournamentId == tournamentId)
                     .ExecuteDeleteAsync();
+                // Set-based deletes bypass SaveChanges, so the context
+                // cannot see them: mark the public data dirty by hand.
+                // Still inside the transaction, so the eviction waits
+                // for the commit like every other write here.
+                _context.MarkPublicDataDirty();
             }
 
             DateTime? CarriedRound(bool lower, int number) =>
@@ -539,8 +542,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             tournament.BracketGeneratedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
 
+            // The commit evicts the public cache (the saves above
+            // touched rounds/matches/tournament); no explicit bump.
             await transaction.CommitAsync();
-            PublicReadCache.Bump();
 
             var allRounds = await _context.Rounds
                 .AsNoTracking()
@@ -663,11 +667,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             }
 
             await transaction.CommitAsync();
-            PublicReadCache.Bump();
 
             var published = await GetAsync(tournamentId, isAdmin: true);
-            published.Message = "Bracket published.";
-            return published;
+            // Fresh wrapper, not the cached response object itself:
+            // GetAsync hands out a shared cached DTO, and stamping the
+            // publish message onto it would show "Bracket published."
+            // on every later bracket read until the entry expired.
+            return new BracketResponseDTO
+            {
+                IsSuccess = published.IsSuccess,
+                Message = "Bracket published.",
+                Bracket = published.Bracket,
+            };
         }
 
         public async Task<BracketResponseDTO> SetRoundTimeAsync(int roundId, SetRoundTimeDTO setRoundTimeDTO)
@@ -703,8 +714,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         }
 
         public Task<StandingsResponseDTO> GetStandingsAsync(int tournamentId) =>
-            PublicReadCache.GetOrCreateAsync(_cache, $"standings:{tournamentId}",
-                () => GetStandingsCoreAsync(tournamentId));
+            PublicReadCache.GetOrCreateAsync($"standings:{tournamentId}",
+                () => GetStandingsCoreAsync(tournamentId),
+                result => result.IsSuccess);
 
         private async Task<StandingsResponseDTO> GetStandingsCoreAsync(int tournamentId)
         {

@@ -96,13 +96,13 @@ namespace ValorantTournament.Infrastructure.Services
         {
             if (_ownedTransaction is null || _committed)
                 return;
+            // No cache bump here: AppDbContext's transaction interceptor
+            // evicts the public-read cache at this commit, but only if a
+            // save inside actually touched public data. A scope that
+            // committed nothing (a refused registration, a veto start)
+            // must not flush the cache the crowd is reading from.
             await _ownedTransaction.CommitAsync();
             _committed = true;
-            // Saves inside the transaction already bumped the public
-            // cache version, but a reader in between could have cached
-            // pre-commit state under that version. Bump again now that
-            // the writes are visible.
-            PublicReadCache.Bump();
         }
 
         public async ValueTask DisposeAsync()
