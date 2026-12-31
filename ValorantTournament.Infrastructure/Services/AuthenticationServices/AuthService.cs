@@ -12,6 +12,7 @@ using ValorantTournament.Application.DTOs.AuthDTOs.ChangePasswordDTOs;
 using ValorantTournament.Application.DTOs.AuthDTOs.LoginDTOs;
 using ValorantTournament.Application.DTOs.AuthDTOs.RegisterDTOs;
 using ValorantTournament.Application.Exceptions;
+using ValorantTournament.Application.Interfaces;
 using ValorantTournament.Application.Interfaces.AuthenticationInterfaces;
 using ValorantTournament.Application.Interfaces.EmailVerficaionInterfaces;
 using ValorantTournament.Domain.Entites;
@@ -30,6 +31,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         private readonly IOTPService _OTPService;
         private readonly IEmailQueue _emailQueue;
         private readonly ILogger<AuthService> _logger;
+        private readonly IMatchChatConnectionRevoker? _chatRevoker;
 
         // A real Identity v3 hash (PBKDF2-HMAC-SHA512, 100k iterations, the
         // hasher's defaults) of a throwaway password. Login verifies against
@@ -186,7 +188,8 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     $"Could not {action}: " + string.Join(", ", result.Errors.Select(e => e.Description)));
         }
 
-        public AuthService(UserManager<AppUser> userManager, RoleManager<IdentityRole> roleManager, AppDbContext context, IOptions<JWT> jwt, IOTPService oTPService, IEmailQueue emailQueue, ILogger<AuthService> logger)
+        public AuthService(UserManager<AppUser> userManager, RoleManager<IdentityRole> roleManager, AppDbContext context, IOptions<JWT> jwt, IOTPService oTPService, IEmailQueue emailQueue, ILogger<AuthService> logger,
+            IMatchChatConnectionRevoker? chatRevoker = null)
         {
             _roleManager = roleManager;
             _userManager = userManager;
@@ -195,6 +198,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             _OTPService = oTPService;
             _emailQueue = emailQueue;
             _logger = logger;
+            _chatRevoker = chatRevoker;
         }
 
         public async Task<RegisterResponseDTO> RegisterAsync(RegisterDTO registerDTO)
@@ -786,6 +790,12 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // token; invalidate the cached stamp so access tokens minted
             // before it fail REST validation immediately too.
             SecurityStampCache.InvalidateUser(user.Id);
+
+            // And out of every live match room now: a reset is what
+            // closes a compromise, and a stolen session sitting in a
+            // chat must not keep receiving until the next hub sweep.
+            if (_chatRevoker is not null)
+                await _chatRevoker.RevokeUserAsync(user.Id);
 
             return response;
             }

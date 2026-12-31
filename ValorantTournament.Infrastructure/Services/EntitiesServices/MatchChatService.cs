@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using ValorantTournament.Application.DTOs.ChatDTOs;
@@ -40,16 +41,34 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private const int PageSize = 200;
         private static readonly string[] AllowedExtensions = { ".png", ".jpg", ".jpeg", ".webp" };
 
+        // Retention cleanup bounds: one batch is one bulk Cloudinary
+        // call (its admin API caps at 100 ids), and a run stops after
+        // a few batches so a backlog drains over runs instead of
+        // holding one background pass open.
+        private const int ImagePurgeBatch = 100;
+        private const int ImagePurgeRounds = 5;
+
         private readonly AppDbContext _context;
         private readonly ISaveFileService _files;
         private readonly ILogger<MatchChatService> _logger;
+        private readonly TimeSpan _imageRetention;
 
         public MatchChatService(AppDbContext context, ISaveFileService files,
-            ILogger<MatchChatService> logger)
+            ILogger<MatchChatService> logger,
+            IConfiguration? configuration = null)
         {
             _context = context;
             _files = files;
             _logger = logger;
+            // ChatImages:RetentionDays, default 30: screenshots are
+            // result proof while a tournament is live and for the
+            // dispute window after it; past that they are Cloudinary
+            // quota. Clamped so a typo cannot purge a live dispute
+            // (0/negative) or disable retention by accident.
+            _imageRetention = TimeSpan.FromDays(
+                int.TryParse(configuration?["ChatImages:RetentionDays"], out var days)
+                    ? Math.Clamp(days, 1, 3650)
+                    : 30);
         }
 
         public async Task<bool> CanAccessAsync(int matchId, string userId, bool isAdmin, int? teamId = null) =>
@@ -550,6 +569,121 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     return true;
             }
             return false;
+        }
+
+        // Screenshots of finished tournaments past the retention
+        // window (ChatImages:RetentionDays, default 30), deleted from
+        // Cloudinary in bounded batches by
+        // ChatImageCleanupBackgroundService. There is no FinishedAt
+        // column, so "finished more than the retention ago" is read
+        // off the activity that finishing consists of: the tournament
+        // is Finished, the message itself is older than the cutoff,
+        // and no match was confirmed and no result logged in that
+        // tournament since the cutoff. A long tournament that ended
+        // yesterday keeps its month-old screenshots for the dispute
+        // window; a screenshot posted into an old finished room
+        // keeps its own retention.
+        //
+        // Only rows carrying a public id are touched: legacy rows
+        // (sent before the column existed) cannot be deleted by id,
+        // and nulling their URL would destroy still-viewable proof
+        // while reclaiming nothing — they stay, as OPS.md notes.
+        //
+        // Assets first, rows second — the reverse of room teardown.
+        // There the row is going away regardless, so a failed asset
+        // delete is a logged orphan; here the row is the only record
+        // of the public id, so clearing it before the asset delete
+        // succeeds would orphan the asset beyond recovery. Only
+        // messages whose asset actually deleted are cleared, so a
+        // failed batch retries whole next run (a re-delete answers
+        // not_found, which counts as gone). The cost is a screenshot
+        // that 404s if the save below fails after its asset went;
+        // the next run clears the row.
+        //
+        // A message with text keeps the text (image fields nulled,
+        // type back to Text); an image-only message is deleted
+        // outright rather than left as an empty bubble — nothing
+        // references message rows, and id-cursor paging tolerates
+        // the gap. Result-log ScreenshotUrl pointers at deleted
+        // assets are nulled in the same save instead of left to 404.
+        public async Task PurgeExpiredChatImagesAsync(
+            CancellationToken cancellationToken = default)
+        {
+            for (var round = 0; round < ImagePurgeRounds; round++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var cutoff = DateTime.UtcNow - _imageRetention;
+
+                var batch = await _context.MatchMessages
+                    .Where(m => m.ImagePublicId != null
+                        && m.SentAt < cutoff
+                        && m.MatchRoom.Match.Tournament.Status == TournamentStatus.Finished
+                        && !m.MatchRoom.Match.Tournament.Matches
+                            .Any(x => x.ConfirmedAt >= cutoff)
+                        && !_context.MatchResultLogs.Any(l =>
+                            l.Match.TournamentId == m.MatchRoom.Match.TournamentId
+                            && l.CreatedAt >= cutoff))
+                    .OrderBy(m => m.SentAt)
+                    .ThenBy(m => m.Id)
+                    .Take(ImagePurgeBatch)
+                    .ToListAsync(cancellationToken);
+                if (batch.Count == 0)
+                    return;
+
+                var failed = (await _files.DeleteFilesAsync(
+                        batch.Select(m => m.ImagePublicId!).ToList(),
+                        "image", cancellationToken))
+                    .ToHashSet();
+                var cleared = batch
+                    .Where(m => !failed.Contains(m.ImagePublicId!))
+                    .ToList();
+                if (cleared.Count == 0)
+                {
+                    // Every delete failed (provider down): stop
+                    // instead of re-asking for the same batch all
+                    // run; the next run retries it.
+                    _logger.LogWarning(
+                        "Chat image cleanup deleted nothing from a batch of {Count}; retrying next run.",
+                        batch.Count);
+                    return;
+                }
+
+                var deletedUrls = cleared
+                    .Select(m => m.ImageUrl)
+                    .OfType<string>()
+                    .Distinct()
+                    .ToList();
+                foreach (var message in cleared)
+                {
+                    if (string.IsNullOrWhiteSpace(message.Body))
+                    {
+                        _context.MatchMessages.Remove(message);
+                    }
+                    else
+                    {
+                        message.ImageUrl = null;
+                        message.ImagePublicId = null;
+                        message.Type = MessageType.Text;
+                    }
+                }
+                if (deletedUrls.Count > 0)
+                {
+                    var logs = await _context.MatchResultLogs
+                        .Where(l => l.ScreenshotUrl != null
+                            && deletedUrls.Contains(l.ScreenshotUrl))
+                        .ToListAsync(cancellationToken);
+                    foreach (var log in logs)
+                        log.ScreenshotUrl = null;
+                }
+                await _context.SaveChangesAsync(cancellationToken);
+
+                _logger.LogInformation(
+                    "Chat image cleanup cleared {Cleared} expired screenshots ({Failed} deletes failed and will retry).",
+                    cleared.Count, failed.Count);
+
+                if (batch.Count < ImagePurgeBatch)
+                    return;
+            }
         }
     }
 }

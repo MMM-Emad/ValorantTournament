@@ -18,8 +18,6 @@ namespace ValorantTournament.API.Hubs
         private readonly IMatchChatService _chat;
         private readonly ITournamentAdminService _tournamentAdmins;
         private readonly IServiceScopeFactory _scopes;
-        private readonly IHubContext<MatchChatHub> _hubContext;
-        private readonly ILogger<MatchChatHub> _logger;
 
         // Joining is not a lifetime pass. A connection that stays open while its
         // owner loses the room — tournament admin removed, a revert taking their
@@ -39,10 +37,13 @@ namespace ValorantTournament.API.Hubs
         // (the same one REST validation uses, invalidated on rotation),
         // and the access facts for every watched match are loaded in four
         // batched projection queries, however many connections there are.
-        // Revocation latency is unchanged: one sweep interval.
+        // The sweep is hosted (MatchChatRevocationSweepService) and is
+        // now the backstop: the known access-loss moments evict
+        // immediately through IMatchChatConnectionRevoker, and the
+        // sweep catches everything else (a revert moving a team out,
+        // token expiry) within one interval.
         private static readonly ConcurrentDictionary<string, ConnectionState> Connections = new();
-        private static readonly TimeSpan RecheckInterval = TimeSpan.FromSeconds(30);
-        private static int _sweepStarted;
+        internal static readonly TimeSpan RecheckInterval = TimeSpan.FromSeconds(30);
 
         private readonly record struct ChannelKey(int MatchId, int? TeamId);
 
@@ -62,15 +63,11 @@ namespace ValorantTournament.API.Hubs
         public MatchChatHub(
             IMatchChatService chat,
             ITournamentAdminService tournamentAdmins,
-            IServiceScopeFactory scopes,
-            IHubContext<MatchChatHub> hubContext,
-            ILogger<MatchChatHub> logger)
+            IServiceScopeFactory scopes)
         {
             _chat = chat;
             _tournamentAdmins = tournamentAdmins;
             _scopes = scopes;
-            _hubContext = hubContext;
-            _logger = logger;
         }
 
         // The shared room (and veto updates) ride the match group; each
@@ -154,7 +151,6 @@ namespace ValorantTournament.API.Hubs
                 return false;
             }
 
-            StartSweepLoopIfNeeded();
             return true;
         }
 
@@ -217,51 +213,100 @@ namespace ValorantTournament.API.Hubs
             }
         }
 
-        private void StartSweepLoopIfNeeded()
+        // Immediate eviction, called through
+        // IMatchChatConnectionRevoker the moment access is lost
+        // (captaincy handed over, tournament admin removed, password
+        // changed/reset, email change confirmed) instead of waiting
+        // for the next sweep. Best-effort per connection: a failed
+        // group removal is logged and left for the sweep, which
+        // recomputes the same verdict within one interval — the
+        // committed change that triggered this must not fail on it.
+        internal static async Task RevokeUserAsync(
+            IHubContext<MatchChatHub> hubContext, ILogger logger, string userId)
         {
-            if (Interlocked.Exchange(ref _sweepStarted, 1) == 1)
-                return;
-
-            // Captured once: scope factory, hub context and logger are
-            // effectively singletons, and the loop outlives any one hub
-            // instance. No token passed to Task.Run, so the delegate
-            // always runs; the loop itself never ends — with no
-            // connections a sweep is a dictionary count check.
-            var scopes = _scopes;
-            var hubContext = _hubContext;
-            var logger = _logger;
-            _ = Task.Run(async () =>
+            foreach (var (connectionId, state) in Connections)
             {
-                while (true)
+                if (state.UserId != userId)
+                    continue;
+                try
                 {
-                    // Jitter so the sweep does not land on the same
-                    // second as every other periodic job in the process.
-                    var delay = RecheckInterval + TimeSpan.FromSeconds(Random.Shared.Next(-5, 6));
-                    await Task.Delay(delay);
-                    try
+                    foreach (var channel in state.Channels.Keys.ToArray())
+                        await hubContext.Groups.RemoveFromGroupAsync(
+                            connectionId, GroupName(channel.MatchId, channel.TeamId));
+                    state.Caller.Abort();
+                    Connections.TryRemove(connectionId, out _);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex,
+                        "Immediately revoking match chat connection {ConnectionId} (user {UserId}) failed; the sweep will retry.",
+                        connectionId, userId);
+                }
+            }
+        }
+
+        internal static Task RevokeMatchAsync(
+            IHubContext<MatchChatHub> hubContext, ILogger logger,
+            int matchId, string userId) =>
+            RevokeUserFromMatchesAsync(hubContext, logger, userId, new[] { matchId });
+
+        internal static async Task RevokeUserFromMatchesAsync(
+            IHubContext<MatchChatHub> hubContext, ILogger logger,
+            string userId, IReadOnlyCollection<int> matchIds)
+        {
+            if (matchIds.Count == 0)
+                return;
+            var matches = matchIds.ToHashSet();
+            foreach (var (connectionId, state) in Connections)
+            {
+                if (state.UserId != userId)
+                    continue;
+                var lost = state.Channels.Keys
+                    .Where(c => matches.Contains(c.MatchId))
+                    .ToArray();
+                if (lost.Length == 0)
+                    continue;
+                try
+                {
+                    foreach (var channel in lost)
                     {
-                        await SweepAsync(scopes, hubContext, logger);
+                        await hubContext.Groups.RemoveFromGroupAsync(
+                            connectionId, GroupName(channel.MatchId, channel.TeamId));
+                        UnregisterChannel(connectionId, channel.MatchId, channel.TeamId);
                     }
-                    catch (Exception ex)
+                    // Left with no rooms: abort, like the sweep does
+                    // when the shared room is lost, so the client
+                    // reconnects and rejoins only what it still may
+                    // instead of sitting joined to nothing. Rooms
+                    // outside the revoked set keep the connection.
+                    if (state.Channels.IsEmpty)
                     {
-                        // A transient failure (DB hiccup) must not kill
-                        // the loop and leave every connection receiving
-                        // forever with no revocation check. Nothing was
-                        // evicted on a failed sweep; retry next tick.
-                        logger.LogWarning(ex, "Match chat revocation sweep failed; retrying next interval.");
+                        state.Caller.Abort();
+                        Connections.TryRemove(connectionId, out _);
                     }
                 }
-            });
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex,
+                        "Immediately revoking match chat connection {ConnectionId} (user {UserId}) failed; the sweep will retry.",
+                        connectionId, userId);
+                }
+            }
         }
 
         private sealed record MatchFacts(
             int TournamentId, int? TeamAId, int? TeamBId, MatchStatus Status,
             DateTime? ScheduledAt, DateTime? RoundScheduledAt, DateTime? BracketPublishedAt);
 
-        private static async Task SweepAsync(
+        // Run by MatchChatRevocationSweepService (a hosted
+        // BackgroundService) on RecheckInterval, so shutdown cancels
+        // the wait and an in-flight sweep instead of an unowned
+        // Task.Run loop outliving the host.
+        internal static async Task SweepAsync(
             IServiceScopeFactory scopes,
             IHubContext<MatchChatHub> hubContext,
-            ILogger logger)
+            ILogger logger,
+            CancellationToken cancellationToken = default)
         {
             // One snapshot of connections AND their channels, taken
             // before any query runs. Reading Channels again at verdict
@@ -303,7 +348,7 @@ namespace ValorantTournament.API.Hubs
                     .AsNoTracking()
                     .Where(u => userIds.Contains(u.Id))
                     .Select(u => new { u.Id, u.SecurityStamp })
-                    .ToListAsync())
+                    .ToListAsync(cancellationToken))
                     .ToDictionary(u => u.Id, u => u.SecurityStamp ?? string.Empty));
             foreach (var (connectionId, state, _) in snapshot)
             {
@@ -338,7 +383,7 @@ namespace ValorantTournament.API.Hubs
                     })
                     .ToDictionaryAsync(m => m.Id, m => new MatchFacts(
                         m.TournamentId, m.TeamAId, m.TeamBId, m.Status,
-                        m.ScheduledAt, m.RoundScheduledAt, m.BracketPublishedAt));
+                        m.ScheduledAt, m.RoundScheduledAt, m.BracketPublishedAt), cancellationToken);
 
             var teamIds = matches.Values
                 .SelectMany(m => new[] { m.TeamAId, m.TeamBId })
@@ -351,7 +396,7 @@ namespace ValorantTournament.API.Hubs
                     .AsNoTracking()
                     .Where(t => teamIds.Contains(t.Id))
                     .Select(t => new { t.Id, t.CaptainUserId })
-                    .ToDictionaryAsync(t => t.Id, t => t.CaptainUserId);
+                    .ToDictionaryAsync(t => t.Id, t => t.CaptainUserId, cancellationToken);
 
             var userIds = live.Select(c => c.Value.UserId).Distinct().ToList();
             var mainAdmins = userIds.Count == 0
@@ -360,7 +405,7 @@ namespace ValorantTournament.API.Hubs
                     .Join(db.Roles, ur => ur.RoleId, r => r.Id, (ur, r) => new { ur.UserId, r.Name })
                     .Where(x => userIds.Contains(x.UserId) && x.Name == "Admin")
                     .Select(x => x.UserId)
-                    .ToListAsync()).ToHashSet();
+                    .ToListAsync(cancellationToken)).ToHashSet();
 
             var tournamentIds = matches.Values.Select(m => m.TournamentId).Distinct().ToList();
             var scopedAdmins = tournamentIds.Count == 0 || userIds.Count == 0
@@ -369,7 +414,7 @@ namespace ValorantTournament.API.Hubs
                     .AsNoTracking()
                     .Where(a => tournamentIds.Contains(a.TournamentId) && userIds.Contains(a.UserId))
                     .Select(a => new { a.TournamentId, a.UserId })
-                    .ToListAsync())
+                    .ToListAsync(cancellationToken))
                     .Select(a => (a.TournamentId, a.UserId))
                     .ToHashSet();
 

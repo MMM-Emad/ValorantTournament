@@ -30,6 +30,28 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return IsLocked(match, utcNow) ? LockedMessage(match) : null;
         }
 
+        // The same answer from projected facts, for callers that load
+        // the match without Include(Round)/Include(Tournament) — the
+        // veto paths, where the includes dragged the whole tournament
+        // row (Rules text included) in to read two fields.
+        public static string? BlockedReason(
+            MatchStatus status, DateTime? opensAt,
+            DateTime? bracketPublishedAt, DateTime utcNow)
+        {
+            if (bracketPublishedAt is null)
+                return "The bracket has not been published yet.";
+
+            var locked = status is not (MatchStatus.Done or MatchStatus.Forfeit or MatchStatus.Bye)
+                && (opensAt is null
+                    || DateTime.SpecifyKind(opensAt.Value, DateTimeKind.Utc) > utcNow);
+            if (!locked)
+                return null;
+
+            return opensAt is null
+                ? "This match has no time yet. The admin has to schedule the round first."
+                : $"This match opens at {DateTime.SpecifyKind(opensAt.Value, DateTimeKind.Utc):yyyy-MM-dd HH:mm} UTC.";
+        }
+
         public static bool IsLocked(Match match, DateTime utcNow) =>
             match.Status is not (MatchStatus.Done or MatchStatus.Forfeit or MatchStatus.Bye)
             && !IsOpen(match, utcNow);

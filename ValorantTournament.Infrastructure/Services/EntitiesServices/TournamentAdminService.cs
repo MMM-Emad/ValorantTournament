@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using ValorantTournament.Application.DTOs.PlayerDTOs;
 using ValorantTournament.Application.DTOs.TournamentDTOs;
+using ValorantTournament.Application.Interfaces;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Domain.Enums;
@@ -17,6 +18,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private readonly AppDbContext _context;
         private readonly UserManager<AppUser> _userManager;
         private readonly IMemoryCache? _cache;
+        private readonly IMatchChatConnectionRevoker? _chatRevoker;
 
         // Scoped per request: the authorization filter and the controller
         // both ask these questions in one request (Veto Reset and Team
@@ -34,11 +36,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private readonly Dictionary<(TournamentScope, int), int?> _resolveCache = new();
 
         public TournamentAdminService(AppDbContext context, UserManager<AppUser> userManager,
-            IMemoryCache? cache = null)
+            IMemoryCache? cache = null,
+            IMatchChatConnectionRevoker? chatRevoker = null)
         {
             _context = context;
             _userManager = userManager;
             _cache = cache;
+            _chatRevoker = chatRevoker;
         }
 
         public async Task<bool> IsMainAdminAsync(string? userId)
@@ -550,6 +554,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // instead of riding a cached true.
             TournamentAdminCache.Bump();
             _tournamentAdminCache[(tournamentId, userId)] = false;
+
+            // Out of this tournament's match rooms now, not at the
+            // next hub sweep. A main admin keeps every room through
+            // the role, so removing their scoped row evicts nothing.
+            // Best-effort; the sweep backstops a failed eviction.
+            if (_chatRevoker is not null && !await IsMainAdminAsync(userId))
+            {
+                var matchIds = await _context.Matches.AsNoTracking()
+                    .Where(m => m.TournamentId == tournamentId)
+                    .Select(m => m.Id)
+                    .ToListAsync();
+                await _chatRevoker.RevokeUserFromMatchesAsync(userId, matchIds);
+            }
 
             return new TournamentAdminResponseDTO { IsSuccess = true, Message = "Tournament admin removed." };
         }

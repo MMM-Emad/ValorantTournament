@@ -25,7 +25,14 @@ namespace ValorantTournament.API.Controllers
         [RequestSizeLimit(16_384)]
         public async Task<IActionResult> Create([FromBody] CreateFeedbackDTO createFeedbackDTO)
         {
-            var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+            // MapToIPv4 like the rate limiter's ClientIp and login:
+            // behind a dual-stack socket the same sender arrives as
+            // ::ffff:1.2.3.4 here and 1.2.3.4 there, and the feedback
+            // per-IP window must not split into two buckets.
+            var ip = HttpContext.Connection.RemoteIpAddress;
+            if (ip is not null && ip.IsIPv4MappedToIPv6)
+                ip = ip.MapToIPv4();
+            var ipAddress = ip?.ToString();
             var result = await _feedbackService.CreateAsync(createFeedbackDTO, ipAddress, CurrentUserId);
 
             if (result.RateLimited)

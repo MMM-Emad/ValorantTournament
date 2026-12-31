@@ -195,6 +195,7 @@ variables, `:` becomes `__` (e.g. `JWT__Key`, `Cors__AllowedOrigins__0`).
 | `CloudinarySettings:ApiKey` | Cloudinary API key |
 | `CloudinarySettings:ApiSecret` | Cloudinary API secret |
 | `SupportTickets:MaxOpenGuestTickets` | Optional guest-ticket cap, default 50. Raise to 150-200 for a large tournament day (with the mail plan below) |
+| `ChatImages:RetentionDays` | Optional match-chat screenshot retention, default 30 days. A background cleanup (every 6 hours, bounded batches) bulk-deletes screenshots of **finished** tournaments once the message and the tournament's last result activity are both older than this; text messages stay, image-only messages are removed, and result-log screenshot links to deleted assets are cleared. Legacy screenshots with no stored Cloudinary public id are left untouched (still viewable; see the migration note below) |
 | `SupportTickets:MaxGuestEmailsPerDay` | Optional guest-email ceiling, default 35/day, the guest share of the EmailQuotaGuard daily budget (285 total: 210 password reset / 35 email change / 35 guest, `EmailQuota:*` to raise together). Raise only with a paid plan whose daily quota covers OTP + guest mail together |
 | `AllowedHosts` | Host names the API answers for (e.g. `api.example.com`). `appsettings.json` ships `*`; set the real API host in production settings so a spoofed `Host` header is rejected |
 | `ASPNETCORE_ENVIRONMENT` | `Production` when deployed (enables HTTPS redirect, disables Swagger) |

@@ -2,7 +2,9 @@
 using Microsoft.EntityFrameworkCore;
 using ValorantTournament.Infrastructure.Services;
 using ValorantTournament.Application.DTOs.TeamDTOs;
+using ValorantTournament.Application.Interfaces;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
+using ValorantTournament.Infrastructure.Services.AuthenticationServices;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Domain.Enums;
 using ValorantTournament.Infrastructure.Persistence;
@@ -23,11 +25,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         private readonly AppDbContext _context;
         private readonly ITournamentAdminService _tournamentAdmins;
+        private readonly IMatchChatConnectionRevoker? _chatRevoker;
 
-        public TeamService(AppDbContext context, ITournamentAdminService tournamentAdmins)
+        public TeamService(AppDbContext context, ITournamentAdminService tournamentAdmins,
+            IMatchChatConnectionRevoker? chatRevoker = null)
         {
             _context = context;
             _tournamentAdmins = tournamentAdmins;
+            _chatRevoker = chatRevoker;
         }
 
         public async Task<TeamListResponseDTO> GetByTournamentAsync(int tournamentId, string? viewerUserId = null)
@@ -527,7 +532,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (!IsRegistrationOpen(team.Tournament))
                 return new InviteResponseDTO { Message = "Registration is closed for this tournament!" };
 
-            var riotId = (createInviteDTO.RiotId ?? string.Empty).Trim();
+            // Canonical form, like registration/profile store it:
+            // "Name #tag" typed with spaces around the # used to miss
+            // the stored "Name#tag" and answer "no player" for a
+            // player who exists. An invalid shape falls back to the
+            // trimmed input and misses the same way it always did.
+            var riotId = AuthService.NormalizeRiotId(createInviteDTO.RiotId)
+                ?? (createInviteDTO.RiotId ?? string.Empty).Trim();
 
             if (riotId.Length == 0)
                 return new InviteResponseDTO { Message = "Enter the player's Riot ID!" };
@@ -1233,6 +1244,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (team.Members.All(m => m.UserId != dto.NewCaptainUserId))
                 return new TeamResponseDTO { Message = "The new captain has to be on the team!" };
 
+            var oldCaptainUserId = team.CaptainUserId;
+
             // CaptainUserId is the authority every permission checks; the
             // member rows carry the same fact for display, so both move.
             foreach (var member in team.Members)
@@ -1243,6 +1256,23 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // The old captain knows the join code; rotate it with the handover.
             team.JoinCode = await GenerateJoinCodeAsync();
             await _context.SaveChangesAsync();
+
+            // The old captain loses this team's match rooms now, not
+            // at the next hub sweep: they may be sitting in one
+            // reading the lobby code. Scoped to this team's matches
+            // (their other tournaments' rooms stay), and skipped if
+            // they run this tournament as an admin, which keeps the
+            // rooms legitimately. Best-effort; the sweep backstops.
+            if (_chatRevoker is not null
+                && !await _tournamentAdmins.CanManageAsync(team.TournamentId, oldCaptainUserId))
+            {
+                var matchIds = await _context.Matches.AsNoTracking()
+                    .Where(m => m.TournamentId == team.TournamentId
+                        && (m.TeamAId == team.Id || m.TeamBId == team.Id))
+                    .Select(m => m.Id)
+                    .ToListAsync();
+                await _chatRevoker.RevokeUserFromMatchesAsync(oldCaptainUserId, matchIds);
+            }
 
             var users = await LoadUsersAsync(new List<Team> { team });
 

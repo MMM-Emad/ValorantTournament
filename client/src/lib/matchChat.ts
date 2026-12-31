@@ -77,12 +77,23 @@ function refreshForReconnect(): Promise<string | null> {
 // expiry or a server restart drops every socket at once, they all come
 // back in the same second. Jittered exponential backoff spreads the
 // herd; after the last attempt the connection closes and the page's
-// Reconnect button is the way back, as before.
+// Reconnect button is the way back, as before. The first retry gets
+// the widest relative spread (1-5s): that is the one a mass drop
+// synchronizes, and the phase offset it creates carries through the
+// later steps, which keep their previous ranges.
 const jitteredReconnect: IRetryPolicy = {
   nextRetryDelayInMilliseconds: ({ previousRetryCount }) => {
-    const steps = [1_000, 3_000, 6_000, 12_000, 24_000, 30_000]
-    if (previousRetryCount >= steps.length) return null
-    return steps[previousRetryCount] * (0.5 + Math.random())
+    const ranges: [number, number][] = [
+      [1_000, 5_000],
+      [1_500, 4_500],
+      [3_000, 9_000],
+      [6_000, 18_000],
+      [12_000, 36_000],
+      [15_000, 45_000],
+    ]
+    if (previousRetryCount >= ranges.length) return null
+    const [min, max] = ranges[previousRetryCount]
+    return min + Math.random() * (max - min)
   },
 }
 

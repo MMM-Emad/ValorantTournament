@@ -304,7 +304,18 @@ export default function Layout() {
   // with a main admin.
   const managesAny = isMainAdmin || tournamentIds.length > 0
   const staffLinks = isMainAdmin ? adminLinks : adminLinks.slice(0, 3)
-  const barPrimaryLinks = signedIn ? [...primaryLinks, invitesLink] : primaryLinks
+  // A main admin is barred from playing, so My team and Invites are
+  // dead ends for them; hide both (desktop bar and mobile menu share
+  // this list). A tournament admin only cannot play in their own
+  // tournament, so they keep both. Signed out, My team stays: the
+  // page itself explains that signing in is what shows a team.
+  // isMainAdmin comes straight from the session role, so there is no
+  // scope fetch to wait for before this settles.
+  const barPrimaryLinks = isMainAdmin
+    ? primaryLinks.filter((l) => l !== myTeamLink)
+    : signedIn
+      ? [...primaryLinks, invitesLink]
+      : primaryLinks
 
   // Any navigation closes the dropdowns and the mobile menu.
   const [lastPathname, setLastPathname] = useState(pathname)
@@ -452,7 +463,14 @@ export default function Layout() {
   const footerColumns = [
     { title: 'Play', links: publicLinks.map((l) => ({ to: l.to, label: l.label })) },
     signedIn
-      ? { title: 'Account', links: [myTeamLink, ...playerLinks].map((l) => ({ to: l.to, label: l.label })) }
+      ? {
+          title: 'Account',
+          // Same main-admin rule as the bar: no My team / Invites.
+          links: (isMainAdmin
+            ? playerLinks.filter((l) => l.to !== '/invites')
+            : [myTeamLink, ...playerLinks]
+          ).map((l) => ({ to: l.to, label: l.label })),
+        }
       : {
           title: 'Account',
           links: [

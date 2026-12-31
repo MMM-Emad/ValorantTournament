@@ -6,6 +6,7 @@ using ValorantTournament.API.Json;
 using ValorantTournament.API.Middleware;
 using ValorantTournament.API.Hubs;
 using ValorantTournament.API.RateLimiting;
+using ValorantTournament.Application.Interfaces;
 using ValorantTournament.Infrastructure.DependencyInjection;
 
 namespace ValorantTournament.API
@@ -161,6 +162,16 @@ namespace ValorantTournament.API
             });
 
             builder.Services.InfrastructureConfiguration(builder.Configuration, builder.Environment);
+
+            // Immediate match-chat eviction for the Infrastructure
+            // services that end access (captain transfer, tournament
+            // admin removal, password/email session kills): they see
+            // only the Application interface, the hub registry is
+            // here. The sweep that backstops it is hosted, not a
+            // Task.Run loop started by the first join.
+            builder.Services.AddSingleton<IMatchChatConnectionRevoker,
+                MatchChatConnectionRevoker>();
+            builder.Services.AddHostedService<MatchChatRevocationSweepService>();
 
             var app = builder.Build();
 

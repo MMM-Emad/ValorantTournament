@@ -319,6 +319,10 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
             // Hourly ticket-retention purge off the request path.
             services.AddHostedService<TicketPurgeBackgroundService>();
 
+            // Six-hourly chat-screenshot retention cleanup (finished
+            // tournaments past ChatImages:RetentionDays, default 30).
+            services.AddHostedService<ChatImageCleanupBackgroundService>();
+
             return services;
         }
     }

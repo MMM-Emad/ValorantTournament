@@ -184,6 +184,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // decided, and this endpoint is hit on every veto step, so the
             // bracket-wide lock walk only runs then — over a projection of
             // ids/links/status, not every match with its maps loaded.
+            // HasEnteredMap reads TeamAScore, not ResultEnteredAt:
+            // the two are set together on entry and cleared together
+            // on forfeit/revert/removal, so they are equivalent, and
+            // TeamAScore rides the covering (MatchId, MapNumber)
+            // index while ResultEnteredAt would key-lookup per map.
             var locked = new HashSet<int>();
             if (match.Status is MatchStatus.Done or MatchStatus.Forfeit)
             {
@@ -199,7 +204,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         m.WinnerTeamId,
                         m.NextMatchId,
                         m.LoserNextMatchId,
-                        HasEnteredMap = m.Maps.Any(map => map.ResultEnteredAt != null)
+                        HasEnteredMap = m.Maps.Any(map => map.TeamAScore != null)
                     })
                     .ToListAsync();
 
@@ -213,7 +218,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     NextMatchId = l.NextMatchId,
                     LoserNextMatchId = l.LoserNextMatchId,
                     Maps = l.HasEnteredMap
-                        ? new List<MatchMap> { new() { ResultEnteredAt = DateTime.UtcNow } }
+                        ? new List<MatchMap> { new() { TeamAScore = 0, ResultEnteredAt = DateTime.UtcNow } }
                         : new List<MatchMap>()
                 }).ToList();
 
@@ -947,7 +952,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     m.WinnerTeamId,
                     m.NextMatchId,
                     m.LoserNextMatchId,
-                    HasEnteredMap = m.Maps.Any(map => map.ResultEnteredAt != null)
+                    HasEnteredMap = m.Maps.Any(map => map.TeamAScore != null)
                 })
                 .ToListAsync();
 

@@ -177,6 +177,12 @@ export default function MatchPage() {
     void load()
   }, [load])
 
+  // Silent counterpart to load: no skeleton, and a failed refetch
+  // keeps the match already on screen instead of replacing the page
+  // with an error. Returns the match it landed (undefined when the
+  // refetch failed or the route moved on) so run() below can sync
+  // the match-time input; the live-update callers ignore it, which
+  // also keeps a push from clobbering a time being typed.
   const refresh = useCallback(async (prefetched?: Awaited<ReturnType<typeof getMatch>>) => {
     // A refresh still in flight when the route switches to another
     // match belongs to the old one; landing it would overwrite the new
@@ -186,14 +192,15 @@ export default function MatchPage() {
       const result = prefetched ?? (await getMatch(matchId))
       if (matchId !== matchIdRef.current) return
       setMatch(result.match)
-      if (result.match?.isLocked && !canManage(result.match.tournamentId)) return
+      if (result.match?.isLocked && !canManage(result.match.tournamentId))
+        return result.match
       // Captaincy moved away (or this was always a spectator): the veto
       // is no longer ours to request, and a summary from when it was
       // must not stay on screen.
       if (!inRoomFor(result.match)) {
         setVeto(null)
         setVetoForbidden(true)
-        return
+        return result.match
       }
       try {
         const vetoResult = await getVeto(matchId)
@@ -212,6 +219,7 @@ export default function MatchPage() {
           setVeto(null)
         }
       }
+      return result.match
     } catch {
       // A live refresh is best effort; the page keeps what it already shows.
     }
@@ -479,7 +487,19 @@ export default function MatchPage() {
       // Draft scores belong to the state before the action; after an
       // entry or a revert they would pre-fill the wrong map.
       setMapScores({})
-      await load()
+      // refresh, not load: the page is already showing this match, so
+      // a post-action refetch must not flash the full-page skeleton
+      // (unmounting the chat and losing scroll/focus) or replace a
+      // successful action's page with an error if the refetch blips.
+      // The one thing load also did was sync the match-time input;
+      // do that from the landed match so clearing an override does
+      // not leave the old time sitting in the field, ready to be
+      // saved straight back. Guarded like refresh itself: a route
+      // switch mid-action must not stamp this match's time onto the
+      // next match's page.
+      const updated = await refresh()
+      if (updated && matchId === matchIdRef.current)
+        setTime(toLocalInput(updated.ownScheduledAt))
     } catch (e) {
       toast.error(e instanceof Error ? errorMessage(e) : 'Something went wrong.')
     } finally {

@@ -21,13 +21,46 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             _context = context;
         }
 
+        // The match plus the two tournament facts and the round time
+        // the veto checks read, projected in one query. This used to
+        // Include(Round).Include(Tournament), dragging the whole
+        // tournament row (Rules text included) into every veto read,
+        // start and act to answer "published yet, finished yet, opens
+        // when". The navigations stay unloaded; nothing downstream
+        // reads them (BuildDTOAsync/CanViewAsync use ids and BestOf).
+        private sealed record LoadedMatch(
+            Match Match, TournamentStatus TournamentStatus,
+            DateTime? BracketPublishedAt, DateTime? RoundScheduledAt)
+        {
+            public string? BlockedReason() => MatchSchedule.BlockedReason(
+                Match.Status, Match.ScheduledAt ?? RoundScheduledAt,
+                BracketPublishedAt, DateTime.UtcNow);
+        }
+
+        private async Task<LoadedMatch?> LoadMatchAsync(int matchId, bool tracking)
+        {
+            var query = _context.Matches.Where(m => m.Id == matchId);
+            if (!tracking)
+                query = query.AsNoTracking();
+            var row = await query
+                .Select(m => new
+                {
+                    Match = m,
+                    TournamentStatus = m.Tournament.Status,
+                    m.Tournament.BracketPublishedAt,
+                    RoundScheduledAt = m.Round.ScheduledAt
+                })
+                .FirstOrDefaultAsync();
+            return row is null
+                ? null
+                : new LoadedMatch(row.Match, row.TournamentStatus,
+                    row.BracketPublishedAt, row.RoundScheduledAt);
+        }
+
         public async Task<VetoResponseDTO> GetAsync(int matchId, string userId, bool isAdmin)
         {
-            var match = await _context.Matches
-                .AsNoTracking()
-                .Include(m => m.Round)
-                .Include(m => m.Tournament)
-                .FirstOrDefaultAsync(m => m.Id == matchId);
+            var loaded = await LoadMatchAsync(matchId, tracking: false);
+            var match = loaded?.Match;
 
             // Permission before existence: a stranger probing match ids got
             // 404 for "no such match / veto not started" and 403 for a live
@@ -54,12 +87,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // pairs their team in this match, so a distinct message
             // would let them scan match ids and map the unpublished
             // pairing before the draw is announced.
-            if (!isAdmin && match.Tournament?.BracketPublishedAt is null)
+            if (!isAdmin && loaded!.BracketPublishedAt is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can open the veto." };
 
             if (!isAdmin)
             {
-                var blocked = MatchSchedule.BlockedReason(match, DateTime.UtcNow);
+                var blocked = loaded!.BlockedReason();
                 if (blocked is not null)
                     return new VetoResponseDTO { IsSuccess = false, Message = blocked };
             }
@@ -82,10 +115,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public async Task<VetoResponseDTO> StartAsync(int matchId, string userId, bool isAdmin)
         {
-            var match = await _context.Matches
-                .Include(m => m.Round)
-                .Include(m => m.Tournament)
-                .FirstOrDefaultAsync(m => m.Id == matchId);
+            var loaded = await LoadMatchAsync(matchId, tracking: true);
+            var match = loaded?.Match;
 
             // Permission before existence, same as GetAsync: the state checks
             // below (unpublished, finished, locked, teams unknown, over) each
@@ -109,7 +140,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // captain who can view this match only because the draft
             // pairs them here must not be able to tell that from a
             // match they have no part in.
-            if (match.Tournament?.BracketPublishedAt is null)
+            if (loaded!.BracketPublishedAt is null)
                 return new VetoResponseDTO
                 {
                     IsSuccess = false,
@@ -118,12 +149,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         : "Only the two captains and the admin can start the veto."
                 };
 
-            if (match.Tournament.Status == TournamentStatus.Finished)
+            if (loaded!.TournamentStatus == TournamentStatus.Finished)
                 return new VetoResponseDTO { IsSuccess = false, Message = "This tournament is finished." };
 
             if (!isAdmin)
             {
-                var blocked = MatchSchedule.BlockedReason(match, DateTime.UtcNow);
+                var blocked = loaded!.BlockedReason();
                 if (blocked is not null)
                     return new VetoResponseDTO { IsSuccess = false, Message = blocked };
             }
@@ -343,10 +374,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public async Task<VetoResponseDTO> ActAsync(int matchId, int stepNumber, VetoActionDTO vetoActionDTO, string userId, bool isAdmin)
         {
-            var match = await _context.Matches
-                .Include(m => m.Round)
-                .Include(m => m.Tournament)
-                .FirstOrDefaultAsync(m => m.Id == matchId);
+            var loaded = await LoadMatchAsync(matchId, tracking: true);
+            var match = loaded?.Match;
 
             // Permission before existence, same as GetAsync: a stranger used
             // to learn whether the session exists, which step it is on and
@@ -371,15 +400,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // draft must not learn that by probing match ids — the
             // same oracle Get/Start close. Reset needs no gate: it
             // refuses every non-admin before touching the match.
-            if (!isAdmin && match.Tournament?.BracketPublishedAt is null)
+            if (!isAdmin && loaded!.BracketPublishedAt is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can act in this veto." };
 
-            if (match.Tournament?.Status == TournamentStatus.Finished)
+            if (loaded!.TournamentStatus == TournamentStatus.Finished)
                 return new VetoResponseDTO { IsSuccess = false, Message = "This tournament is finished." };
 
             if (!isAdmin)
             {
-                var blocked = MatchSchedule.BlockedReason(match, DateTime.UtcNow);
+                var blocked = loaded!.BlockedReason();
                 if (blocked is not null)
                     return new VetoResponseDTO { IsSuccess = false, Message = blocked };
             }

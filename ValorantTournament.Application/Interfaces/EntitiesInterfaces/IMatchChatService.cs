@@ -13,5 +13,11 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
         // the page of messages older than that id.
         Task<MatchChatResponseDTO> GetAsync(int matchId, string userId, bool isAdmin, int? teamId = null, int? beforeId = null);
         Task<MatchMessageResponseDTO> SendAsync(int matchId, string userId, bool isAdmin, string? body, IFormFile? image, int? teamId = null, CancellationToken cancellationToken = default);
+
+        // Retention cleanup, run periodically by
+        // ChatImageCleanupBackgroundService: screenshots of finished
+        // tournaments past the retention window are deleted from
+        // Cloudinary in bounded batches. Text stays.
+        Task PurgeExpiredChatImagesAsync(CancellationToken cancellationToken = default);
     }
 }

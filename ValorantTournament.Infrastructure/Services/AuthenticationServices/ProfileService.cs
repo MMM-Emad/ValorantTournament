@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using System.Net.Mail;
 using ValorantTournament.Application.DTOs.ProfileDTOs;
 using ValorantTournament.Application.Validation;
+using ValorantTournament.Application.Interfaces;
 using ValorantTournament.Application.Interfaces.AuthenticationInterfaces;
 using ValorantTournament.Application.Interfaces.EmailVerficaionInterfaces;
 using ValorantTournament.Domain.Entites;
@@ -21,6 +22,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         private readonly IEmailQueue? _emailQueue;
         private readonly IEmailQuotaGuard _quota;
         private readonly ILogger<ProfileService> _logger;
+        private readonly IMatchChatConnectionRevoker? _chatRevoker;
 
         // Email-change codes across ALL target addresses for one account:
         // the OTP budget is per address, so rotating addresses otherwise
@@ -378,7 +380,8 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             IEmailService emailService,
             ILogger<ProfileService> logger,
             IEmailQuotaGuard? quota = null,
-            IEmailQueue? emailQueue = null)
+            IEmailQueue? emailQueue = null,
+            IMatchChatConnectionRevoker? chatRevoker = null)
         {
             _userManager = userManager;
             _context = context;
@@ -387,6 +390,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             _emailQueue = emailQueue;
             _quota = quota ?? new EmailQuotaGuard();
             _logger = logger;
+            _chatRevoker = chatRevoker;
         }
 
         public async Task<ProfileDTO?> GetAsync(string userId, CancellationToken cancellationToken = default)
@@ -611,6 +615,15 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 // retries with a token carrying the new stamp.
                 SecurityStampCache.InvalidateUser(user.Id);
 
+                // Every live match-room connection goes now too,
+                // this session's included: its token carries the old
+                // stamp, so the sweep would abort it within one
+                // interval anyway — reconnecting refreshes first and
+                // rejoins with the new stamp, while a stolen session
+                // stops receiving chat immediately.
+                if (_chatRevoker is not null)
+                    await _chatRevoker.RevokeUserAsync(user.Id);
+
                 return new ProfileResponseDTO
                 {
                     IsSuccess = true,
@@ -795,6 +808,11 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // SetEmailAsync rotated the stamp; same invalidation as a
             // password change so other sessions die on REST at once.
             SecurityStampCache.InvalidateUser(user.Id);
+
+            // Same live-room eviction as a password change (this
+            // session reconnects on its surviving cookie).
+            if (_chatRevoker is not null)
+                await _chatRevoker.RevokeUserAsync(user.Id);
 
             confirmed = new ProfileResponseDTO
             {
