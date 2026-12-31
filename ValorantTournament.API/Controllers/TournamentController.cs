@@ -165,7 +165,7 @@ namespace ValorantTournament.API.Controllers
         [RequestSizeLimit(6 * 1024 * 1024)]
         public async Task<IActionResult> UploadBanner(int id, [FromForm] TournamentBannerForm form)
         {
-            var result = await _tournamentService.SetBannerAsync(id, form.Banner);
+            var result = await _tournamentService.SetBannerAsync(id, form.Banner, HttpContext.RequestAborted);
 
             if (!result.IsSuccess)
             {

@@ -40,7 +40,7 @@ namespace ValorantTournament.API.Controllers
         public async Task<IActionResult> Create([FromForm] CreateTicketForm form)
         {
             if (CurrentUserId is null) return UnauthorizedResponse();
-            var result = await _tickets.CreateAsync(CurrentUserId, form);
+            var result = await _tickets.CreateAsync(CurrentUserId, form, HttpContext.RequestAborted);
             return Respond(result, created: true);
         }
 
@@ -51,7 +51,7 @@ namespace ValorantTournament.API.Controllers
         {
             if (CurrentUserId is null) return UnauthorizedResponse();
             var isMainAdmin = await _tournamentAdmins.IsMainAdminAsync(CurrentUserId);
-            var result = await _tickets.ReplyAsync(id, CurrentUserId, isMainAdmin, form);
+            var result = await _tickets.ReplyAsync(id, CurrentUserId, isMainAdmin, form, HttpContext.RequestAborted);
             return Respond(result);
         }
 
@@ -111,7 +111,7 @@ namespace ValorantTournament.API.Controllers
         [RequestSizeLimit(6 * 1024 * 1024)]
         public async Task<IActionResult> CreateGuest([FromForm] CreateGuestTicketForm form)
         {
-            var result = await _tickets.CreateGuestAsync(form);
+            var result = await _tickets.CreateGuestAsync(form, HttpContext.RequestAborted);
             return Respond(result, created: true);
         }
 
@@ -132,7 +132,7 @@ namespace ValorantTournament.API.Controllers
         public async Task<IActionResult> ReplyGuest(
             [FromHeader(Name = "X-Guest-Token")] string? token, [FromForm] ReplyTicketForm form)
         {
-            var result = await _tickets.ReplyGuestAsync(token ?? string.Empty, form);
+            var result = await _tickets.ReplyGuestAsync(token ?? string.Empty, form, HttpContext.RequestAborted);
             return Respond(result);
         }
 

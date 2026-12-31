@@ -678,7 +678,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             await _context.SaveChangesAsync();
 
-            return await GetAsync(round.TournamentId, isAdmin: true);
+            var result = await GetAsync(round.TournamentId, isAdmin: true);
+            // Fresh wrapper, not the cached response object itself:
+            // GetAsync hands out a shared cached DTO, and stamping
+            // the affected ids onto it would leak them into every
+            // later bracket read.
+            return new BracketResponseDTO
+            {
+                IsSuccess = result.IsSuccess,
+                Message = result.Message,
+                Bracket = result.Bracket,
+                AffectedMatchIds = await _context.Matches
+                    .AsNoTracking()
+                    .Where(m => m.RoundId == roundId)
+                    .Select(m => m.Id)
+                    .ToListAsync()
+            };
         }
 
         public Task<StandingsResponseDTO> GetStandingsAsync(int tournamentId) =>

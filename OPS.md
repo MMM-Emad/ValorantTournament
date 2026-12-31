@@ -5,7 +5,9 @@ required configuration, and the deploy checklist. This is deliberately short;
 it covers only what an operator needs, not how the code works.
 
 > **⚠ Run exactly ONE API instance.** OTP codes and their send budgets
-> (`OTPService`, in-memory cache), the feedback rate limiter
+> (`OTPService`, in-memory cache), the tournament-admin cache
+> (`TournamentAdminCache`, 60-second entries invalidated on admin
+> add/remove), the feedback rate limiter
 > (`FeedbackRateLimiter`), the progressive login delay and refresh gates
 > (`AuthService`), the per-IP rate-limit partitions, the SignalR groups
 > (no backplane) and the public-read cache (`PublicReadCache`, 15-second
@@ -15,7 +17,9 @@ it covers only what an operator needs, not how the code works.
 > across instances, chat/veto pushes only reach clients connected to the
 > instance that sent them, and the cache's invalidation version stamp is
 > per-process, so instance B keeps serving public reads up to 15 seconds
-> stale after a write on instance A. Do not
+> stale after a write on instance A, and keeps honouring (or refusing)
+> a tournament admin for up to 60 seconds after they were removed (or
+> added) on instance A. Do not
 > scale out (no multiple App Service instances / replicas) until those
 > move to shared storage (database/Redis) and SignalR gets a backplane.
 

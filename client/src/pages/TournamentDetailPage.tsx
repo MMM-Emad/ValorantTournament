@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from 'react'
+﻿import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Field, Panel, PanelSkeleton, SectionTitle, ShareIcon, Skeleton, SkeletonRegion, TrophyIcon, matchStatusLabel } from '../components/ui'
 import {
@@ -11,7 +11,9 @@ import {
   renameTeam,
   transferCaptain,
 } from '../api/teams'
-import BracketView from '../components/BracketView'
+// The bracket renderer is the heaviest component on the page and only
+// the Bracket tab needs it: split it out so Overview loads without it.
+const BracketView = lazy(() => import('../components/BracketView'))
 import { RegistrationCountdown, TournamentStatusChip, formatDate, formatOf } from '../components/TournamentCard'
 import { useNow } from '../lib/countdown'
 import { shareTournament } from '../lib/share'
@@ -898,14 +900,22 @@ export default function TournamentDetailPage() {
                     </div>
                   )}
 
-                  <BracketView
-                    bracket={bracket}
-                    myTeamId={myTeam?.id ?? null}
-                    onSaved={async () => {
-                      const fresh = await getBracket(tournament.id).catch(() => null)
-                      if (fresh?.bracket) setBracket(fresh.bracket)
-                    }}
-                  />
+                  <Suspense
+                    fallback={
+                      <SkeletonRegion label="Loading bracket">
+                        <PanelSkeleton lines={6} />
+                      </SkeletonRegion>
+                    }
+                  >
+                    <BracketView
+                      bracket={bracket}
+                      myTeamId={myTeam?.id ?? null}
+                      onSaved={async () => {
+                        const fresh = await getBracket(tournament.id).catch(() => null)
+                        if (fresh?.bracket) setBracket(fresh.bracket)
+                      }}
+                    />
+                  </Suspense>
                 </>
               )}
 

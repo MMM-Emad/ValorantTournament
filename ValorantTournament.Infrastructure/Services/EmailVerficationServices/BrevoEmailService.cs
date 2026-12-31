@@ -31,7 +31,8 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
             _logger = logger;
         }
 
-        public async Task SendEmailAsync(string toEmail, string subject, string htmlBody)
+        public async Task SendEmailAsync(string toEmail, string subject, string htmlBody,
+            CancellationToken cancellationToken = default)
         {
             var payload = new
             {
@@ -46,11 +47,11 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
             request.Headers.Add("accept", "application/json");
             request.Content = JsonContent.Create(payload);
 
-            using var response = await HttpClient.SendAsync(request);
+            using var response = await HttpClient.SendAsync(request, cancellationToken);
 
             if (!response.IsSuccessStatusCode)
             {
-                var error = await response.Content.ReadAsStringAsync();
+                var error = await response.Content.ReadAsStringAsync(cancellationToken);
                 _logger.LogError("Brevo send failed with {StatusCode} for {To}. Response: {Error}",
                     (int)response.StatusCode, toEmail, error);
 

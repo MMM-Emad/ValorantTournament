@@ -47,9 +47,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             // Same unpublished-draft gate as Start, checked before the
             // session lookup: a captain must not learn (or open) a veto
-            // left on a bracket that was drawn but never published.
+            // left on a bracket that was drawn but never published. The
+            // answer is the permission one, not "publish first": the
+            // captain passed CanViewAsync precisely because the draft
+            // pairs their team in this match, so a distinct message
+            // would let them scan match ids and map the unpublished
+            // pairing before the draw is announced.
             if (!isAdmin && match.Tournament?.BracketPublishedAt is null)
-                return new VetoResponseDTO { IsSuccess = false, Message = "Publish the bracket before starting the veto." };
+                return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can open the veto." };
 
             if (!isAdmin)
             {
@@ -99,8 +104,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             // Same rule as entering results: no play before the draw is announced.
             // A veto started on the draft would also block redrawing it.
+            // Non-admins get the permission answer (see GetAsync): a
+            // captain who can view this match only because the draft
+            // pairs them here must not be able to tell that from a
+            // match they have no part in.
             if (match.Tournament?.BracketPublishedAt is null)
-                return new VetoResponseDTO { IsSuccess = false, Message = "Publish the bracket before starting the veto." };
+                return new VetoResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = isAdmin
+                        ? "Publish the bracket before starting the veto."
+                        : "Only the two captains and the admin can start the veto."
+                };
 
             if (match.Tournament.Status == TournamentStatus.Finished)
                 return new VetoResponseDTO { IsSuccess = false, Message = "This tournament is finished." };
@@ -151,10 +166,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .FirstOrDefaultAsync();
 
             if (fresh is null)
-                return new VetoResponseDTO { IsSuccess = false, Message = "Match not found." };
+                return new VetoResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = isAdmin
+                        ? "Match not found."
+                        : "Only the two captains and the admin can start the veto."
+                };
 
             if (fresh.BracketPublishedAt is null)
-                return new VetoResponseDTO { IsSuccess = false, Message = "Publish the bracket before starting the veto." };
+                return new VetoResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = isAdmin
+                        ? "Publish the bracket before starting the veto."
+                        : "Only the two captains and the admin can start the veto."
+                };
 
             if (fresh.TournamentStatus == TournamentStatus.Finished)
                 return new VetoResponseDTO { IsSuccess = false, Message = "This tournament is finished." };
@@ -319,6 +346,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 };
 
             if (!await CanViewAsync(match, userId, isAdmin))
+                return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can act in this veto." };
+
+            // Unpublished draft: the permission answer, before the
+            // finished/blocked state checks below (BlockedReason names
+            // the unpublished bracket). A captain paired only in the
+            // draft must not learn that by probing match ids — the
+            // same oracle Get/Start close. Reset needs no gate: it
+            // refuses every non-admin before touching the match.
+            if (!isAdmin && match.Tournament?.BracketPublishedAt is null)
                 return new VetoResponseDTO { IsSuccess = false, Message = "Only the two captains and the admin can act in this veto." };
 
             if (match.Tournament?.Status == TournamentStatus.Finished)

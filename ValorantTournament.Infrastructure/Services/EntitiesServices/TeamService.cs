@@ -1,4 +1,5 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using ValorantTournament.Infrastructure.Services;
 using ValorantTournament.Application.DTOs.TeamDTOs;
@@ -102,9 +103,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         public async Task<TeamListResponseDTO> GetMineAsync(string userId)
         {
             var teams = await _context.Teams
+                .AsNoTracking()
                 .Include(t => t.Tournament)
                 .Include(t => t.Members)
-                .Include(t => t.Invites)
                 .AsSplitQuery()
                 .Where(t => t.Members.Any(m => m.UserId == userId))
                 .OrderByDescending(t => t.CreatedAt)
@@ -114,12 +115,23 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // one of its members opens this page, so no backfill migration is needed.
             await EnsureJoinCodesAsync(teams);
 
+            var teamIds = teams.Select(t => t.Id).ToList();
+            var now = DateTime.UtcNow;
+            var pendingCounts = await _context.TeamInvites
+                .AsNoTracking()
+                .Where(i => teamIds.Contains(i.TeamId)
+                    && i.Status == InviteStatus.Pending && i.ExpiresAt > now)
+                .GroupBy(i => i.TeamId)
+                .Select(g => new { TeamId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(g => g.TeamId, g => g.Count);
+
             var users = await LoadUsersAsync(teams);
 
             return new TeamListResponseDTO
             {
                 IsSuccess = true,
-                Teams = teams.Select(t => ToDTO(t, users, userId)).ToList()
+                Teams = teams.Select(t => ToDTO(t, users, userId,
+                    pendingInvites: pendingCounts.GetValueOrDefault(t.Id))).ToList()
             };
         }
 
@@ -129,7 +141,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .AsNoTracking()
                 .Include(t => t.Tournament)
                 .Include(t => t.Members)
-                .Include(t => t.Invites)
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(t => t.Id == id);
 
@@ -140,7 +151,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var viewerRunsTournament = await _tournamentAdmins.CanManageAsync(team.TournamentId, viewerUserId);
 
-            return new TeamResponseDTO { IsSuccess = true, Team = ToDTO(team, users, viewerUserId, viewerRunsTournament) };
+            return new TeamResponseDTO { IsSuccess = true, Team = await ToDTOWithPendingAsync(team, users, viewerUserId, viewerRunsTournament) };
         }
 
         public Task<TeamResponseDTO> CreateAsync(CreateTeamDTO createTeamDTO, string userId) =>
@@ -273,7 +284,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Team updated successfully",
-                Team = ToDTO(team, users, userId)
+                Team = await ToDTOWithPendingAsync(team, users, userId)
             };
         }
 
@@ -327,7 +338,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Team name updated",
-                Team = ToDTO(team, users, viewerRunsTournament: true)
+                Team = await ToDTOWithPendingAsync(team, users, viewerRunsTournament: true)
             };
         }
 
@@ -526,51 +537,98 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         {
             var now = DateTime.UtcNow;
 
+            // Only invites that can still be accepted: registration open
+            // and the team still in. The rest would only light the badge.
+            // Filtered and projected in SQL: including Team.Tournament
+            // dragged the whole tournament row — Rules text and all —
+            // onto every invite row, then threw most of them away in
+            // memory. The predicate mirrors IsRegistrationOpen (and the
+            // badge count in AuthService.SessionFlagsAsync) exactly.
+            async Task<List<(TeamInvite Invite, Team Team)>> LoadAsync(
+                Expression<Func<TeamInvite, bool>> mine)
+            {
+                var rows = await _context.TeamInvites
+                    .AsNoTracking()
+                    .Where(i => i.Status == InviteStatus.Pending
+                                && i.ExpiresAt > now
+                                && i.Team.Status != TeamStatus.Withdrawn
+                                && i.Team.Status != TeamStatus.WithdrawalRequested
+                                && i.Team.Tournament.Status == TournamentStatus.Registration
+                                && i.Team.Tournament.BracketGeneratedAt == null
+                                && i.Team.Tournament.RegistrationOpenAt <= now
+                                && i.Team.Tournament.RegistrationCloseAt >= now)
+                    .Where(mine)
+                    .OrderByDescending(i => i.CreatedAt)
+                    .Select(i => new
+                    {
+                        i.Id,
+                        i.TeamId,
+                        i.InvitedUserId,
+                        i.InvitedRiotId,
+                        i.InvitedEmail,
+                        i.Status,
+                        i.CreatedAt,
+                        i.ExpiresAt,
+                        i.RespondedAt,
+                        TeamName = i.Team.Name,
+                        i.Team.TournamentId,
+                        TournamentName = i.Team.Tournament.Name,
+                        i.Team.CaptainUserId,
+                    })
+                    .ToListAsync();
+
+                return rows.Select(r =>
+                {
+                    var team = new Team
+                    {
+                        Id = r.TeamId,
+                        Name = r.TeamName,
+                        TournamentId = r.TournamentId,
+                        CaptainUserId = r.CaptainUserId,
+                        Tournament = new Tournament
+                        {
+                            Id = r.TournamentId,
+                            Name = r.TournamentName,
+                        },
+                    };
+                    var invite = new TeamInvite
+                    {
+                        Id = r.Id,
+                        TeamId = r.TeamId,
+                        Team = team,
+                        InvitedUserId = r.InvitedUserId,
+                        InvitedRiotId = r.InvitedRiotId,
+                        InvitedEmail = r.InvitedEmail,
+                        Status = r.Status,
+                        CreatedAt = r.CreatedAt,
+                        ExpiresAt = r.ExpiresAt,
+                        RespondedAt = r.RespondedAt,
+                    };
+                    return (invite, team);
+                }).ToList();
+            }
+
             // Every invite names an account now, so the user id is the only match.
-            var invites = await _context.TeamInvites
-                .AsNoTracking()
-                .Include(i => i.Team)
-                .ThenInclude(t => t.Tournament)
-                .Where(i => i.Status == InviteStatus.Pending
-                            && i.ExpiresAt > now
-                            && i.InvitedUserId != null && i.InvitedUserId == userId)
-                .OrderByDescending(i => i.CreatedAt)
-                .ToListAsync();
-
-            // Only invites that can still be accepted: registration open and
-            // the team still in. The rest would only light the badge.
-            invites = invites
-                .Where(i => i.Team.Tournament is not null
-                    && IsRegistrationOpen(i.Team.Tournament)
-                    && i.Team.Status is not (TeamStatus.Withdrawn or TeamStatus.WithdrawalRequested))
-                .ToList();
-
-            var sent = await _context.TeamInvites
-                .AsNoTracking()
-                .Include(i => i.Team)
-                .ThenInclude(t => t.Tournament)
-                .Where(i => i.Status == InviteStatus.Pending
-                            && i.ExpiresAt > now
-                            && i.Team.CaptainUserId == userId)
-                .OrderByDescending(i => i.CreatedAt)
-                .ToListAsync();
+            var invites = await LoadAsync(
+                i => i.InvitedUserId != null && i.InvitedUserId == userId);
 
             // Sent invites get the same filter: once registration closes
             // or the tournament ends they can never be accepted, so they
             // must not sit in /invites looking actionable.
-            sent = sent
-                .Where(i => i.Team.Tournament is not null
-                    && IsRegistrationOpen(i.Team.Tournament)
-                    && i.Team.Status is not (TeamStatus.Withdrawn or TeamStatus.WithdrawalRequested))
-                .ToList();
+            var sent = await LoadAsync(i => i.Team.CaptainUserId == userId);
 
-            var users = await LoadInvitedUsersAsync(invites.Concat(sent).ToList());
+            var users = await LoadInvitedUsersAsync(
+                invites.Concat(sent).Select(x => x.Invite).ToList());
 
             return new InviteListResponseDTO
             {
                 IsSuccess = true,
-                Invites = invites.Select(i => ToDTO(i, i.Team, NameOf(users, i.InvitedUserId), NameOf(users, i.Team.CaptainUserId))).ToList(),
-                SentInvites = sent.Select(i => ToDTO(i, i.Team, NameOf(users, i.InvitedUserId), NameOf(users, i.Team.CaptainUserId))).ToList()
+                Invites = invites.Select(x => ToDTO(x.Invite, x.Team,
+                    NameOf(users, x.Invite.InvitedUserId),
+                    NameOf(users, x.Team.CaptainUserId))).ToList(),
+                SentInvites = sent.Select(x => ToDTO(x.Invite, x.Team,
+                    NameOf(users, x.Invite.InvitedUserId),
+                    NameOf(users, x.Team.CaptainUserId))).ToList()
             };
         }
 
@@ -676,7 +734,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<InviteResponseDTO> CancelInviteAsync(int inviteId, string userId)
+        public async Task<InviteResponseDTO> CancelInviteAsync(int inviteId, string userId) =>
+            await WithRegistrationLockAsync(await InviteTournamentIdAsync(inviteId),
+                () => CancelInviteCoreAsync(inviteId, userId),
+                () => new InviteResponseDTO { Message = BusyMessage });
+
+        private async Task<InviteResponseDTO> CancelInviteCoreAsync(int inviteId, string userId)
         {
             var invite = await LoadInviteAsync(inviteId);
 
@@ -691,6 +754,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // until the admin decides.
             if (LeavingMessage(invite.Team) is { } leaving)
                 return new InviteResponseDTO { Message = leaving };
+
+            // The same freeze Invite/Accept run under, checked inside
+            // the shared registration lock above: after the close (or
+            // the finish) a pending invite is dead weight, and
+            // cancelling it still touched the team row's token on a
+            // locked roster. The sent list already hides these.
+            if (!IsRegistrationOpen(invite.Team.Tournament))
+                return new InviteResponseDTO { Message = "Registration is closed for this tournament!" };
 
             if (invite.Status != InviteStatus.Pending)
                 return new InviteResponseDTO { Message = "This invite is no longer pending!" };
@@ -754,7 +825,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Player removed from the team. A new join code was generated.",
-                Team = ToDTO(team, users, actorUserId)
+                Team = await ToDTOWithPendingAsync(team, users, actorUserId)
             };
         }
 
@@ -796,7 +867,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "You left the team",
-                Team = ToDTO(team, users, userId)
+                Team = await ToDTOWithPendingAsync(team, users, userId)
             };
         }
 
@@ -847,13 +918,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Withdrawal requested. The admin has to approve it.",
-                Team = ToDTO(team, users, userId)
+                Team = await ToDTOWithPendingAsync(team, users, userId)
             };
         }
 
         public async Task<TeamResponseDTO> ApproveWithdrawalAsync(int teamId, string adminUserId)
         {
-            var team = await LoadTeamAsync(teamId);
+            var team = await LoadTeamAsync(teamId, includePendingInvites: true);
 
             if (team is null)
                 return new TeamResponseDTO { Message = "Team not found!" };
@@ -873,7 +944,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // lower. Same mechanics as an approved withdrawal from here.
         public async Task<TeamResponseDTO> ForceWithdrawAsync(int teamId, string adminUserId)
         {
-            var team = await LoadTeamAsync(teamId);
+            var team = await LoadTeamAsync(teamId, includePendingInvites: true);
 
             if (team is null)
                 return new TeamResponseDTO { Message = "Team not found!" };
@@ -968,6 +1039,37 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await transaction.CommitAsync();
             PublicReadCache.Bump();
 
+            // Every match the team stood in, plus their downstream
+            // closures: its open matches just became forfeits, the
+            // survivors were placed onward (possibly through byes),
+            // and vetoes on those matches were cancelled. Those
+            // rooms refetch live instead of showing the withdrawn
+            // team until a manual refresh. One ids/links projection.
+            var links = await _context.Matches
+                .AsNoTracking()
+                .Where(m => m.TournamentId == team.TournamentId)
+                .Select(m => new
+                {
+                    m.Id, m.TeamAId, m.TeamBId, m.NextMatchId, m.LoserNextMatchId
+                })
+                .ToListAsync();
+            var stubs = links.Select(l => new Match
+            {
+                Id = l.Id,
+                TeamAId = l.TeamAId,
+                TeamBId = l.TeamBId,
+                NextMatchId = l.NextMatchId,
+                LoserNextMatchId = l.LoserNextMatchId,
+            }).ToList();
+            var byId = stubs.ToDictionary(m => m.Id);
+            var affected = new HashSet<int>();
+            foreach (var seed in stubs.Where(
+                         m => m.TeamAId == team.Id || m.TeamBId == team.Id))
+            {
+                affected.Add(seed.Id);
+                affected.UnionWith(BracketResolver.DownstreamIds(byId, seed));
+            }
+
             var users = await LoadUsersAsync(new List<Team> { team });
             var verb = forced ? "Team disqualified." : "Withdrawal approved.";
 
@@ -978,7 +1080,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     ? verb + " The team is out and its open matches are forfeits."
                     : verb + " The team is out; redraw the bracket without it, " +
                       "or publish and its matches become forfeits.",
-                Team = ToDTO(team, users, adminUserId, viewerRunsTournament: true)
+                Team = ToDTO(team, users, adminUserId, viewerRunsTournament: true),
+                AffectedMatchIds = affected.ToList()
             };
         }
 
@@ -1027,7 +1130,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Captaincy handed over. A new join code was generated.",
-                Team = ToDTO(team, users, actorUserId, viewerRunsTournament: canManage)
+                Team = await ToDTOWithPendingAsync(team, users, actorUserId, viewerRunsTournament: canManage)
             };
         }
 
@@ -1066,7 +1169,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 Message = team.Status == TeamStatus.Registered
                     ? "Withdrawal rejected. The team stays in."
                     : "Withdrawal rejected, but the roster is below five, so the team is incomplete.",
-                Team = ToDTO(team, users, adminUserId, viewerRunsTournament: true)
+                Team = await ToDTOWithPendingAsync(team, users, adminUserId, viewerRunsTournament: true)
             };
         }
 
@@ -1094,7 +1197,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             var team = await _context.Teams
                 .Include(t => t.Tournament)
                 .Include(t => t.Members)
-                .Include(t => t.Invites)
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(t => t.JoinCode == code);
 
@@ -1173,7 +1275,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = $"You joined {team.Name}",
-                Team = ToDTO(team, users, userId)
+                Team = await ToDTOWithPendingAsync(team, users, userId)
             };
         }
 
@@ -1207,7 +1309,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "New join code generated",
-                Team = ToDTO(team, users, userId)
+                Team = await ToDTOWithPendingAsync(team, users, userId)
             };
         }
 
@@ -1310,13 +1412,40 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             }
         }
 
-        private async Task<Team?> LoadTeamAsync(int id) =>
-            await _context.Teams
+        // Invites are opt-in: most callers only ever counted the pending
+        // ones for the DTO (ToDTOWithPendingAsync counts them in SQL),
+        // and including the collection dragged the team's whole invite
+        // history — tokens included — into every roster operation. The
+        // withdrawal paths pass true because they cancel the pending
+        // rows, and the filtered include loads only those.
+        private async Task<Team?> LoadTeamAsync(int id, bool includePendingInvites = false)
+        {
+            var query = _context.Teams
                 .Include(t => t.Tournament)
                 .Include(t => t.Members)
-                .Include(t => t.Invites)
+                .AsQueryable();
+            if (includePendingInvites)
+                query = query.Include(t => t.Invites
+                    .Where(i => i.Status == InviteStatus.Pending));
+            return await query
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(t => t.Id == id);
+        }
+
+        // ToDTO's pending count without loading invite history: a team
+        // whose Invites were never included would otherwise read as
+        // zero pending and overstate its open slots.
+        private async Task<TeamDTO> ToDTOWithPendingAsync(
+            Team team, Dictionary<string, UserCard> users,
+            string? viewerUserId = null, bool viewerRunsTournament = false)
+        {
+            var now = DateTime.UtcNow;
+            var pending = await _context.TeamInvites
+                .AsNoTracking()
+                .CountAsync(i => i.TeamId == team.Id
+                    && i.Status == InviteStatus.Pending && i.ExpiresAt > now);
+            return ToDTO(team, users, viewerUserId, viewerRunsTournament, pending);
+        }
 
         private async Task<TeamInvite?> LoadInviteAsync(int id) =>
             await _context.TeamInvites

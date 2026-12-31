@@ -11,6 +11,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ValorantTournament.Application.DTOs.TicketDTOs;
+using ValorantTournament.Application.Exceptions;
 using ValorantTournament.Application.Interfaces;
 using ValorantTournament.Application.Interfaces.EmailVerficaionInterfaces;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
@@ -50,6 +51,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // mail-bomb an inbox or rotate a victim's link in a loop.
         private static readonly ConcurrentDictionary<string, List<DateTime>> ResendBudget = new();
         private static readonly object ResendGate = new();
+        private static DateTime _resendBudgetPrunedAtUtc;
 
         // Guest emails share the Brevo quota with password resets and
         // email changes, so they get a hard global ceiling well under
@@ -130,11 +132,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<TicketResponseDTO> CreateAsync(string userId, CreateTicketForm form)
+        public async Task<TicketResponseDTO> CreateAsync(string userId, CreateTicketForm form,
+            CancellationToken cancellationToken = default)
         {
-            // Trim any closed stack built up before the cap existed.
-            await TrimClosedTicketsAsync(userId);
-
             var title = form.Title?.Trim();
             if (string.IsNullOrEmpty(title) || title.Length > MaxTitleLength)
                 return Fail($"Give the ticket a title of at most {MaxTitleLength} characters.");
@@ -156,7 +156,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     .AnyAsync(t => t.UserId == userId && t.Status == TicketStatus.Open))
                 return Fail("You already have an open ticket. Add to it, or close it first.");
 
-            var (imageUrl, publicId, uploadError) = await SaveImageAsync(form.Image);
+            // Trim any closed stack built up before the cap existed —
+            // after validation, so a refused create (bad title, a
+            // ticket already open) does not delete the player's
+            // retained closed tickets as a side effect.
+            await TrimClosedTicketsAsync(userId);
+
+            var (imageUrl, publicId, uploadError) = await SaveImageAsync(form.Image, cancellationToken);
             if (uploadError is not null) return Fail(uploadError);
 
             var now = DateTime.UtcNow;
@@ -208,7 +214,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         }
 
         public async Task<TicketResponseDTO> ReplyAsync(
-            int ticketId, string userId, bool isMainAdmin, ReplyTicketForm form)
+            int ticketId, string userId, bool isMainAdmin, ReplyTicketForm form,
+            CancellationToken cancellationToken = default)
         {
             var ticket = await LoadAccessibleAsync(ticketId, userId, isMainAdmin);
             if (ticket is null) return NotFound();
@@ -224,7 +231,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (count >= MaxMessagesPerTicket)
                 return Fail($"This ticket has reached {MaxMessagesPerTicket} messages. Close it and open a new one.");
 
-            var (imageUrl, publicId, uploadError) = await SaveImageAsync(form.Image);
+            var (imageUrl, publicId, uploadError) = await SaveImageAsync(form.Image, cancellationToken);
             if (uploadError is not null) return Fail(uploadError);
 
             // The upload can take a while; the other side may have closed
@@ -505,7 +512,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // honeypot and the write rate limit, and deletion the moment the
         // ticket closes. The secret link is the only credential.
 
-        public async Task<TicketResponseDTO> CreateGuestAsync(CreateGuestTicketForm form)
+        public async Task<TicketResponseDTO> CreateGuestAsync(CreateGuestTicketForm form,
+            CancellationToken cancellationToken = default)
         {
             // Honeypot first, same as feedback: a filled trap gets the exact
             // answer a real ticket gets, and nothing is written or emailed.
@@ -560,7 +568,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 return Fail("Guest support is busy right now. Please try again later, " +
                     "or reach us from the contact page.");
 
-            var (imageUrl, publicId, uploadError) = await SaveImageAsync(form.Image);
+            string? imageUrl;
+            string? publicId;
+            string? uploadError;
+            try
+            {
+                (imageUrl, publicId, uploadError) =
+                    await SaveImageAsync(form.Image, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // The email reservation above must not leak with the
+                // abandoned upload, or disconnects drain the daily cap.
+                RefundGuestEmail();
+                throw;
+            }
             if (uploadError is not null)
             {
                 RefundGuestEmail();
@@ -688,7 +710,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<TicketResponseDTO> ReplyGuestAsync(string token, ReplyTicketForm form)
+        public async Task<TicketResponseDTO> ReplyGuestAsync(string token, ReplyTicketForm form,
+            CancellationToken cancellationToken = default)
         {
             var ticket = await LoadGuestAsync(token);
             if (ticket is null) return NotFound();
@@ -702,7 +725,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 return Fail($"This ticket has reached {MaxMessagesPerTicket} messages. " +
                     "Close it and open a new one.");
 
-            var (imageUrl, publicId, uploadError) = await SaveImageAsync(form.Image);
+            var (imageUrl, publicId, uploadError) = await SaveImageAsync(form.Image, cancellationToken);
             if (uploadError is not null) return Fail(uploadError);
 
             // Closing deletes a guest ticket, so an admin close during
@@ -829,14 +852,42 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                                           && t.LastMessageAt >= idleCutoff);
             // No email budget, no rotation: killing the old link for a
             // new one that cannot be sent would lock the guest out.
-            if (ticket is not null && TryReserveGuestEmail())
+            if (ticket is not null && ticket.GuestTokenHash is not null
+                && TryReserveGuestEmail())
             {
-                // Send first, rotate only on success. Rotating first and
-                // mailing in the background meant a Brevo failure killed
-                // the working old link and the new one never arrived.
+                // Claim the rotation first, conditionally on the hash
+                // just read, and only then send. Sending first and
+                // rotating after (the old order) mailed a link that a
+                // parallel resend/reply/close could kill before the
+                // rotation saved — the guest clicked a dead link while
+                // the winner's mail sat elsewhere in the inbox. The
+                // conditional update is the claim: of two parallel
+                // resends exactly one rotates, the loser sends nothing,
+                // and a reply racing us no longer loses the rotation
+                // to a RowVersion clash. If the send then fails, the
+                // previous hash is restored — conditionally again, so
+                // a newer rotation that landed meanwhile is never
+                // clobbered; in that case that link is the live one.
                 // Awaited here; AnswerAsync pads every path to the same
                 // floor so the wait does not betray the hit.
+                var previousHash = ticket.GuestTokenHash;
                 var token = NewGuestToken();
+                var newHash = HashToken(token);
+                var claimed = await _context.SupportTickets
+                    .Where(t => t.Id == ticket.Id
+                                && t.Status == TicketStatus.Open
+                                && t.GuestTokenHash == previousHash)
+                    .ExecuteUpdateAsync(set =>
+                        set.SetProperty(t => t.GuestTokenHash, newHash));
+                if (claimed != 1)
+                {
+                    RefundGuestEmail();
+                    return await AnswerAsync();
+                }
+                // The tracked copy still holds the old hash/RowVersion;
+                // nothing in this request may save it back over the claim.
+                _context.Entry(ticket).State = EntityState.Detached;
+
                 var mail = EmailTemplates.GuestTicketOpened(ticket.Title, GuestTicketUrl(token));
                 try
                 {
@@ -848,22 +899,23 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 {
                     RefundGuestEmail();
                     _logger.LogError(ex, "Sending a guest ticket resend link failed.");
-                    return await AnswerAsync();
-                }
-
-                ticket.GuestTokenHash = HashToken(token);
-                try
-                {
-                    await _context.SaveChangesAsync();
-                }
-                catch (DbUpdateConcurrencyException)
-                {
-                    // A parallel resend/reply/close won after the mail went
-                    // out; the link in that mail may be dead, but the
-                    // winner's link (or a fresh resend) still works.
-                    _logger.LogWarning(
-                        "Guest link rotation lost a race after sending; ticket {TicketId}.",
-                        ticket.Id);
+                    try
+                    {
+                        await _context.SupportTickets
+                            .Where(t => t.Id == ticket.Id
+                                        && t.GuestTokenHash == newHash)
+                            .ExecuteUpdateAsync(set =>
+                                set.SetProperty(t => t.GuestTokenHash, previousHash));
+                    }
+                    catch (Exception restoreEx)
+                    {
+                        // The old link stays dead and the new one was
+                        // never delivered; a fresh resend (budget
+                        // permitting) is the way back, as before.
+                        _logger.LogError(restoreEx,
+                            "Restoring the previous guest link after a failed resend failed; ticket {TicketId}.",
+                            ticket.Id);
+                    }
                     return await AnswerAsync();
                 }
             }
@@ -1006,18 +1058,32 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 var now = DateTime.UtcNow;
                 if (!ResendBudget.TryGetValue(email, out var sends))
                 {
-                    // Bound the map itself: a flood of distinct emails must
-                    // not grow it without limit. Only expired entries go —
-                    // clearing the whole map would cancel every active
-                    // cooldown at once, which is the flood's whole point.
-                    if (ResendBudget.Count > 10000)
+                    // Bound the map itself: a flood of distinct emails
+                    // must not grow it without limit. Only expired
+                    // entries go — clearing the whole map would cancel
+                    // every active cooldown at once, which is the
+                    // flood's whole point. Pruning alone was not a
+                    // bound: inside the hour nothing is expired, so
+                    // the map still grew past the threshold with every
+                    // new address. At the cap a new address is refused
+                    // (the generic answer, no mail) until entries age
+                    // out; addresses already tracked keep their budget.
+                    // The prune is throttled so a flood at the cap does
+                    // not rescan 10,000 lists under the gate per request.
+                    if (ResendBudget.Count >= 10000)
                     {
-                        foreach (var (key, stamps) in ResendBudget)
+                        if (now - _resendBudgetPrunedAtUtc >= TimeSpan.FromMinutes(1))
                         {
-                            stamps.RemoveAll(t => t < now.AddHours(-1));
-                            if (stamps.Count == 0)
-                                ResendBudget.TryRemove(key, out _);
+                            _resendBudgetPrunedAtUtc = now;
+                            foreach (var (key, stamps) in ResendBudget)
+                            {
+                                stamps.RemoveAll(t => t < now.AddHours(-1));
+                                if (stamps.Count == 0)
+                                    ResendBudget.TryRemove(key, out _);
+                            }
                         }
+                        if (ResendBudget.Count >= 10000)
+                            return false;
                     }
                     sends = new List<DateTime>();
                     ResendBudget[email] = sends;
@@ -1156,10 +1222,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // never inside a request. Bounded batches (a few per run, so a
         // backlog after a tournament drains over hours, not in one
         // burst); screenshot assets are bulk-deleted with the rows.
-        public async Task PurgeExpiredAsync()
+        public async Task PurgeExpiredAsync(CancellationToken cancellationToken = default)
         {
             for (var round = 0; round < 4; round++)
             {
+                // Shutdown stops the purge between batches (and the
+                // token reaches the queries/deletes below, so a batch
+                // in flight rolls back whole rather than holding the
+                // host open); the next start retries what is left.
+                cancellationToken.ThrowIfCancellationRequested();
                 var cutoff = DateTime.UtcNow - ClosedRetention;
                 var guestCutoff = DateTime.UtcNow - GuestIdleRetention;
                 // Long-closed registered tickets, and guest tickets idle
@@ -1170,8 +1241,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     .OrderBy(t => t.LastMessageAt)
                     .Take(PurgeBatch)
                     .Select(t => t.Id)
-                    .ToListAsync();
-                await DeleteTicketsAsync(expired);
+                    .ToListAsync(cancellationToken);
+                await DeleteTicketsAsync(expired, cancellationToken);
                 if (expired.Count < PurgeBatch) break;
             }
         }
@@ -1201,7 +1272,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // leave a live ticket with broken screenshots if the SQL delete
         // then failed, while the reverse only risks orphaned assets —
         // bounded, and the failed ids are logged for manual cleanup.
-        private async Task DeleteTicketsAsync(List<int> ids)
+        private async Task DeleteTicketsAsync(
+            List<int> ids, CancellationToken cancellationToken = default)
         {
             if (ids.Count == 0) return;
 
@@ -1226,18 +1298,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                                 && t.UserId == null
                                 && t.Status == TicketStatus.Open)
                     .ExecuteUpdateAsync(set =>
-                        set.SetProperty(t => t.Status, TicketStatus.Closed));
+                        set.SetProperty(t => t.Status, TicketStatus.Closed),
+                        cancellationToken);
 
                 publicIds = await _context.SupportTicketMessages.AsNoTracking()
                     .Where(m => ids.Contains(m.SupportTicketId) && m.ImagePublicId != null)
                     .Select(m => m.ImagePublicId!)
-                    .ToListAsync();
+                    .ToListAsync(cancellationToken);
 
                 // Messages cascade from the ticket.
                 await _context.SupportTickets
                     .Where(t => ids.Contains(t.Id))
-                    .ExecuteDeleteAsync();
-                await transaction.CommitAsync();
+                    .ExecuteDeleteAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
             }
 
             await DeleteManyQuietlyAsync(publicIds);
@@ -1341,7 +1414,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return false;
         }
 
-        private async Task<(string? Url, string? PublicId, string? Error)> SaveImageAsync(IFormFile? image)
+        private async Task<(string? Url, string? PublicId, string? Error)> SaveImageAsync(
+            IFormFile? image, CancellationToken cancellationToken)
         {
             if (image is null) return (null, null, null);
             if (image.Length == 0)
@@ -1354,10 +1428,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             try
             {
-                var uploaded = await _files.UploadImageAsync(image);
+                var uploaded = await _files.UploadImageAsync(image, cancellationToken);
                 if (string.IsNullOrWhiteSpace(uploaded.URL))
                     return (null, null, "The screenshot could not be uploaded. Try again.");
                 return (uploaded.URL, uploaded.PublicId, null);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (BadRequestException ex)
+            {
+                // A renamed non-image stops at the magic-bytes check
+                // with a specific reason; do not flatten it into
+                // "try again" (the banner path already surfaces it).
+                return (null, null, ex.Message);
             }
             catch (Exception ex)
             {

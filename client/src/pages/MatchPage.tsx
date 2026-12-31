@@ -20,6 +20,7 @@ import { getVeto, startVeto } from '../api/veto'
 import { useSession } from '../lib/session'
 import { Countdown } from '../components/Countdown'
 import { toast } from '../lib/toast'
+import { imageSizeError } from '../lib/imageUpload'
 import { useAdminScope } from '../lib/adminScope'
 import type { ChatChannel, ChatMessage, Match, Veto } from '../types'
 
@@ -690,6 +691,7 @@ export default function MatchPage() {
                         <img
                           src={imageSrc(message.imageUrl)}
                           alt="Result screenshot"
+                          loading="lazy"
                           className="mt-2 max-h-64 border border-line-soft"
                         />
                       </a>
@@ -734,7 +736,12 @@ export default function MatchPage() {
                   className="hidden"
                   disabled={played}
                   onChange={(e) => {
-                    setChatFile(e.target.files?.[0] ?? null)
+                    const file = e.target.files?.[0] ?? null
+                    // Same 5 MB pre-check as the ticket forms: refuse here
+                    // with a clear message instead of after a full upload.
+                    const sizeError = imageSizeError(file)
+                    if (sizeError) toast.error(sizeError)
+                    else setChatFile(file)
                     // Reset so the same file can be picked again after sending.
                     e.target.value = ''
                   }}

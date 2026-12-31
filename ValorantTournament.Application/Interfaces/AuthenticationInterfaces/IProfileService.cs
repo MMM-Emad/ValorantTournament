@@ -7,8 +7,8 @@ namespace ValorantTournament.Application.Interfaces.AuthenticationInterfaces
     // exception is GetChangesAsync, which the controller gates to main admins.
     public interface IProfileService
     {
-        Task<ProfileDTO?> GetAsync(string userId);
-        Task<ProfileResponseDTO> UpdateAsync(string userId, UpdateProfileDTO updateDTO);
+        Task<ProfileDTO?> GetAsync(string userId, CancellationToken cancellationToken = default);
+        Task<ProfileResponseDTO> UpdateAsync(string userId, UpdateProfileDTO updateDTO, CancellationToken cancellationToken = default);
 
         // currentRefreshToken is the plain cookie value of the session making the
         // request, so that session survives while every other one is revoked.
@@ -17,9 +17,9 @@ namespace ValorantTournament.Application.Interfaces.AuthenticationInterfaces
 
         Task<ProfileResponseDTO> RequestEmailChangeAsync(string userId, RequestEmailChangeDTO requestDTO,
             CancellationToken cancellationToken = default);
-        Task<ProfileResponseDTO> ConfirmEmailChangeAsync(string userId, ConfirmEmailChangeDTO confirmDTO, string? currentRefreshToken);
+        Task<ProfileResponseDTO> ConfirmEmailChangeAsync(string userId, ConfirmEmailChangeDTO confirmDTO, string? currentRefreshToken, CancellationToken cancellationToken = default);
 
         // Null when no such user exists, so the admin endpoint can answer 404.
-        Task<List<ProfileChangeDTO>?> GetChangesAsync(string userId, int take = 50);
+        Task<List<ProfileChangeDTO>?> GetChangesAsync(string userId, int take = 50, CancellationToken cancellationToken = default);
     }
 }

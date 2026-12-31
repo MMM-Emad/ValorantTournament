@@ -18,6 +18,17 @@ namespace ValorantTournament.Infrastructure.Migrations
                 name: "Tag",
                 table: "Teams");
 
+            // SQL Server refuses to change the collation of a column an
+            // index depends on, and the unique name index has covered
+            // Name since AddingEntities: without dropping it first this
+            // migration fails on a real database. Recreated below, still
+            // unique — under the new collation, so names that differed
+            // only by case or accents under the old one would fail the
+            // recreate and need renaming first.
+            migrationBuilder.DropIndex(
+                name: "IX_Teams_TournamentId_Name",
+                table: "Teams");
+
             migrationBuilder.AlterColumn<string>(
                 name: "Name",
                 table: "Teams",
@@ -28,11 +39,23 @@ namespace ValorantTournament.Infrastructure.Migrations
                 oldClrType: typeof(string),
                 oldType: "nvarchar(50)",
                 oldMaxLength: 50);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Teams_TournamentId_Name",
+                table: "Teams",
+                columns: new[] { "TournamentId", "Name" },
+                unique: true);
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            // Same dependency in reverse: the name index covers the
+            // column whose collation is being restored.
+            migrationBuilder.DropIndex(
+                name: "IX_Teams_TournamentId_Name",
+                table: "Teams");
+
             migrationBuilder.AlterColumn<string>(
                 name: "Name",
                 table: "Teams",
@@ -43,6 +66,12 @@ namespace ValorantTournament.Infrastructure.Migrations
                 oldType: "nvarchar(50)",
                 oldMaxLength: 50,
                 oldCollation: "SQL_Latin1_General_CP1_CI_AS");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Teams_TournamentId_Name",
+                table: "Teams",
+                columns: new[] { "TournamentId", "Name" },
+                unique: true);
 
             migrationBuilder.AddColumn<string>(
                 name: "Tag",

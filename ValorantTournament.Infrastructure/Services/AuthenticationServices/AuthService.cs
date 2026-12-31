@@ -415,7 +415,8 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             return loginResponse;
         }
 
-        public async Task<LoginResponseDTO> LoginWithRefreshTokenAsync(string token)
+        public async Task<LoginResponseDTO> LoginWithRefreshTokenAsync(string token,
+            CancellationToken cancellationToken = default)
         {
             var loginResponse = new LoginResponseDTO();
             var tokenHash = HashToken(token);
@@ -424,7 +425,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 .AsNoTracking()
                 .Where(u => u.RefreshTokens.Any(rf => rf.Token == tokenHash))
                 .Select(u => u.Id)
-                .SingleOrDefaultAsync();
+                .SingleOrDefaultAsync(cancellationToken);
 
             if (userId is null)
             {
@@ -432,8 +433,12 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 return loginResponse;
             }
 
+            // The token stops at the gate: queued behind another tab's
+            // rotation, a disconnected caller abandons before anything
+            // is revoked; once inside, the rotation commits whole or
+            // the new cookie exists only in a response nobody received.
             var gate = SessionGateFor(userId);
-            await gate.WaitAsync();
+            await gate.WaitAsync(cancellationToken);
             try
             {
                 // Reload inside the gate: whatever another tab rotated a moment
@@ -629,7 +634,8 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             return response;
         }
 
-        public async Task<ResetPasswordResponseDTO> ResetPasswordAsync(ResetPasswordDTO resetPasswordDto)
+        public async Task<ResetPasswordResponseDTO> ResetPasswordAsync(ResetPasswordDTO resetPasswordDto,
+            CancellationToken cancellationToken = default)
         {
             var response = new ResetPasswordResponseDTO();
 
@@ -668,7 +674,10 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // a concurrency error, and burn the one code in the inbox.
             // Reloaded inside the gate for the same reason refresh reloads.
             var gate = SessionGateFor(user.Id);
-            await gate.WaitAsync();
+            // Queued, a disconnect abandons before the code is spent;
+            // inside the gate the reset runs to commit for the same
+            // reason the refresh rotation does.
+            await gate.WaitAsync(cancellationToken);
             try
             {
             _context.ChangeTracker.Clear();
@@ -1132,7 +1141,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             }
             catch
             {
-                otpService.ReleaseOtp(email);
+                otpService.ReleaseOtp(email, otp);
                 throw;
             }
         }

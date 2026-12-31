@@ -27,6 +27,21 @@ function skipsRefresh(url: string) {
   return noRefreshPaths.some((path) => url.includes(path))
 }
 
+// Pages that need an account, for the session-ended bounce to /login.
+// The match page itself is public (spectators watch it signed out), so
+// only its veto sub-page counts: listing '/matches/' bounced a spectator
+// whose long-dead session finally failed refresh off a public page.
+function redirectToLoginIfProtected() {
+  const { pathname } = window.location
+  const protectedPath =
+    ['/team', '/invites', '/profile', '/admin'].some((p) => pathname.startsWith(p)) ||
+    /^\/matches\/[^/]+\/veto(?:\/|$)/.test(pathname)
+  if (protectedPath && !pathname.startsWith('/login')) {
+    const from = pathname + window.location.search
+    window.location.href = `/login?from=${encodeURIComponent(from)}`
+  }
+}
+
 api.interceptors.request.use(async (config) => {
   let token = tokenStore.get()
   // After a reload the profile is restored but the access token is not: it is
@@ -89,14 +104,7 @@ async function requestRefresh(startedForId: string | undefined): Promise<string 
       session.clear()
       // Only bounce from pages that need an account; a public page
       // simply continues as a guest.
-      const protectedPath =
-        ['/team', '/invites', '/profile', '/admin', '/matches/'].some((p) =>
-          window.location.pathname.startsWith(p),
-        )
-      if (protectedPath && !window.location.pathname.startsWith('/login')) {
-        const from = window.location.pathname + window.location.search
-        window.location.href = `/login?from=${encodeURIComponent(from)}`
-      }
+      redirectToLoginIfProtected()
       return null
     }
     if (!token) {
@@ -202,13 +210,7 @@ api.interceptors.response.use(
       session.clear()
       // Only bounce from pages that need an account. Landing on a public
       // page with a long-dead session just continues as a guest.
-      const protectedPath = ['/team', '/invites', '/profile', '/admin', '/matches/'].some((p) =>
-        window.location.pathname.startsWith(p),
-      )
-      if (protectedPath && !window.location.pathname.startsWith('/login')) {
-        const from = window.location.pathname + window.location.search
-        window.location.href = `/login?from=${encodeURIComponent(from)}`
-      }
+      redirectToLoginIfProtected()
     }
 
     return Promise.reject(error)

@@ -1,14 +1,30 @@
-﻿import AdminFeedbackList from './admin/FeedbackPage'
+﻿import { Suspense, lazy } from 'react'
 import FeedbackForm from '../components/FeedbackForm'
-import { Panel, SectionTitle } from '../components/ui'
+import { Panel, PanelSkeleton, SectionTitle, SkeletonRegion } from '../components/ui'
 import { useSession } from '../lib/session'
 import { CONTACT_EMAIL } from './ContactPage'
+
+// The admin list is code-split like the other admin pages: players
+// opening the form never download it.
+const AdminFeedbackList = lazy(() => import('./admin/FeedbackPage'))
 
 // One page for both audiences: players get the form, admins get the list.
 export default function FeedbackPage() {
   const user = useSession()
   if (user?.role === 'Admin') {
-    return <AdminFeedbackList />
+    return (
+      <Suspense
+        fallback={
+          <div className="mx-auto max-w-6xl px-5 py-14">
+            <SkeletonRegion label="Loading page">
+              <PanelSkeleton lines={5} />
+            </SkeletonRegion>
+          </div>
+        }
+      >
+        <AdminFeedbackList />
+      </Suspense>
+    )
   }
 
   return (

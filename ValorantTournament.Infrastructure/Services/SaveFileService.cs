@@ -31,10 +31,11 @@ namespace ValorantTournament.Infrastructure.Services
             _logger = logger;
         }
 
-        public async Task<SaveFileResultDTO> UploadImageAsync(IFormFile file)
+        public async Task<SaveFileResultDTO> UploadImageAsync(IFormFile file,
+            CancellationToken cancellationToken = default)
         {
             ValidateFile(file, MaxSize);
-            await ValidateImageAsync(file);
+            await ValidateImageAsync(file, cancellationToken);
 
             // The stream belongs to the request body; Cloudinary reads it during the
             // upload, so it is released straight after instead of waiting for the GC.
@@ -46,7 +47,7 @@ namespace ValorantTournament.Infrastructure.Services
                 PublicId = Guid.NewGuid().ToString()
             };
 
-            var result = await _cloudinary.UploadAsync(uploadParams);
+            var result = await _cloudinary.UploadAsync(uploadParams, cancellationToken);
             if (result.Error is not null || result.SecureUrl is null)
             {
                 _logger.LogError("Cloudinary image upload failed: {Error}",
@@ -57,7 +58,8 @@ namespace ValorantTournament.Infrastructure.Services
             return new SaveFileResultDTO { URL = result.SecureUrl.ToString(), PublicId = result.PublicId };
         }
 
-        public async Task<SaveFileResultDTO> UploadRawFileAsync(IFormFile file)
+        public async Task<SaveFileResultDTO> UploadRawFileAsync(IFormFile file,
+            CancellationToken cancellationToken = default)
         {
             ValidateFile(file, MaxSize);
 
@@ -69,7 +71,11 @@ namespace ValorantTournament.Infrastructure.Services
                 PublicId = Guid.NewGuid().ToString()
             };
 
-            var result = await _cloudinary.UploadAsync(uploadParams);
+            // "raw" explicitly: the one-argument call resolved to the
+            // image overload (RawUploadParams derives from it), so a
+            // raw file was uploaded as an image.
+            var result = await _cloudinary.UploadAsync(
+                uploadParams, "raw", cancellationToken);
             if (result.Error is not null || result.SecureUrl is null)
             {
                 _logger.LogError("Cloudinary raw upload failed: {Error}",
@@ -97,13 +103,36 @@ namespace ValorantTournament.Infrastructure.Services
         }
 
         public async Task<IReadOnlyList<string>> DeleteFilesAsync(
-            IReadOnlyCollection<string> publicIds, string resourceType)
+            IReadOnlyCollection<string> publicIds, string resourceType,
+            CancellationToken cancellationToken = default)
         {
             var ids = publicIds
                 .Where(id => !string.IsNullOrWhiteSpace(id))
                 .Distinct()
                 .ToList();
             if (ids.Count == 0) return Array.Empty<string>();
+
+            // One asset goes through the upload API's Destroy, like
+            // DeleteFileAsync, not the admin API: the admin API has
+            // its own much tighter rate limit, and the common cleanup
+            // (one screenshot from a revert, a guest close, a refused
+            // send) was spending it a call at a time until a real
+            // bulk purge found the quota gone.
+            if (ids.Count == 1)
+            {
+                try
+                {
+                    return await DeleteFileAsync(ids[0], resourceType)
+                        ? Array.Empty<string>()
+                        : ids;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex,
+                        "Cloudinary delete failed for {PublicId}", ids[0]);
+                    return ids;
+                }
+            }
 
             var type = resourceType == "raw" ? ResourceType.Raw : ResourceType.Image;
             var failed = new List<string>();
@@ -112,7 +141,9 @@ namespace ValorantTournament.Infrastructure.Services
             {
                 try
                 {
-                    var result = await _cloudinary.DeleteResourcesAsync(type, chunk);
+                    var result = await _cloudinary.DeleteResourcesAsync(
+                        new DelResParams { PublicIds = chunk.ToList(), ResourceType = type },
+                        cancellationToken);
                     foreach (var id in chunk)
                     {
                         // "deleted" and "not_found" both mean the asset is
@@ -127,6 +158,10 @@ namespace ValorantTournament.Infrastructure.Services
                         _logger.LogWarning(
                             "Cloudinary bulk delete reported an error: {Error}",
                             result.Error.Message);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {
@@ -145,7 +180,7 @@ namespace ValorantTournament.Infrastructure.Services
         private static readonly HashSet<string> ImageContentTypes =
             new(StringComparer.OrdinalIgnoreCase) { "image/png", "image/jpeg", "image/webp" };
 
-        private static async Task ValidateImageAsync(IFormFile file)
+        private static async Task ValidateImageAsync(IFormFile file, CancellationToken cancellationToken)
         {
             if (!ImageExtensions.Contains(Path.GetExtension(file.FileName))
                 || !ImageContentTypes.Contains(file.ContentType))
@@ -157,7 +192,7 @@ namespace ValorantTournament.Infrastructure.Services
             var header = new byte[12];
             int read;
             using (var stream = file.OpenReadStream())
-                read = await stream.ReadAsync(header.AsMemory(0, header.Length));
+                read = await stream.ReadAsync(header.AsMemory(0, header.Length), cancellationToken);
 
             bool png = read >= 8
                 && header.AsSpan(0, 8).SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });

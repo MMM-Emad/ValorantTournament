@@ -397,7 +397,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             await transaction.CommitAsync();
 
-            return await GetByIdAsync(matchId, true);
+            return await WithAffectedAsync(match);
         }
 
         public async Task<MatchResponseDTO> ForfeitAsync(int matchId, ForfeitMatchDTO forfeitMatchDTO, string adminUserId)
@@ -507,7 +507,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             await transaction.CommitAsync();
 
-            return await GetByIdAsync(matchId, true);
+            return await WithAffectedAsync(match);
         }
 
         public async Task<MatchResponseDTO> RevertResultAsync(int matchId, RevertMatchDTO revertMatchDTO, string adminUserId)
@@ -667,7 +667,44 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await MatchChatAssets.DeleteQuietlyAsync(
                 _files, _logger, orphanedScreenshots);
 
-            return await GetByIdAsync(matchId, true);
+            // The downstream closure was already walked for the veto
+            // cleanup; those rooms (vetoes cleared, teams pulled out)
+            // are exactly the ones that must refetch.
+            var response = await GetByIdAsync(matchId, true);
+            response.AffectedMatchIds = downstreamIds.Prepend(matchId).ToList();
+            return response;
+        }
+
+        // The match plus its whole downstream winner/loser closure:
+        // a deciding result places the winner and loser into the
+        // next matches, and ResolveAsync may walk them further
+        // through byes or withdrawal forfeits, cancelling vetoes on
+        // the way. One projection of ids/links, like LockMessageAsync.
+        private async Task<MatchResponseDTO> WithAffectedAsync(Match match)
+        {
+            var response = await GetByIdAsync(match.Id, true);
+            if (match.NextMatchId is null && match.LoserNextMatchId is null)
+            {
+                response.AffectedMatchIds = new List<int> { match.Id };
+                return response;
+            }
+
+            var links = await _context.Matches
+                .AsNoTracking()
+                .Where(m => m.TournamentId == match.TournamentId)
+                .Select(m => new { m.Id, m.NextMatchId, m.LoserNextMatchId })
+                .ToListAsync();
+            var stubs = links.Select(l => new Match
+            {
+                Id = l.Id,
+                NextMatchId = l.NextMatchId,
+                LoserNextMatchId = l.LoserNextMatchId,
+            }).ToList();
+            response.AffectedMatchIds = BracketResolver
+                .DownstreamIds(stubs, match)
+                .Prepend(match.Id)
+                .ToList();
+            return response;
         }
 
         // The mid-series correction: an admin who mistypes map 1 of a BO3 used

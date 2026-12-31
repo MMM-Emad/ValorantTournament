@@ -8,9 +8,12 @@
         // mail quota cannot be drained through one inbox.
         bool TryGenerateAndStoreOtp(string email, out string otpCode);
 
-        // The send failed after the code was stored: drop the code and the
-        // cooldown so the player can retry, keeping the hourly count.
-        void ReleaseOtp(string email);
+        // The send failed after the code was stored: drop the code and
+        // refund its send-budget stamp, so a provider outage cannot spend
+        // the player's five hourly sends on codes that never arrived.
+        // The code identifies which send failed: a slow failure must not
+        // release a newer code that replaced it meanwhile.
+        void ReleaseOtp(string email, string otpCode);
 
         bool ValidateOtp(string email, string providedOtp);
     }

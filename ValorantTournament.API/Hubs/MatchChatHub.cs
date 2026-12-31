@@ -79,6 +79,28 @@ namespace ValorantTournament.API.Hubs
         public static string GroupName(int matchId, int? teamId = null) =>
             teamId is null ? $"match-{matchId}" : $"match-{matchId}-team-{teamId}";
 
+        // Push a change to every affected match room, not only the
+        // match that was acted on: a deciding result places teams
+        // into the next/loser matches (and the resolver may walk
+        // them further through byes), a revert pulls them back out
+        // and clears downstream vetoes, a withdrawal forfeits and
+        // advances survivors, a round-time move opens or locks a
+        // whole round. Captains already sitting on those match/veto
+        // pages refetch on either event; both are sent because a
+        // downstream veto may have been cancelled or cleared along
+        // with the match change. Per-id sends keep the payload the
+        // id of the room being told.
+        public static async Task BroadcastChangedAsync(
+            IHubContext<MatchChatHub> hub, IEnumerable<int> matchIds)
+        {
+            foreach (var matchId in matchIds.Distinct())
+            {
+                var group = hub.Clients.Group(GroupName(matchId));
+                await group.SendAsync("MatchChanged", matchId);
+                await group.SendAsync("VetoChanged", matchId);
+            }
+        }
+
         public Task<bool> JoinMatch(int matchId) => JoinRoomAsync(matchId, null);
 
         public Task<bool> JoinPrivateChat(int matchId, int teamId) => JoinRoomAsync(matchId, teamId);

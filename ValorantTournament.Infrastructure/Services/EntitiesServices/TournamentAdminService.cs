@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using ValorantTournament.Application.DTOs.PlayerDTOs;
 using ValorantTournament.Application.DTOs.TournamentDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
@@ -15,20 +16,25 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
     {
         private readonly AppDbContext _context;
         private readonly UserManager<AppUser> _userManager;
+        private readonly IMemoryCache? _cache;
 
         // Scoped per request: the authorization filter and the controller
         // both ask these questions in one request (Veto Reset and Team
         // Rename asked twice), so answers are cached for the request
-        // instead of re-querying. Nothing here outlives the request, so a
-        // revoked admin is still refused on their next call.
+        // instead of re-querying. The tournament-admin fact also rides
+        // TournamentAdminCache across requests, invalidated on every
+        // add/remove, so a revoked admin is still refused on their next
+        // call; the main-admin fact is never cached past the request.
         private readonly Dictionary<string, bool> _mainAdminCache = new();
         private readonly Dictionary<(int, string), bool> _tournamentAdminCache = new();
         private readonly Dictionary<(TournamentScope, int), int?> _resolveCache = new();
 
-        public TournamentAdminService(AppDbContext context, UserManager<AppUser> userManager)
+        public TournamentAdminService(AppDbContext context, UserManager<AppUser> userManager,
+            IMemoryCache? cache = null)
         {
             _context = context;
             _userManager = userManager;
+            _cache = cache;
         }
 
         public async Task<bool> IsMainAdminAsync(string? userId)
@@ -56,9 +62,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (_tournamentAdminCache.TryGetValue((tournamentId, userId), out var cached))
                 return cached;
 
+            // Version first, query second: an add/remove committing
+            // between the two bumps the version, and this answer is then
+            // stored under the orphaned old version (see the cache).
+            var version = TournamentAdminCache.Version;
+            if (TournamentAdminCache.TryGet(_cache, version, tournamentId, userId, out var shared))
+            {
+                _tournamentAdminCache[(tournamentId, userId)] = shared;
+                return shared;
+            }
+
             var result = await _context.TournamentAdmins
                 .AsNoTracking()
                 .AnyAsync(a => a.TournamentId == tournamentId && a.UserId == userId);
+            TournamentAdminCache.Set(_cache, version, tournamentId, userId, result);
             _tournamentAdminCache[(tournamentId, userId)] = result;
             return result;
         }
@@ -68,9 +85,27 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (string.IsNullOrWhiteSpace(userId))
                 return false;
 
-            if (_mainAdminCache.TryGetValue(userId, out var main)
-                && _tournamentAdminCache.TryGetValue((tournamentId, userId), out var scoped))
-                return main || scoped;
+            // A cached true settles it on its own: requiring both facts
+            // before answering meant a caller who had just proved one
+            // (the filter's tournament-admin check, a main-admin check)
+            // still paid the combined query below.
+            if ((_mainAdminCache.TryGetValue(userId, out var main) && main)
+                || (_tournamentAdminCache.TryGetValue((tournamentId, userId), out var scoped) && scoped))
+                return true;
+            if (_mainAdminCache.ContainsKey(userId)
+                && _tournamentAdminCache.ContainsKey((tournamentId, userId)))
+                return false;
+
+            var version = TournamentAdminCache.Version;
+            if (TournamentAdminCache.TryGet(_cache, version, tournamentId, userId, out var shared))
+            {
+                _tournamentAdminCache[(tournamentId, userId)] = shared;
+                if (shared)
+                    return true;
+                // Scoped is settled false; only the main-admin fact is
+                // left, and it is never cached past the request.
+                return await IsMainAdminAsync(userId);
+            }
 
             // One query for both facts instead of two sequential round
             // trips on every tournament-scoped request.
@@ -89,6 +124,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             _mainAdminCache[userId] = facts?.IsMain ?? false;
             _tournamentAdminCache[(tournamentId, userId)] = facts?.IsScoped ?? false;
+            TournamentAdminCache.Set(
+                _cache, version, tournamentId, userId, facts?.IsScoped ?? false);
             return (facts?.IsMain ?? false) || (facts?.IsScoped ?? false);
         }
 
@@ -346,6 +383,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var result = await AddCoreAsync(tournamentId, email, addedByUserId);
             await scope.CommitAsync();
+            if (result.IsSuccess && result.Admin is not null)
+            {
+                // After the commit, so a check starting now reloads the
+                // row that just landed instead of a cached refusal.
+                TournamentAdminCache.Bump();
+                _tournamentAdminCache[(tournamentId, result.Admin.UserId)] = true;
+            }
             return result;
         }
 
@@ -439,6 +483,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // bracket and its matches stay exactly as they are.
             _context.TournamentAdmins.Remove(row);
             await _context.SaveChangesAsync();
+
+            // After the save, so the removed admin's next check reloads
+            // instead of riding a cached true.
+            TournamentAdminCache.Bump();
+            _tournamentAdminCache[(tournamentId, userId)] = false;
 
             return new TournamentAdminResponseDTO { IsSuccess = true, Message = "Tournament admin removed." };
         }

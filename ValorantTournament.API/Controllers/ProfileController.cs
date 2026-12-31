@@ -28,7 +28,7 @@ namespace ValorantTournament.API.Controllers
         [HttpGet]
         public async Task<IActionResult> Get()
         {
-            var profile = await _profileService.GetAsync(CurrentUserId!);
+            var profile = await _profileService.GetAsync(CurrentUserId!, HttpContext.RequestAborted);
             if (profile is null)
                 return NotFound(ApiResponse.NotFound("Account not found."));
 
@@ -38,7 +38,7 @@ namespace ValorantTournament.API.Controllers
         [HttpPut]
         public async Task<IActionResult> Update([FromBody] UpdateProfileDTO updateDTO)
         {
-            var result = await _profileService.UpdateAsync(CurrentUserId!, updateDTO);
+            var result = await _profileService.UpdateAsync(CurrentUserId!, updateDTO, HttpContext.RequestAborted);
             return Respond(result);
         }
 
@@ -69,7 +69,8 @@ namespace ValorantTournament.API.Controllers
         public async Task<IActionResult> ConfirmEmailChange([FromBody] ConfirmEmailChangeDTO confirmDTO)
         {
             var result = await _profileService.ConfirmEmailChangeAsync(
-                CurrentUserId!, confirmDTO, Request.Cookies["refreshToken"]);
+                CurrentUserId!, confirmDTO, Request.Cookies["refreshToken"],
+                HttpContext.RequestAborted);
             return Respond(result);
         }
 
@@ -79,7 +80,7 @@ namespace ValorantTournament.API.Controllers
         [HttpGet("{userId}/changes")]
         public async Task<IActionResult> GetChanges(string userId, [FromQuery] int take = 50)
         {
-            var changes = await _profileService.GetChangesAsync(userId, take);
+            var changes = await _profileService.GetChangesAsync(userId, take, HttpContext.RequestAborted);
             if (changes is null)
                 return NotFound(ApiResponse.NotFound("Account not found."));
 

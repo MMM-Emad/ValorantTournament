@@ -29,7 +29,17 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
         private static readonly TimeSpan ResendCooldown = TimeSpan.FromSeconds(60);
         private const int MaxSendsPerHour = 5;
 
-        private sealed record SendBudget(List<DateTimeOffset> SentAt);
+        // Failed sends are refunded against the five above (see
+        // ReleaseOtp), so attempts as a whole need their own ceiling:
+        // without it an address whose mail always fails could be used to
+        // hammer the provider for an hour, bounded only by the per-IP
+        // rate limiter. Fifteen leaves room for a flaky provider and a
+        // few retries after it recovers.
+        private const int MaxAttemptsPerHour = 15;
+
+        private sealed record SendStamp(DateTimeOffset At, bool Failed);
+
+        private sealed record SendBudget(List<SendStamp> SentAt);
 
         private sealed record OtpEntry(string Code, int Attempts, DateTimeOffset ExpiresAt);
 
@@ -46,11 +56,13 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
                 var budgetKey = BudgetKey(email);
                 _cache.TryGetValue(budgetKey, out SendBudget? budget);
                 var sentAt = budget?.SentAt
-                    .Where(t => t > now.AddHours(-1))
-                    .ToList() ?? new List<DateTimeOffset>();
+                    .Where(t => t.At > now.AddHours(-1))
+                    .ToList() ?? new List<SendStamp>();
+                var delivered = sentAt.Where(t => !t.Failed).ToList();
 
-                if (sentAt.Count >= MaxSendsPerHour ||
-                    (sentAt.Count > 0 && sentAt[^1] > now - ResendCooldown))
+                if (delivered.Count >= MaxSendsPerHour ||
+                    sentAt.Count >= MaxAttemptsPerHour ||
+                    (delivered.Count > 0 && delivered[^1].At > now - ResendCooldown))
                 {
                     // Refused: the code already in the player's inbox stays
                     // valid instead of being silently replaced.
@@ -62,26 +74,46 @@ namespace ValorantTournament.Infrastructure.Services.EmailVerficationServices
                 var entry = new OtpEntry(otpCode, 0, now.Add(_expirationTime));
                 _cache.Set(CacheKey(email), entry, _expirationTime);
 
-                sentAt.Add(now);
+                sentAt.Add(new SendStamp(now, Failed: false));
                 _cache.Set(budgetKey, new SendBudget(sentAt), TimeSpan.FromHours(1));
                 return true;
             }
         }
 
-        public void ReleaseOtp(string email)
+        public void ReleaseOtp(string email, string otpCode)
         {
             lock (_gate)
             {
+                // Only the code that failed is released. A send slow enough
+                // to outlive the cooldown can be replaced by a newer code;
+                // releasing by address alone would delete that live code
+                // and refund the wrong stamp.
+                if (!_cache.TryGetValue(CacheKey(email), out OtpEntry? entry)
+                    || entry is null
+                    || !string.Equals(entry.Code, otpCode, StringComparison.Ordinal))
+                    return;
+
                 _cache.Remove(CacheKey(email));
 
-                // Drop the cooldown stamp so a failed send can be retried at
-                // once; the hourly count keeps the failed attempt.
+                // Refund the stamp, do not just age it past the cooldown:
+                // ageing kept the failed attempt in the five-an-hour
+                // count, so five provider failures locked the player out
+                // for the hour with no code ever delivered — the same
+                // lockout the email-change budget already refunds. The
+                // stamp stays in the list as a failed attempt, which is
+                // what MaxAttemptsPerHour counts.
                 var budgetKey = BudgetKey(email);
-                if (_cache.TryGetValue(budgetKey, out SendBudget? budget) && budget is not null
-                    && budget.SentAt.Count > 0)
+                if (_cache.TryGetValue(budgetKey, out SendBudget? budget) && budget is not null)
                 {
                     var sentAt = budget.SentAt.ToList();
-                    sentAt[^1] = DateTimeOffset.UtcNow - ResendCooldown;
+                    for (var i = sentAt.Count - 1; i >= 0; i--)
+                    {
+                        if (!sentAt[i].Failed)
+                        {
+                            sentAt[i] = sentAt[i] with { Failed = true };
+                            break;
+                        }
+                    }
                     _cache.Set(budgetKey, new SendBudget(sentAt), TimeSpan.FromHours(1));
                 }
             }

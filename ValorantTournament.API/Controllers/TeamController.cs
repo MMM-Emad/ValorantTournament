@@ -2,8 +2,10 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.SignalR;
 using System.Security.Claims;
 using ValorantTournament.API.Authorization;
+using ValorantTournament.API.Hubs;
 using ValorantTournament.API.RateLimiting;
 using ValorantTournament.Application.DTOs.TeamDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
@@ -17,11 +19,14 @@ namespace ValorantTournament.API.Controllers
     {
         private readonly ITeamService _teamService;
         private readonly ITournamentAdminService _tournamentAdmins;
+        private readonly IHubContext<MatchChatHub> _hub;
 
-        public TeamController(ITeamService teamService, ITournamentAdminService tournamentAdmins)
+        public TeamController(ITeamService teamService, ITournamentAdminService tournamentAdmins,
+            IHubContext<MatchChatHub> hub)
         {
             _teamService = teamService;
             _tournamentAdmins = tournamentAdmins;
+            _hub = hub;
         }
 
         [HttpGet("tournament/{tournamentId:int}")]
@@ -377,6 +382,9 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(badRequest);
             }
 
+            // The team's open matches just became forfeits and the
+            // survivors moved downstream; those rooms refetch live.
+            await MatchChatHub.BroadcastChangedAsync(_hub, result.AffectedMatchIds);
             var response = ApiResponse.Success(result, "Withdrawal approved");
             return Ok(response);
         }
@@ -411,6 +419,7 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(badRequest);
             }
 
+            await MatchChatHub.BroadcastChangedAsync(_hub, result.AffectedMatchIds);
             var response = ApiResponse.Success(result, "Team disqualified");
             return Ok(response);
         }

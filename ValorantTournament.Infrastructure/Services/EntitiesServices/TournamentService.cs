@@ -211,6 +211,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
+            // The creator's admin row landed with the tournament; drop
+            // any cached refusal for the pair.
+            TournamentAdminCache.Bump();
 
             return new TournamentResponseDTO
             {
@@ -406,7 +409,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             };
         }
 
-        public async Task<TournamentResponseDTO> SetBannerAsync(int id, IFormFile? banner)
+        public async Task<TournamentResponseDTO> SetBannerAsync(int id, IFormFile? banner,
+            CancellationToken cancellationToken = default)
         {
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == id);
 
@@ -431,7 +435,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             try
             {
-                uploaded = await _files.UploadImageAsync(banner);
+                uploaded = await _files.UploadImageAsync(banner, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (ValorantTournament.Application.Exceptions.BadRequestException ex)
             {
@@ -537,7 +545,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Discord invite saved",
-                Tournament = ToDTO(tournament, teamCount)
+                // The invite stays editable on a finished tournament, so
+                // this response has to carry the champion like the reads
+                // do, or saving a link blanks it until the next fetch.
+                Tournament = ToDTO(tournament, teamCount,
+                    await ChampionNameAsync(tournament))
             };
         }
 
@@ -604,6 +616,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             await transaction.CommitAsync();
             PublicReadCache.Bump();
+            // Its admin rows cascaded away with it; a cached true must
+            // not keep answering for a tournament that no longer exists.
+            TournamentAdminCache.Bump();
 
             // After the commit, so a rolled-back delete keeps its banner
             // and its chat screenshots.

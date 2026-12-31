@@ -112,7 +112,7 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(response);
             }
 
-            var result = await _authService.LoginWithRefreshTokenAsync(token);
+            var result = await _authService.LoginWithRefreshTokenAsync(token, HttpContext.RequestAborted);
             if (result.ClearRefreshCookie)
                 Response.Cookies.Delete("refreshToken", CookieOptions());
             if (!result.IsAuthenticated)
@@ -176,7 +176,7 @@ namespace ValorantTournament.API.Controllers
         public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordDTO resetPasswordDTO)
         {
             var response = new ApiResponse();
-            var result = await _authService.ResetPasswordAsync(resetPasswordDTO);
+            var result = await _authService.ResetPasswordAsync(resetPasswordDTO, HttpContext.RequestAborted);
             if (!result.IsAuthenticated)
             {
                 response = ApiResponse.BadRequest(new List<string> { result.Message }, HttpStatusCode.BadRequest);

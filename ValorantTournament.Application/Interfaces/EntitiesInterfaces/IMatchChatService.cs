@@ -12,6 +12,6 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
         // beforeId pages backwards: the latest page when null, otherwise
         // the page of messages older than that id.
         Task<MatchChatResponseDTO> GetAsync(int matchId, string userId, bool isAdmin, int? teamId = null, int? beforeId = null);
-        Task<MatchMessageResponseDTO> SendAsync(int matchId, string userId, bool isAdmin, string? body, IFormFile? image, int? teamId = null);
+        Task<MatchMessageResponseDTO> SendAsync(int matchId, string userId, bool isAdmin, string? body, IFormFile? image, int? teamId = null, CancellationToken cancellationToken = default);
     }
 }

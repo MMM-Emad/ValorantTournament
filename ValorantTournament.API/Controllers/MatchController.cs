@@ -29,9 +29,15 @@ namespace ValorantTournament.API.Controllers
         }
 
         // Captains watching the match/veto page refetch on this instead of
-        // staring at a stale score until a manual refresh.
-        private Task BroadcastMatchChangedAsync(int matchId) =>
-            _hub.Clients.Group(MatchChatHub.GroupName(matchId)).SendAsync("MatchChanged", matchId);
+        // staring at a stale score until a manual refresh. The service
+        // names every match the change touched (downstream included);
+        // the acted-on match is the fallback for a change that stayed
+        // inside it (a time move, a removed map result).
+        private Task BroadcastMatchChangedAsync(int matchId, MatchResponseDTO? result = null) =>
+            MatchChatHub.BroadcastChangedAsync(_hub,
+                result is { AffectedMatchIds.Count: > 0 }
+                    ? result.AffectedMatchIds
+                    : new[] { matchId });
 
         [HttpGet("tournament/{tournamentId:int}")]
         public async Task<IActionResult> GetByTournament(int tournamentId)
@@ -89,7 +95,7 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(badRequest);
             }
 
-            await BroadcastMatchChangedAsync(id);
+            await BroadcastMatchChangedAsync(id, result);
             var response = ApiResponse.Success(result, "Map result saved");
             return Ok(response);
         }
@@ -125,7 +131,7 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(badRequest);
             }
 
-            await BroadcastMatchChangedAsync(id);
+            await BroadcastMatchChangedAsync(id, result);
             var response = ApiResponse.Success(result, "Forfeit recorded");
             return Ok(response);
         }
@@ -142,7 +148,7 @@ namespace ValorantTournament.API.Controllers
                 return BadRequest(badRequest);
             }
 
-            await BroadcastMatchChangedAsync(id);
+            await BroadcastMatchChangedAsync(id, result);
             var response = ApiResponse.Success(result, "Result reverted");
             return Ok(response);
         }

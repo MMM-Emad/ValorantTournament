@@ -1,7 +1,9 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using ValorantTournament.Application.DTOs.ChatDTOs;
+using ValorantTournament.Application.Exceptions;
 using ValorantTournament.Application.Interfaces;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
@@ -192,7 +194,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             bool isAdmin,
             string? body,
             IFormFile? image,
-            int? teamId = null)
+            int? teamId = null,
+            CancellationToken cancellationToken = default)
         {
             var refusal = await WriteRefusalAsync(matchId, userId, isAdmin, teamId);
             if (refusal is not null)
@@ -215,7 +218,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             if (image is not null)
             {
-                var saved = await SaveImageAsync(image);
+                var saved = await SaveImageAsync(image, cancellationToken);
 
                 if (saved.Error is not null)
                     return new MatchMessageResponseDTO { IsSuccess = false, Message = saved.Error };
@@ -349,11 +352,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 await _context.SaveChangesAsync();
                 return room;
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex) when (IsUniqueViolation(ex))
             {
-                // The other first message won the unique index; use its room.
+                // The other first message won the unique index; use its
+                // room. Only a unique violation means that: any other
+                // failure (the match was deleted under us, a dropped
+                // connection) used to fall into this catch too and
+                // surface as a bare "sequence contains no elements"
+                // from the re-read, masking the real error.
                 _context.Entry(room).State = EntityState.Detached;
-                return await _context.MatchRooms.FirstAsync(r => r.MatchId == matchId && r.TeamId == teamId);
+                var winner = await _context.MatchRooms
+                    .FirstOrDefaultAsync(r => r.MatchId == matchId && r.TeamId == teamId);
+                if (winner is not null) return winner;
+                throw;
             }
         }
 
@@ -370,6 +381,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         private async Task<Dictionary<string, string>> NamesAsync(List<string> userIds)
         {
+            // An empty room asks for no names; without the guard that
+            // was still a round trip with an always-false predicate.
+            if (userIds.Count == 0) return new Dictionary<string, string>();
+
             var users = await _context.Users
                 .AsNoTracking()
                 .Where(u => userIds.Contains(u.Id))
@@ -391,7 +406,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             TeamId = teamId
         };
 
-        private async Task<(string? Url, string? PublicId, string? Error)> SaveImageAsync(IFormFile image)
+        private async Task<(string? Url, string? PublicId, string? Error)> SaveImageAsync(
+            IFormFile image, CancellationToken cancellationToken)
         {
             if (image.Length == 0)
                 return (null, null, "The screenshot is empty.");
@@ -406,12 +422,23 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             try
             {
-                var uploaded = await _files.UploadImageAsync(image);
+                var uploaded = await _files.UploadImageAsync(image, cancellationToken);
 
                 if (string.IsNullOrWhiteSpace(uploaded.URL))
                     return (null, null, "The screenshot could not be uploaded. Try again.");
 
                 return (uploaded.URL, uploaded.PublicId, null);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (BadRequestException ex)
+            {
+                // A renamed non-image stops at the magic-bytes check
+                // with a specific reason; do not flatten it into
+                // "try again" (the banner path already surfaces it).
+                return (null, null, ex.Message);
             }
             catch (Exception ex)
             {
@@ -419,6 +446,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 _logger.LogError(ex, "Screenshot upload failed");
                 return (null, null, "The screenshot could not be uploaded. Try again.");
             }
+        }
+
+        // 2601/2627: unique index / unique constraint. The message
+        // check covers the SQLite test database, which has no
+        // SqlException. Same rule as the ticket service.
+        private static bool IsUniqueViolation(Exception ex)
+        {
+            for (var current = ex; current is not null; current = current.InnerException)
+            {
+                if (current is SqlException sql && sql.Number is 2601 or 2627)
+                    return true;
+                if (current.Message.Contains(
+                        "UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
         }
     }
 }

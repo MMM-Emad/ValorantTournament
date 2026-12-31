@@ -42,7 +42,7 @@ namespace ValorantTournament.Infrastructure.Services
                         using var scope = _scopeFactory.CreateScope();
                         var tickets = scope.ServiceProvider
                             .GetRequiredService<ISupportTicketService>();
-                        await tickets.PurgeExpiredAsync();
+                        await tickets.PurgeExpiredAsync(stoppingToken);
                     }
                     catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                     {

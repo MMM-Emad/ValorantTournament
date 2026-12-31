@@ -59,7 +59,7 @@ namespace ValorantTournament.API.Controllers
         public async Task<IActionResult> Send(int matchId, [FromForm] SendMatchMessageForm form)
         {
             var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, CurrentUserId);
-            var result = await _matchChatService.SendAsync(matchId, CurrentUserId!, canManage, form.Body, form.Image, form.TeamId);
+            var result = await _matchChatService.SendAsync(matchId, CurrentUserId!, canManage, form.Body, form.Image, form.TeamId, HttpContext.RequestAborted);
 
             if (!result.IsSuccess)
             {

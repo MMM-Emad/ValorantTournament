@@ -1,4 +1,5 @@
-﻿using ValorantTournament.Application.DTOs.MatchDTOs;
+﻿using System.Text.Json.Serialization;
+using ValorantTournament.Application.DTOs.MatchDTOs;
 
 namespace ValorantTournament.Application.DTOs.BracketDTOs
 {
@@ -33,6 +34,12 @@ namespace ValorantTournament.Application.DTOs.BracketDTOs
         public bool IsSuccess { get; set; }
         public string Message { get; set; } = string.Empty;
         public BracketDTO? Bracket { get; set; }
+        // Internal only, never serialized: every match in the round
+        // whose time moved, so the controller can push MatchChanged/
+        // VetoChanged to those rooms. Without it a captain waiting on
+        // a locked match never saw it open (or move) live.
+        [JsonIgnore]
+        public List<int> AffectedMatchIds { get; set; } = new();
     }
 
     public class GenerateBracketDTO

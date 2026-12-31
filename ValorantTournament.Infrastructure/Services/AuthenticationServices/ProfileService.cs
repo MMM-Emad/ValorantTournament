@@ -361,7 +361,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             _logger = logger;
         }
 
-        public async Task<ProfileDTO?> GetAsync(string userId)
+        public async Task<ProfileDTO?> GetAsync(string userId, CancellationToken cancellationToken = default)
         {
             var user = await _userManager.FindByIdAsync(userId);
             if (user is null) return null;
@@ -374,17 +374,18 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 DiscordId = user.DiscordId,
                 RiotId = user.RiotId,
                 CreatedAt = user.CreatedAt,
-                RecentChanges = await RecentChangesAsync(user.Id, 50)
+                RecentChanges = await RecentChangesAsync(user.Id, 50, cancellationToken)
             };
         }
 
-        public async Task<ProfileResponseDTO> UpdateAsync(string userId, UpdateProfileDTO updateDTO)
+        public async Task<ProfileResponseDTO> UpdateAsync(string userId, UpdateProfileDTO updateDTO,
+            CancellationToken cancellationToken = default)
         {
             // Same per-account session gate refresh takes: without it a
             // profile save racing a refresh collided on ConcurrencyStamp
             // and one of the two failed for no reason the player caused.
             var sessionGate = AuthService.SessionGateFor(userId);
-            await sessionGate.WaitAsync();
+            await sessionGate.WaitAsync(cancellationToken);
             try
             {
             var user = await _userManager.FindByIdAsync(userId);
@@ -401,16 +402,16 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // The same checks registration runs, against everybody else: keeping
             // your own current value is not a clash with yourself.
             var normalizedName = _userManager.NormalizeName(userName);
-            if (await _userManager.Users.AnyAsync(u => u.Id != user.Id && u.NormalizedUserName == normalizedName))
+            if (await _userManager.Users.AnyAsync(u => u.Id != user.Id && u.NormalizedUserName == normalizedName, cancellationToken))
                 return Fail("This username is already registered!");
 
-            if (await _userManager.Users.AnyAsync(u => u.Id != user.Id && u.DiscordId == discordId))
+            if (await _userManager.Users.AnyAsync(u => u.Id != user.Id && u.DiscordId == discordId, cancellationToken))
                 return Fail("This Discord ID is already registered!");
 
             if (!AuthService.IsValidRiotId(riotId))
                 return Fail("Invalid Riot ID format! It should be in the format 'Username#1234'.");
 
-            if (await _userManager.Users.AnyAsync(u => u.Id != user.Id && u.RiotId == riotId))
+            if (await _userManager.Users.AnyAsync(u => u.Id != user.Id && u.RiotId == riotId, cancellationToken))
                 return Fail("This Riot ID is already registered!");
 
             var changes = new List<UserProfileChangeLog>();
@@ -436,7 +437,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 {
                     IsSuccess = true,
                     Message = "No changes to save.",
-                    Profile = await GetAsync(user.Id)
+                    Profile = await GetAsync(user.Id, cancellationToken)
                 };
 
             // One transaction for the change and its log rows: a profile edit that
@@ -617,7 +618,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             var user = verifiedUser!;
 
             var newEmail = requestDTO.NewEmail.Trim();
-            var problem = await NewEmailProblemAsync(user, newEmail);
+            var problem = await NewEmailProblemAsync(user, newEmail, cancellationToken);
             if (problem is not null)
                 return Fail(problem);
 
@@ -630,18 +631,27 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
             if (!TryReserveEmailChangeSend(user.Id, out var sendStamp))
             {
-                _otpService.ReleaseOtp(OtpKey(user.Id, newEmail));
+                _otpService.ReleaseOtp(OtpKey(user.Id, newEmail), otp);
                 return Fail("Too many email-change codes requested. Try again later.");
             }
 
             try
             {
                 var (subject, htmlBody) = EmailTemplates.EmailChangeOtp(otp);
-                await _emailService.SendEmailAsync(newEmail, subject, htmlBody);
+                await _emailService.SendEmailAsync(newEmail, subject, htmlBody, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Same refund as a provider failure: the caller is gone,
+                // so the code (delivered or not) is released and an
+                // immediate retry is not charged for this attempt.
+                _otpService.ReleaseOtp(OtpKey(user.Id, newEmail), otp);
+                RefundEmailChangeSend(user.Id, sendStamp);
+                throw;
             }
             catch (Exception ex)
             {
-                _otpService.ReleaseOtp(OtpKey(user.Id, newEmail));
+                _otpService.ReleaseOtp(OtpKey(user.Id, newEmail), otp);
                 RefundEmailChangeSend(user.Id, sendStamp);
                 _logger.LogError(ex, "Sending the email-change code for user {UserId} failed.", user.Id);
                 return Fail("Could not send the code. Try again in a minute.");
@@ -654,14 +664,17 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             };
         }
 
-        public async Task<ProfileResponseDTO> ConfirmEmailChangeAsync(string userId, ConfirmEmailChangeDTO confirmDTO, string? currentRefreshToken)
+        public async Task<ProfileResponseDTO> ConfirmEmailChangeAsync(string userId, ConfirmEmailChangeDTO confirmDTO, string? currentRefreshToken,
+            CancellationToken cancellationToken = default)
         {
             // Under the per-account session gate, code included: a refresh
             // from another tab racing the confirm used to rotate the stamp
             // after the OTP was consumed and fail SetEmailAsync, burning
             // the one code sent to the new address.
             var sessionGate = AuthService.SessionGateFor(userId);
-            await sessionGate.WaitAsync();
+            // Queued, a disconnect abandons before the code is spent;
+            // inside, the change commits whole.
+            await sessionGate.WaitAsync(cancellationToken);
             ProfileResponseDTO? confirmed = null;
             string? noticeOldEmail = null;
             string? noticeNewEmail = null;
@@ -677,7 +690,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
             // Checked again before the code is spent: somebody may have registered
             // the address while the code was in flight, and that should not burn it.
-            var problem = await NewEmailProblemAsync(user, newEmail);
+            var problem = await NewEmailProblemAsync(user, newEmail, cancellationToken);
             if (problem is not null)
                 return Fail(problem);
 
@@ -756,6 +769,9 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 {
                     var (noticeSubject, noticeHtml) =
                         EmailTemplates.EmailChangedNotice(noticeNewEmail!);
+                    // Deliberately no request token: this notice is the
+                    // old inbox's warning, and the caller disconnecting
+                    // must not be able to cancel it.
                     await _emailService.SendEmailAsync(noticeOldEmail, noticeSubject, noticeHtml);
                 }
                 catch (Exception ex)
@@ -767,15 +783,17 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             return confirmed!;
         }
 
-        public async Task<List<ProfileChangeDTO>?> GetChangesAsync(string userId, int take = 50)
+        public async Task<List<ProfileChangeDTO>?> GetChangesAsync(string userId, int take = 50,
+            CancellationToken cancellationToken = default)
         {
-            var exists = await _userManager.Users.AnyAsync(u => u.Id == userId);
+            var exists = await _userManager.Users.AnyAsync(u => u.Id == userId, cancellationToken);
             if (!exists) return null;
 
-            return await RecentChangesAsync(userId, Math.Clamp(take, 1, 200));
+            return await RecentChangesAsync(userId, Math.Clamp(take, 1, 200), cancellationToken);
         }
 
-        private async Task<List<ProfileChangeDTO>> RecentChangesAsync(string userId, int take) =>
+        private async Task<List<ProfileChangeDTO>> RecentChangesAsync(string userId, int take,
+            CancellationToken cancellationToken = default) =>
             await _context.UserProfileChangeLogs
                 .Where(c => c.UserId == userId)
                 .OrderByDescending(c => c.CreatedAt)
@@ -789,9 +807,10 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     NewValue = c.NewValue,
                     CreatedAt = c.CreatedAt
                 })
-                .ToListAsync();
+                .ToListAsync(cancellationToken);
 
-        private async Task<string?> NewEmailProblemAsync(AppUser user, string newEmail)
+        private async Task<string?> NewEmailProblemAsync(AppUser user, string newEmail,
+            CancellationToken cancellationToken = default)
         {
             if (!MailAddress.TryCreate(newEmail, out var parsed) || parsed.Address != newEmail
                 || !EmailDomainAttribute.HasDomainDot(newEmail))
@@ -801,7 +820,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 return "That is already your email address.";
 
             var normalized = _userManager.NormalizeEmail(newEmail);
-            if (await _userManager.Users.AnyAsync(u => u.Id != user.Id && u.NormalizedEmail == normalized))
+            if (await _userManager.Users.AnyAsync(u => u.Id != user.Id && u.NormalizedEmail == normalized, cancellationToken))
                 return "Email is already registered!";
 
             return null;

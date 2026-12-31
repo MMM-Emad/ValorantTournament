@@ -19,9 +19,23 @@ window.addEventListener('unhandledrejection', (event) => {
   console.error('[unhandledrejection]', event.reason)
 })
 
+// A 4xx is the server's final answer (not found, refused, rate-limited):
+// retrying it only repeats the refusal. Network trouble and 5xx keep the
+// one retry. Errors arrive as ApiError (status) or raw AxiosError
+// (response.status) depending on the api module, so read both shapes.
+function queryRetry(failureCount: number, error: unknown): boolean {
+  const status =
+    (error as { status?: unknown; response?: { status?: unknown } } | null)?.status ??
+    (error as { response?: { status?: unknown } } | null)?.response?.status
+  if (typeof status === 'number' && status >= 400 && status < 500) return false
+  return failureCount < 1
+}
+
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { retry: 1, refetchOnWindowFocus: false },
+    // 30s fresh: hopping between pages reuses the cache instead of
+    // refetching every mount; mutations still invalidate explicitly.
+    queries: { retry: queryRetry, staleTime: 30_000, refetchOnWindowFocus: false },
   },
 })
 
