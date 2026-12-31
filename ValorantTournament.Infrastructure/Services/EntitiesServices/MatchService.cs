@@ -505,6 +505,38 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             int loserId = winnerId == match.TeamAId ? match.TeamBId.Value : match.TeamAId.Value;
             int needed = match.BestOf / 2 + 1;
 
+            match.Status = MatchStatus.Forfeit;
+            match.WinnerTeamId = winnerId;
+            match.ConfirmedAt = DateTime.UtcNow;
+            match.ScoreEnteredByAdminId = adminUserId;
+
+            _context.MatchResultLogs.Add(new MatchResultLog
+            {
+                MatchId = match.Id,
+                EnteredByAdminId = adminUserId,
+                TeamAScore = winnerId == match.TeamAId ? needed : 0,
+                TeamBScore = winnerId == match.TeamBId ? needed : 0,
+                WinnerTeamId = winnerId,
+                ScreenshotUrl = await LatestRoomScreenshotAsync(match.Id),
+                CreatedAt = DateTime.UtcNow
+            });
+
+            // The match row saves first, alone: its X lock (held to
+            // commit) is what serialises against a veto Start, which
+            // UPDLOCKs Matches before touching VetoSessions. Reading
+            // the open veto before this save inverted that order —
+            // the forfeit could snapshot "no veto", wait on Start's
+            // UPDLOCK at save time, then commit over the session
+            // Start had just inserted, leaving it InProgress on a
+            // forfeited match (or deadlock against Start's own
+            // VetoSessions read when the cancel updated first).
+            // After this save, Start either already committed (the
+            // re-read below sees its session and cancels it) or is
+            // waiting on the UPDLOCK and will re-read a forfeited
+            // match and refuse. Same transaction throughout, so
+            // nothing here is visible half-done.
+            await _context.SaveChangesAsync();
+
             // A forfeit is recorded as a clean sweep. Maps entered before it would
             // still show in the match detail and inflate map difference, so the
             // partial series is cleared and the log is the only score left.
@@ -523,22 +555,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .FirstOrDefaultAsync(s => s.MatchId == match.Id && s.State == VetoState.InProgress);
             if (openVeto is not null)
                 openVeto.State = VetoState.Cancelled;
-
-            match.Status = MatchStatus.Forfeit;
-            match.WinnerTeamId = winnerId;
-            match.ConfirmedAt = DateTime.UtcNow;
-            match.ScoreEnteredByAdminId = adminUserId;
-
-            _context.MatchResultLogs.Add(new MatchResultLog
-            {
-                MatchId = match.Id,
-                EnteredByAdminId = adminUserId,
-                TeamAScore = winnerId == match.TeamAId ? needed : 0,
-                TeamBScore = winnerId == match.TeamBId ? needed : 0,
-                WinnerTeamId = winnerId,
-                ScreenshotUrl = await LatestRoomScreenshotAsync(match.Id),
-                CreatedAt = DateTime.UtcNow
-            });
 
             await _context.SaveChangesAsync();
 
@@ -670,21 +686,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Message = "A match chat is busy right now, please try again in a moment."
                 };
 
-            var orphanedScreenshots = downstreamIds.Count > 0
-                ? await ClearDownstreamVetoAsync(downstreamIds)
-                : new List<string>();
-
-            // Clearing the maps, pulling both teams out of the next matches, the log entry and the
-            // bracket recompute are one change. Half of it would leave the bracket lying.
-            foreach (var playedMap in await _context.MatchMaps.Where(m => m.MatchId == match.Id).ToListAsync())
-            {
-                playedMap.TeamAScore = null;
-                playedMap.TeamBScore = null;
-                playedMap.WinnerTeamId = null;
-                playedMap.ResultEnteredByAdminId = null;
-                playedMap.ResultEnteredAt = null;
-            }
-
             var winnerId = match.WinnerTeamId;
             var loserId = winnerId == match.TeamAId ? match.TeamBId : match.TeamAId;
 
@@ -723,6 +724,50 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     : revertMatchDTO.Reason.Trim()[..Math.Min(300, revertMatchDTO.Reason.Trim().Length)],
                 CreatedAt = DateTime.UtcNow
             });
+
+            // The match rows save before any downstream veto is
+            // touched, in the lock order a veto Start takes
+            // (Matches UPDLOCK, then VetoSessions). Deleting the
+            // downstream sessions first inverted it: this
+            // transaction held serializable locks on VetoSessions
+            // while waiting for the X lock on a match Start had
+            // UPDLOCKed, and Start waited on the session rows —
+            // AB-BA — or Start committed a fresh session after the
+            // cleanup snapshot and the revert committed over it,
+            // leaving a veto for a pairing that no longer exists.
+            // Touching every downstream row (not only the ones
+            // RemoveTeamAsync changed) puts the X lock on each
+            // match whose session is about to be deleted: a Start
+            // already in flight finishes first and its session is
+            // in the cleanup below; a Start arriving after waits
+            // on the UPDLOCK and then re-reads the pulled-out
+            // teams and refuses. Same transaction throughout.
+            if (downstreamIds.Count > 0)
+            {
+                var downstream = await _context.Matches
+                    .Where(m => downstreamIds.Contains(m.Id))
+                    .ToListAsync();
+                foreach (var downstreamMatch in downstream)
+                    _context.Entry(downstreamMatch)
+                        .Property(m => m.Status).IsModified = true;
+            }
+
+            await _context.SaveChangesAsync();
+
+            var orphanedScreenshots = downstreamIds.Count > 0
+                ? await ClearDownstreamVetoAsync(downstreamIds)
+                : new List<string>();
+
+            // Clearing the maps, pulling both teams out of the next matches, the log entry and the
+            // bracket recompute are one change. Half of it would leave the bracket lying.
+            foreach (var playedMap in await _context.MatchMaps.Where(m => m.MatchId == match.Id).ToListAsync())
+            {
+                playedMap.TeamAScore = null;
+                playedMap.TeamBScore = null;
+                playedMap.WinnerTeamId = null;
+                playedMap.ResultEnteredByAdminId = null;
+                playedMap.ResultEnteredAt = null;
+            }
 
             await _context.SaveChangesAsync();
             // Taking a team back out can leave a bye behind, so the bracket is recomputed.

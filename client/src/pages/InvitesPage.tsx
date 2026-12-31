@@ -1,5 +1,6 @@
 ﻿import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { Alert } from '../components/AuthShell'
 import { INVITES_CHANGED } from '../components/Layout'
 import { formatDate } from '../components/TournamentCard'
@@ -22,6 +23,7 @@ type Sent = {
 }
 
 export default function InvitesPage() {
+  const queryClient = useQueryClient()
   const user = useSession()
 
   const [incoming, setIncoming] = useState<Incoming[]>([])
@@ -72,12 +74,25 @@ export default function InvitesPage() {
     void refresh()
   }, [refresh])
 
-  async function run(action: () => Promise<unknown>, done: string) {
+  async function run(action: () => Promise<unknown>, done: string, tournamentId: number) {
     setError('')
     setBusy(true)
     try {
       await action()
       toast.success(done)
+      // Accepting joins a team; declining/cancelling frees the seat an
+      // invite was holding. The tournament page caches my-team state,
+      // its team list (member counts, invite slots) and counts, and
+      // the lists cache the team count — this page fetches outside
+      // React Query, so mark those prefixes stale or going back shows
+      // the pre-answer copy within staleTime. The bracket carries no
+      // roster, so it is left alone.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['my-teams'] }),
+        queryClient.invalidateQueries({ queryKey: ['tournament-teams', tournamentId] }),
+        queryClient.invalidateQueries({ queryKey: ['tournament'] }),
+        queryClient.invalidateQueries({ queryKey: ['tournaments', 'all'] }),
+      ])
       await refresh()
       window.dispatchEvent(new Event(INVITES_CHANGED))
     } catch (err) {
@@ -155,7 +170,7 @@ export default function InvitesPage() {
                       size="sm"
                       disabled={busy}
                       onClick={() =>
-                        run(() => acceptInvite(invite.id), `You joined ${invite.teamName}.`)
+                        run(() => acceptInvite(invite.id), `You joined ${invite.teamName}.`, invite.tournamentId)
                       }
                     >
                       Accept
@@ -164,7 +179,7 @@ export default function InvitesPage() {
                       size="sm"
                       variant="ghost"
                       disabled={busy}
-                      onClick={() => run(() => declineInvite(invite.id), 'Invite declined.')}
+                      onClick={() => run(() => declineInvite(invite.id), 'Invite declined.', invite.tournamentId)}
                     >
                       Decline
                     </Button>
@@ -211,7 +226,7 @@ export default function InvitesPage() {
                         <button
                           className="text-xs uppercase tracking-[0.08em] text-val-red hover:underline"
                           disabled={busy}
-                          onClick={() => run(() => cancelInvite(invite.id), 'Invite cancelled.')}
+                          onClick={() => run(() => cancelInvite(invite.id), 'Invite cancelled.', invite.tournamentId)}
                         >
                           Cancel
                         </button>

@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Security.Claims;
+using ValorantTournament.API.Middleware;
 using ValorantTournament.API.RateLimiting;
 using ValorantTournament.Application.DTOs.TicketDTOs;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
@@ -36,7 +37,7 @@ namespace ValorantTournament.API.Controllers
 
         [EnableRateLimiting(RateLimitPolicies.TicketWrite)]
         [HttpPost]
-        [RequestSizeLimit(3 * 1024 * 1024)]
+        [RequestBodySizeLimit(3 * 1024 * 1024)]
         public async Task<IActionResult> Create([FromForm] CreateTicketForm form)
         {
             if (CurrentUserId is null) return UnauthorizedResponse();
@@ -46,7 +47,7 @@ namespace ValorantTournament.API.Controllers
 
         [EnableRateLimiting(RateLimitPolicies.TicketWrite)]
         [HttpPost("{id:int}/reply")]
-        [RequestSizeLimit(3 * 1024 * 1024)]
+        [RequestBodySizeLimit(3 * 1024 * 1024)]
         public async Task<IActionResult> Reply(int id, [FromForm] ReplyTicketForm form)
         {
             if (CurrentUserId is null) return UnauthorizedResponse();
@@ -108,7 +109,7 @@ namespace ValorantTournament.API.Controllers
         [AllowAnonymous]
         [EnableRateLimiting(RateLimitPolicies.GuestTicket)]
         [HttpPost("guest")]
-        [RequestSizeLimit(3 * 1024 * 1024)]
+        [RequestBodySizeLimit(3 * 1024 * 1024)]
         public async Task<IActionResult> CreateGuest([FromForm] CreateGuestTicketForm form)
         {
             var result = await _tickets.CreateGuestAsync(form, HttpContext.RequestAborted);
@@ -128,7 +129,7 @@ namespace ValorantTournament.API.Controllers
         [AllowAnonymous]
         [EnableRateLimiting(RateLimitPolicies.GuestTicket)]
         [HttpPost("guest/reply")]
-        [RequestSizeLimit(3 * 1024 * 1024)]
+        [RequestBodySizeLimit(3 * 1024 * 1024)]
         public async Task<IActionResult> ReplyGuest(
             [FromHeader(Name = "X-Guest-Token")] string? token, [FromForm] ReplyTicketForm form)
         {

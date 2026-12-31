@@ -89,7 +89,7 @@ export default function TournamentDetailPage() {
   const [registerBusy, setRegisterBusy] = useState(false)
   // Hooks must run before the loading/not-found early returns below, in the
   // same order on every render (Rules of Hooks).
-  const { canManage } = useAdminScope()
+  const { canManage, isMainAdmin } = useAdminScope()
   const me = useSession()
 
   const meId = me?.id
@@ -124,7 +124,11 @@ export default function TournamentDetailPage() {
   const myTeamsQuery = useQuery({
     queryKey: ['my-teams', meId],
     queryFn: listMyTeams,
-    enabled: Boolean(meId),
+    // A main admin cannot play in any tournament, so there is no
+    // my-team state to load for them — skip the request entirely
+    // instead of fetching a list the header then has to hide. A
+    // tournament admin may still play elsewhere, so theirs loads.
+    enabled: Boolean(meId) && !isMainAdmin,
   })
   const bracketNeeded =
     tab === 'Bracket' ||
@@ -174,10 +178,12 @@ export default function TournamentDetailPage() {
   // re-renders on each countdown tick in its leaf controls' parent state).
   const myTeam = useMemo(
     () =>
-      me && tournamentId !== undefined
+      // !isMainAdmin also drops a copy cached before a promotion to
+      // main admin: the disabled query above still returns it.
+      me && !isMainAdmin && tournamentId !== undefined
         ? (myTeamsQuery.data?.find((t) => t.tournamentId === tournamentId) ?? null)
         : null,
-    [myTeamsQuery.data, me, tournamentId],
+    [myTeamsQuery.data, me, isMainAdmin, tournamentId],
   )
   const matches = useMemo<Match[]>(
     () =>
@@ -457,7 +463,7 @@ export default function TournamentDetailPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              {signedIn && myTeamsQuery.isPending ? (
+              {signedIn && !isMainAdmin && myTeamsQuery.isPending ? (
                 <Skeleton className="h-10 w-44" />
               ) : myTeam ? (
                 <Button to="/team" variant="ghost" size="md">
@@ -834,14 +840,25 @@ export default function TournamentDetailPage() {
             <div className="space-y-10">
               {!bracket || bracket.upperBracket.length === 0 ? (
                 <div className="space-y-4">
-                  <EmptyState
-                    title={bracketNote ? 'Not published yet' : 'Not drawn yet'}
-                    hint={bracketNote || 'The bracket is drawn at random once registration closes.'}
-                  />
-                  {isAdmin && !sectionError && teamsQuery.isLoading && (
-                    <PanelSkeleton lines={1} />
+                  {/* Per-query, not the aggregated sectionError: a failed
+                      bracket load is not "not drawn yet", and a failed
+                      my-teams load must not hide the draw control. */}
+                  {bracketQuery.isError ? (
+                    <EmptyState
+                      title="Could not load the bracket"
+                      hint="Use Retry above; this is a load failure, not an undrawn bracket."
+                    />
+                  ) : (
+                    <EmptyState
+                      title={bracketNote ? 'Not published yet' : 'Not drawn yet'}
+                      hint={bracketNote || 'The bracket is drawn at random once registration closes.'}
+                    />
                   )}
-                  {isAdmin && !sectionError && teamsLoaded && (
+                  {isAdmin &&
+                    !bracketQuery.isError &&
+                    !teamsQuery.isError &&
+                    teamsQuery.isLoading && <PanelSkeleton lines={1} />}
+                  {isAdmin && !bracketQuery.isError && !teamsQuery.isError && teamsLoaded && (
                     <DrawBracketControl
                       tournament={tournament}
                       registered={drawCounts.registered}
@@ -928,7 +945,11 @@ export default function TournamentDetailPage() {
                       </SkeletonRegion>
                     }
                   >
+                    {/* Keyed by tournament: navigating tournament ->
+                        tournament kept the old bracket's search, side,
+                        page and open round-time edit forms mounted. */}
                     <BracketView
+                      key={tournament.id}
                       bracket={bracket}
                       myTeamId={myTeam?.id ?? null}
                       onSaved={async () => {
@@ -951,6 +972,11 @@ export default function TournamentDetailPage() {
                 <SkeletonRegion label="Loading matches">
                   <PanelSkeleton lines={6} />
                 </SkeletonRegion>
+              ) : bracketQuery.isError ? (
+                <EmptyState
+                  title="Could not load the matches"
+                  hint="Use Retry above; this is a load failure, not an undrawn bracket."
+                />
               ) : (
                 <EmptyState title="No matches yet" hint={bracketNote || 'They show up here once the bracket is drawn.'} />
               )
@@ -1081,10 +1107,10 @@ export default function TournamentDetailPage() {
                   </button>
                 </div>
               )}
-              {teamsQuery.isLoading && !sectionError ? (
+              {teamsQuery.isLoading ? (
                 <PanelSkeleton lines={4} />
               ) : teams.length === 0 ? (
-              sectionError ? (
+              teamsQuery.isError ? (
                 <EmptyState title="Could not load the teams" hint="Use Retry above; this is a load failure, not an empty list." />
               ) : (
                 <EmptyState title="No teams yet" hint="The first team to register shows up here." />

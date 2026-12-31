@@ -1,5 +1,6 @@
 ﻿import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { Alert } from '../components/AuthShell'
 import { Button, EmptyState, Field, Panel, PanelSkeleton, SectionTitle, Skeleton, SkeletonRegion } from '../components/ui'
 import {
@@ -18,6 +19,7 @@ import { toast } from '../lib/toast'
 import type { Team } from '../types'
 
 export default function TeamPage() {
+  const queryClient = useQueryClient()
   const user = useSession()
   const signedIn = Boolean(user)
 
@@ -90,13 +92,26 @@ export default function TeamPage() {
     toast.success('Join code copied.')
   }
 
-  async function run(action: () => Promise<unknown>, done: string) {
+  async function run(action: () => Promise<unknown>, done: string, tournamentId: number) {
     if (busy) return false
     setError('')
     setBusy(true)
     try {
       await action()
       toast.success(done)
+      // Roster/name/withdrawal changes move more than this page: the
+      // tournament page caches its team list, my-team state, bracket
+      // (team names, withdrawal forfeits) and counts, and the home /
+      // tournaments lists cache the team count. This page fetches
+      // outside React Query, so mark those prefixes stale explicitly
+      // or going back shows the pre-action copy within staleTime.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['my-teams'] }),
+        queryClient.invalidateQueries({ queryKey: ['tournament-teams', tournamentId] }),
+        queryClient.invalidateQueries({ queryKey: ['bracket', tournamentId] }),
+        queryClient.invalidateQueries({ queryKey: ['tournament'] }),
+        queryClient.invalidateQueries({ queryKey: ['tournaments', 'all'] }),
+      ])
       await refresh()
       return true
     } catch (err) {
@@ -253,6 +268,7 @@ export default function TeamPage() {
                     const renamed = await run(
                       () => updateTeam(team.id, nameDraft.trim()),
                       'Team name updated.',
+                      team.tournamentId,
                     )
                     if (renamed) setEditingTeamId(null)
                   })()
@@ -331,6 +347,7 @@ export default function TeamPage() {
                               run(
                                 () => transferCaptain(team.id, player.userId),
                                 'Captaincy handed over.',
+                                team.tournamentId,
                               )
                             }
                           }}
@@ -344,7 +361,7 @@ export default function TeamPage() {
                           disabled={busy}
                           onClick={() => {
                             if (window.confirm(`Remove ${player.userName} from ${team.name}?`))
-                              run(() => removeMember(team.id, player.userId), 'Player removed.')
+                              run(() => removeMember(team.id, player.userId), 'Player removed.', team.tournamentId)
                           }}
                         >
                           Remove
@@ -382,7 +399,7 @@ export default function TeamPage() {
                       size="sm"
                       variant="ghost"
                       disabled={busy || !rosterOpen}
-                      onClick={() => run(() => rotateJoinCode(team.id), 'New join code generated.')}
+                      onClick={() => run(() => rotateJoinCode(team.id), 'New join code generated.', team.tournamentId)}
                     >
                       New code
                     </Button>
@@ -403,7 +420,7 @@ export default function TeamPage() {
                     void run(async () => {
                       await invitePlayer(team.id, { riotId })
                       setInviteTargets((prev) => ({ ...prev, [team.id]: '' }))
-                    }, 'Invite sent.')
+                    }, 'Invite sent.', team.tournamentId)
                   }}
                 >
                   <div className="min-w-56 flex-1">
@@ -465,7 +482,7 @@ export default function TeamPage() {
                     disabled={busy}
                     onClick={() => {
                       if (window.confirm(`Remove ${team.name} completely? This cannot be undone.`))
-                        run(() => deleteTeam(team.id), 'Team removed.')
+                        run(() => deleteTeam(team.id), 'Team removed.', team.tournamentId)
                     }}
                   >
                     Remove team
@@ -478,7 +495,7 @@ export default function TeamPage() {
                     disabled={busy}
                     onClick={() => {
                       if (window.confirm(`Leave ${team.name}?`))
-                        run(() => leaveTeam(team.id), 'You left the team.')
+                        run(() => leaveTeam(team.id), 'You left the team.', team.tournamentId)
                     }}
                   >
                     Leave team
@@ -501,6 +518,7 @@ export default function TeamPage() {
                         run(
                           () => withdrawTeam(team.id),
                           'Withdrawal requested. The admin has to approve it.',
+                          team.tournamentId,
                         )
                     }}
                   >

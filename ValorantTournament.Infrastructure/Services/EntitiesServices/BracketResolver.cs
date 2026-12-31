@@ -168,8 +168,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Select(t => t.Id)
                 .ToListAsync()).ToHashSet();
 
-            // Everything is loaded once and resolved in memory, with a single
-            // save at the end. This used to reload every match and save once
+            // Everything is loaded once and resolved in memory, saving the
+            // match rows at the end (then veto/map cleanup, below). This
+            // used to reload every match and save once
             // per change — 60-120 round trips on a 32-64 team draw. The
             // entities are tracked, so each pass sees the previous pass's
             // mutations exactly as the reload used to show them.
@@ -202,36 +203,24 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 }
             }
 
-            // The vetoes and entered maps the resolver may have to cancel or
-            // clear, batched up front instead of queried per ended match.
-            // Joined on the tournament instead of a 1,022-id Contains.
-            var openVetoByMatchId = (await context.VetoSessions
-                .Where(v => v.Match.TournamentId == tournamentId && v.State == VetoState.InProgress)
-                .ToListAsync()).ToDictionary(v => v.MatchId);
-            var enteredMapsByMatchId = (await context.MatchMaps
-                .Where(m => m.Match.TournamentId == tournamentId && m.TeamAScore != null)
-                .ToListAsync())
-                .GroupBy(m => m.MatchId)
-                .ToDictionary(g => g.Key, g => g.ToList());
+            // The matches whose veto / entered maps the resolver ends
+            // up cancelling or clearing, collected during the passes
+            // and applied after the match rows save (below). Loading
+            // the sessions up front inverted the lock order a veto
+            // Start takes (Matches UPDLOCK, then VetoSessions): the
+            // resolver snapshotted "no veto", waited on Start's
+            // UPDLOCK at its single save, then committed a forfeit/
+            // bye over the session Start had just inserted, leaving
+            // it InProgress on a finished match — or deadlocked
+            // against Start's VetoSessions read when the cancel
+            // updated first. Collecting ids touches neither table
+            // until the X locks on the match rows are held.
+            var vetoCancelMatchIds = new HashSet<int>();
+            var clearMapMatchIds = new HashSet<int>();
 
-            void CancelOpenVeto(int matchId)
-            {
-                if (openVetoByMatchId.TryGetValue(matchId, out var open))
-                    open.State = VetoState.Cancelled;
-            }
+            void CancelOpenVeto(int matchId) => vetoCancelMatchIds.Add(matchId);
 
-            void ClearEnteredMaps(int matchId)
-            {
-                if (!enteredMapsByMatchId.TryGetValue(matchId, out var maps)) return;
-                foreach (var playedMap in maps)
-                {
-                    playedMap.TeamAScore = null;
-                    playedMap.TeamBScore = null;
-                    playedMap.WinnerTeamId = null;
-                    playedMap.ResultEnteredByAdminId = null;
-                    playedMap.ResultEnteredAt = null;
-                }
-            }
+            void ClearEnteredMaps(int matchId) => clearMapMatchIds.Add(matchId);
 
             // Same rule as PlaceTeamAsync, against the in-memory bracket.
             bool PlaceTeam(int matchId, int teamId)
@@ -386,7 +375,43 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 if (!changed) break;
             }
 
+            // Match rows first: the X locks (held to the caller's
+            // commit — every caller resolves inside a transaction)
+            // serialise against a veto Start's UPDLOCK on any match
+            // ended above. A Start already in flight commits first
+            // and the re-read below cancels its session; a Start
+            // arriving after waits, then re-reads the finished
+            // match and refuses.
             await context.SaveChangesAsync();
+
+            if (vetoCancelMatchIds.Count > 0)
+            {
+                var openVetoes = await context.VetoSessions
+                    .Where(v => vetoCancelMatchIds.Contains(v.MatchId)
+                        && v.State == VetoState.InProgress)
+                    .ToListAsync();
+                foreach (var open in openVetoes)
+                    open.State = VetoState.Cancelled;
+            }
+
+            if (clearMapMatchIds.Count > 0)
+            {
+                var enteredMaps = await context.MatchMaps
+                    .Where(m => clearMapMatchIds.Contains(m.MatchId)
+                        && m.TeamAScore != null)
+                    .ToListAsync();
+                foreach (var playedMap in enteredMaps)
+                {
+                    playedMap.TeamAScore = null;
+                    playedMap.TeamBScore = null;
+                    playedMap.WinnerTeamId = null;
+                    playedMap.ResultEnteredByAdminId = null;
+                    playedMap.ResultEnteredAt = null;
+                }
+            }
+
+            if (vetoCancelMatchIds.Count > 0 || clearMapMatchIds.Count > 0)
+                await context.SaveChangesAsync();
         }
 
         public static async Task<bool> AllMatchesFinishedAsync(AppDbContext context, int tournamentId)

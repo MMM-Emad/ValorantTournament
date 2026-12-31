@@ -24,8 +24,10 @@ namespace ValorantTournament.Infrastructure.Services
     // Lock order: tournament delete holds the registration lock first,
     // then these in ascending match id; revert holds its serializable
     // transaction, then these ascending. A send holds only this lock
-    // and, inside it, reads only the room/message rows — never the
-    // match row a revert may have locked — so no cycle forms.
+    // and, inside it, reads the room/message rows plus (when no room
+    // existed yet) a shared-lock re-read of the match/team rows for
+    // the write check — shared locks a revert's own shared locks do
+    // not block, and released at statement end, so no cycle forms.
     //
     // Transaction-owned, so commit/rollback always releases it. SQL
     // Server only; on other providers (the SQLite test suite)

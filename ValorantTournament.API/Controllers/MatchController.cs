@@ -44,6 +44,17 @@ namespace ValorantTournament.API.Controllers
         {
             var canManage = await _tournamentAdmins.CanManageAsync(tournamentId, CurrentUserId);
             var result = await _matchService.GetByTournamentAsync(tournamentId, canManage);
+
+            // A missing tournament is a 404, like GetById below; the
+            // service's only failure here is "Tournament not found."
+            // (an unpublished bracket is a successful empty list).
+            // Answering 200 wrapped the failure in a success envelope.
+            if (!result.IsSuccess)
+            {
+                var notFound = ApiResponse.NotFound(result.Message);
+                return NotFound(notFound);
+            }
+
             var response = ApiResponse.Success(result);
             return Ok(response);
         }

@@ -1215,34 +1215,72 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // roster out. The captain may hand over, and an admin may move it
         // when the captain is the one who vanished. Any time before the
         // tournament ends — mid-tournament is exactly when it is needed.
+        // Not the plain WithRegistrationLockAsync wrapper: the chat
+        // eviction below must run after the lock scope commits, and
+        // the wrapper commits only once the core returns. Evicting
+        // inside the core kicked the old captain out of the rooms
+        // while the handover could still roll back (they stayed
+        // captain, just evicted) and held the registration lock and
+        // the team row locks across the SignalR group removals.
+        // The core therefore hands the eviction facts back, the
+        // scope commits, and only then does the eviction run —
+        // the same after-the-save shape as tournament-admin removal.
         public async Task<TeamResponseDTO> TransferCaptainAsync(
-            int teamId, TransferCaptainDTO dto, string actorUserId, bool canManage) =>
-            await WithRegistrationLockAsync(await TeamTournamentIdAsync(teamId),
-                () => TransferCaptainCoreAsync(teamId, dto, actorUserId, canManage),
-                () => new TeamResponseDTO { Message = BusyMessage });
+            int teamId, TransferCaptainDTO dto, string actorUserId, bool canManage)
+        {
+            var tournamentId = await TeamTournamentIdAsync(teamId);
+            if (tournamentId is null)
+            {
+                // No team, so no lock to take and nothing to evict;
+                // the core answers "not found" exactly as before.
+                var (missing, _) = await TransferCaptainCoreAsync(
+                    teamId, dto, actorUserId, canManage);
+                return missing;
+            }
 
-        private async Task<TeamResponseDTO> TransferCaptainCoreAsync(
+            TeamResponseDTO result;
+            (string OldCaptainUserId, int TournamentId, int TeamId)? eviction;
+            await using (var scope = await TournamentRegistrationLockScope
+                .BeginAsync(_context, tournamentId.Value, exclusive: false))
+            {
+                if (!scope.Acquired)
+                    return new TeamResponseDTO { Message = BusyMessage };
+
+                (result, eviction) = await TransferCaptainCoreAsync(
+                    teamId, dto, actorUserId, canManage);
+                await scope.CommitAsync();
+            }
+
+            if (eviction is { } pending)
+                await RevokeOldCaptainAsync(pending);
+
+            return result;
+        }
+
+        private async Task<(TeamResponseDTO Result,
+            (string OldCaptainUserId, int TournamentId, int TeamId)? Eviction)>
+            TransferCaptainCoreAsync(
             int teamId, TransferCaptainDTO dto, string actorUserId, bool canManage)
         {
             var team = await LoadTeamAsync(teamId);
 
             if (team is null)
-                return new TeamResponseDTO { Message = "Team not found!" };
+                return (new TeamResponseDTO { Message = "Team not found!" }, null);
 
             if (!canManage && team.CaptainUserId != actorUserId)
-                return new TeamResponseDTO { Message = "Only the captain or an admin can hand over the team!" };
+                return (new TeamResponseDTO { Message = "Only the captain or an admin can hand over the team!" }, null);
 
             if (team.Status == TeamStatus.Withdrawn)
-                return new TeamResponseDTO { Message = "This team has withdrawn from the tournament!" };
+                return (new TeamResponseDTO { Message = "This team has withdrawn from the tournament!" }, null);
 
             if (team.Tournament.Status == TournamentStatus.Finished)
-                return new TeamResponseDTO { Message = "This tournament is already finished." };
+                return (new TeamResponseDTO { Message = "This tournament is already finished." }, null);
 
             if (dto.NewCaptainUserId == team.CaptainUserId)
-                return new TeamResponseDTO { Message = "That player is already the captain!" };
+                return (new TeamResponseDTO { Message = "That player is already the captain!" }, null);
 
             if (team.Members.All(m => m.UserId != dto.NewCaptainUserId))
-                return new TeamResponseDTO { Message = "The new captain has to be on the team!" };
+                return (new TeamResponseDTO { Message = "The new captain has to be on the team!" }, null);
 
             var oldCaptainUserId = team.CaptainUserId;
 
@@ -1257,31 +1295,38 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             team.JoinCode = await GenerateJoinCodeAsync();
             await _context.SaveChangesAsync();
 
-            // The old captain loses this team's match rooms now, not
-            // at the next hub sweep: they may be sitting in one
-            // reading the lobby code. Scoped to this team's matches
-            // (their other tournaments' rooms stay), and skipped if
-            // they run this tournament as an admin, which keeps the
-            // rooms legitimately. Best-effort; the sweep backstops.
-            if (_chatRevoker is not null
-                && !await _tournamentAdmins.CanManageAsync(team.TournamentId, oldCaptainUserId))
-            {
-                var matchIds = await _context.Matches.AsNoTracking()
-                    .Where(m => m.TournamentId == team.TournamentId
-                        && (m.TeamAId == team.Id || m.TeamBId == team.Id))
-                    .Select(m => m.Id)
-                    .ToListAsync();
-                await _chatRevoker.RevokeUserFromMatchesAsync(oldCaptainUserId, matchIds);
-            }
-
             var users = await LoadUsersAsync(new List<Team> { team });
 
-            return new TeamResponseDTO
+            return (new TeamResponseDTO
             {
                 IsSuccess = true,
                 Message = "Captaincy handed over. A new join code was generated.",
                 Team = await ToDTOWithPendingAsync(team, users, actorUserId, viewerRunsTournament: canManage)
-            };
+            }, (oldCaptainUserId, team.TournamentId, team.Id));
+        }
+
+        // After the handover commits (see TransferCaptainAsync): the
+        // old captain loses this team's match rooms now, not at the
+        // next hub sweep — they may be sitting in one reading the
+        // lobby code. Scoped to this team's matches (their other
+        // tournaments' rooms stay), and skipped if they run this
+        // tournament as an admin, which keeps the rooms legitimately.
+        // Best-effort; the sweep backstops.
+        private async Task RevokeOldCaptainAsync(
+            (string OldCaptainUserId, int TournamentId, int TeamId) eviction)
+        {
+            if (_chatRevoker is null
+                || await _tournamentAdmins.CanManageAsync(
+                    eviction.TournamentId, eviction.OldCaptainUserId))
+                return;
+
+            var matchIds = await _context.Matches.AsNoTracking()
+                .Where(m => m.TournamentId == eviction.TournamentId
+                    && (m.TeamAId == eviction.TeamId || m.TeamBId == eviction.TeamId))
+                .Select(m => m.Id)
+                .ToListAsync();
+            await _chatRevoker.RevokeUserFromMatchesAsync(
+                eviction.OldCaptainUserId, matchIds);
         }
 
         public async Task<TeamResponseDTO> RejectWithdrawalAsync(int teamId, string adminUserId) =>

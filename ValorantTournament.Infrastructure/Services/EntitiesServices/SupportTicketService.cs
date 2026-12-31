@@ -1480,9 +1480,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return false;
         }
 
-        // Null when this sender may still attach a screenshot. The
-        // per-ticket count is the player/guest side only (FromAdmin
-        // false), so admin screenshots never spend the player's five.
+        // Null when this sender may still attach a screenshot. Both
+        // counts are the player/guest side only (FromAdmin false),
+        // so admin screenshots never spend the player's five — and
+        // an admin answering tickets all day does not spend their
+        // own daily budget for a ticket they open as a player.
         // The daily count is a rolling 24 hours across every ticket
         // the account (or guest email) has touched, closed ones
         // included while retained; deleted guest tickets fall out of
@@ -1506,7 +1508,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 today = await _context.SupportTicketMessages.AsNoTracking()
                     .CountAsync(m => m.SenderUserId == userId
-                        && m.ImageUrl != null && m.SentAt >= since);
+                        && !m.FromAdmin && m.ImageUrl != null && m.SentAt >= since);
             }
             else if (guestEmail is not null)
             {

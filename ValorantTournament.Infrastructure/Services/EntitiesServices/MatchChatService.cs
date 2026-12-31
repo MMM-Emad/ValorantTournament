@@ -307,7 +307,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // released, so Cloudinary latency never blocks the room.
             string? lockedRefusal = null;
             MatchMessage? message = null;
-            Exception? insertFailure = null;
+            var committed = false;
+            try
             {
                 await using var chatLock = await MatchChatLockScope
                     .BeginAsync(_context, new[] { matchId }, timeoutMs: 10000);
@@ -321,6 +322,19 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 {
                     lockedRefusal =
                         "This chat was reset while you were sending, so the message was not posted.";
+                }
+                else if (existingRoomId is null
+                    && await WriteRefusalAsync(matchId, userId, isAdmin, teamId) is { } refusalNow)
+                {
+                    // No room existed at the pre-check, so there was
+                    // no room-deletion signal to catch a teardown /
+                    // result / captain change landing while the
+                    // upload (or the lock wait) ran: creating the
+                    // room here would conjure a fresh room in a
+                    // decided or reset match and post into it. The
+                    // write check runs again inside the lock, on
+                    // the state the create would act on.
+                    lockedRefusal = refusalNow;
                 }
                 else
                 {
@@ -357,24 +371,29 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     };
 
                     _context.MatchMessages.Add(message);
-                    try
-                    {
-                        await _context.SaveChangesAsync();
-                        await chatLock.CommitAsync();
-                    }
-                    catch (Exception ex)
-                    {
-                        insertFailure = ex;
-                    }
+                    await _context.SaveChangesAsync();
+                    await chatLock.CommitAsync();
+                    committed = true;
                     }
                 }
             }
-
-            if (insertFailure is not null)
+            catch
             {
-                await DeleteQuietlyAsync(publicId);
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo
-                    .Capture(insertFailure).Throw();
+                // Any failure inside the lock — acquiring it, the
+                // room checks, creating the room, the cap count,
+                // the insert, the commit — leaves the uploaded
+                // screenshot referenced by nothing. Only the insert
+                // used to clean up; the rest orphaned the asset on
+                // Cloudinary. The lock scope has already unwound
+                // (rolled back) by the time this runs, so the
+                // delete's latency never blocks the room. A refusal
+                // is not an exception and cleans up below instead,
+                // and a message that did commit (only the scope's
+                // dispose could still throw after it) keeps its
+                // screenshot.
+                if (!committed)
+                    await DeleteQuietlyAsync(publicId);
+                throw;
             }
 
             if (lockedRefusal is not null)
@@ -605,7 +624,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // outright rather than left as an empty bubble — nothing
         // references message rows, and id-cursor paging tolerates
         // the gap. Result-log ScreenshotUrl pointers at deleted
-        // assets are nulled in the same save instead of left to 404.
+        // assets are nulled in the same transaction instead of left
+        // to 404. The row writes are set-based (ExecuteDelete/
+        // ExecuteUpdate over the batch's ids): loading 100 tracked
+        // messages plus their result logs to mutate them in memory
+        // bought nothing, since no value here is computed from a
+        // loaded row beyond the body-empty split the projection
+        // already answers.
         public async Task PurgeExpiredChatImagesAsync(
             CancellationToken cancellationToken = default)
         {
@@ -615,6 +640,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 var cutoff = DateTime.UtcNow - _imageRetention;
 
                 var batch = await _context.MatchMessages
+                    .AsNoTracking()
                     .Where(m => m.ImagePublicId != null
                         && m.SentAt < cutoff
                         && m.MatchRoom.Match.Tournament.Status == TournamentStatus.Finished
@@ -626,6 +652,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     .OrderBy(m => m.SentAt)
                     .ThenBy(m => m.Id)
                     .Take(ImagePurgeBatch)
+                    .Select(m => new { m.Id, m.ImagePublicId, m.ImageUrl, m.Body })
                     .ToListAsync(cancellationToken);
                 if (batch.Count == 0)
                     return;
@@ -653,29 +680,61 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     .OfType<string>()
                     .Distinct()
                     .ToList();
-                foreach (var message in cleared)
+                var imageOnlyIds = cleared
+                    .Where(m => string.IsNullOrWhiteSpace(m.Body))
+                    .Select(m => m.Id)
+                    .ToList();
+                var withTextIds = cleared
+                    .Where(m => !string.IsNullOrWhiteSpace(m.Body))
+                    .Select(m => m.Id)
+                    .ToList();
+
+                // One transaction for the three set-based writes,
+                // as the single SaveChanges was before: a failure
+                // between them must not clear messages while their
+                // result-log pointers still name the deleted asset
+                // (or the reverse). Borrowed if a caller already
+                // opened one; the background service does not.
+                var ownTransaction = _context.Database.CurrentTransaction is null
+                    ? await _context.Database.BeginTransactionAsync(cancellationToken)
+                    : null;
+                try
                 {
-                    if (string.IsNullOrWhiteSpace(message.Body))
+                    if (imageOnlyIds.Count > 0)
+                        await _context.MatchMessages
+                            .Where(m => imageOnlyIds.Contains(m.Id))
+                            .ExecuteDeleteAsync(cancellationToken);
+                    if (withTextIds.Count > 0)
+                        await _context.MatchMessages
+                            .Where(m => withTextIds.Contains(m.Id))
+                            .ExecuteUpdateAsync(setters => setters
+                                .SetProperty(m => m.ImageUrl, (string?)null)
+                                .SetProperty(m => m.ImagePublicId, (string?)null)
+                                .SetProperty(m => m.Type, MessageType.Text),
+                                cancellationToken);
+                    if (deletedUrls.Count > 0)
                     {
-                        _context.MatchMessages.Remove(message);
+                        var logsCleared = await _context.MatchResultLogs
+                            .Where(l => l.ScreenshotUrl != null
+                                && deletedUrls.Contains(l.ScreenshotUrl))
+                            .ExecuteUpdateAsync(setters => setters
+                                .SetProperty(l => l.ScreenshotUrl, (string?)null),
+                                cancellationToken);
+                        // Result logs are public data and a set-based
+                        // write bypasses SaveChanges' cache bump; mark
+                        // it for this transaction's commit, as the
+                        // tracked save did implicitly.
+                        if (logsCleared > 0)
+                            _context.MarkPublicDataDirty();
                     }
-                    else
-                    {
-                        message.ImageUrl = null;
-                        message.ImagePublicId = null;
-                        message.Type = MessageType.Text;
-                    }
+                    if (ownTransaction is not null)
+                        await ownTransaction.CommitAsync(cancellationToken);
                 }
-                if (deletedUrls.Count > 0)
+                finally
                 {
-                    var logs = await _context.MatchResultLogs
-                        .Where(l => l.ScreenshotUrl != null
-                            && deletedUrls.Contains(l.ScreenshotUrl))
-                        .ToListAsync(cancellationToken);
-                    foreach (var log in logs)
-                        log.ScreenshotUrl = null;
+                    if (ownTransaction is not null)
+                        await ownTransaction.DisposeAsync();
                 }
-                await _context.SaveChangesAsync(cancellationToken);
 
                 _logger.LogInformation(
                     "Chat image cleanup cleared {Cleared} expired screenshots ({Failed} deletes failed and will retry).",

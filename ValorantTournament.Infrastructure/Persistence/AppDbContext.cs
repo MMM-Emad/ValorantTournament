@@ -199,9 +199,60 @@ namespace ValorantTournament.Infrastructure.Persistence
         // rollback. Savepoints are not used anywhere in the codebase;
         // if one ever is, a savepoint rollback would need the same
         // treatment for writes made after it.
+        //
+        // The flag is also reset when a transaction starts and when
+        // one fails: it is only ever set by a save inside a
+        // transaction, so a flag still standing at the next
+        // transaction's start belongs to a transaction that ended
+        // without commit or rollback reaching this interceptor (a
+        // failed commit, a dropped connection). Left standing, it
+        // flushed a spare eviction on that next transaction's
+        // commit — harmless, but it broke the reasoning that a set
+        // flag means this lease wrote public data in the
+        // transaction now committing. Dispose resets it too, for
+        // the pooled-lease boundary.
         private sealed class PublicBumpTransactionInterceptor : DbTransactionInterceptor
         {
             public static readonly PublicBumpTransactionInterceptor Instance = new();
+
+            public override System.Data.Common.DbTransaction TransactionStarted(
+                System.Data.Common.DbConnection connection,
+                TransactionEndEventData eventData,
+                System.Data.Common.DbTransaction result)
+            {
+                if (eventData.Context is AppDbContext context)
+                    context._pendingPublicBump = false;
+                return result;
+            }
+
+            public override ValueTask<System.Data.Common.DbTransaction> TransactionStartedAsync(
+                System.Data.Common.DbConnection connection,
+                TransactionEndEventData eventData,
+                System.Data.Common.DbTransaction result,
+                CancellationToken cancellationToken = default)
+            {
+                if (eventData.Context is AppDbContext context)
+                    context._pendingPublicBump = false;
+                return ValueTask.FromResult(result);
+            }
+
+            public override void TransactionFailed(
+                System.Data.Common.DbTransaction transaction,
+                TransactionErrorEventData eventData)
+            {
+                if (eventData.Context is AppDbContext context)
+                    context._pendingPublicBump = false;
+            }
+
+            public override Task TransactionFailedAsync(
+                System.Data.Common.DbTransaction transaction,
+                TransactionErrorEventData eventData,
+                CancellationToken cancellationToken = default)
+            {
+                if (eventData.Context is AppDbContext context)
+                    context._pendingPublicBump = false;
+                return Task.CompletedTask;
+            }
 
             public override void TransactionCommitted(
                 System.Data.Common.DbTransaction transaction, TransactionEndEventData eventData) =>

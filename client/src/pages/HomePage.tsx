@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import TournamentCard, { TournamentStatusChip, formatDate, formatOf } from '../components/TournamentCard'
 import { Button, Chip, EmptyState, SectionTitle, Skeleton, SkeletonRegion, Stat, TournamentCardSkeleton } from '../components/ui'
 import { useSession } from '../lib/session'
+import { useAdminScope } from '../lib/adminScope'
 import { tournamentsQuery } from '../api/tournaments'
 import { errorMessage } from '../lib/api'
 import { useNow } from '../lib/countdown'
@@ -28,6 +29,9 @@ const steps = [
 
 export default function HomePage() {
   const signedIn = Boolean(useSession())
+  // A main admin cannot play in any tournament: no My team button for
+  // them (the tournament page likewise skips loading their teams).
+  const { isMainAdmin } = useAdminScope()
   // Shared with the Tournaments page: same query key, same cache entry.
   const { data, isLoading: loading, isError, error } = useQuery(tournamentsQuery)
   const tournaments = data ?? []
@@ -92,11 +96,11 @@ export default function HomePage() {
                 <Button to="/tournaments" size="lg">
                   Browse tournaments
                 </Button>
-                {signedIn ? (
+                {signedIn && !isMainAdmin ? (
                   <Button to="/team" size="lg" variant="ghost">
                     My team
                   </Button>
-                ) : (
+                ) : signedIn ? null : (
                   <Button to="/register" size="lg" variant="ghost">
                     Create an account
                   </Button>

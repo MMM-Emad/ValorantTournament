@@ -64,8 +64,11 @@ async function reencode(
     bitmap = await createImageBitmap(file)
     const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height))
     canvas = document.createElement('canvas')
-    canvas.width = Math.round(bitmap.width * scale)
-    canvas.height = Math.round(bitmap.height * scale)
+    // Math.max(1, ...): an extreme aspect ratio (a 10000x1 strip)
+    // rounds the short edge to 0, and a 0-sized canvas encodes
+    // nothing — the original then uploaded untouched, over the cap.
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
     const context = canvas.getContext('2d')
     if (!context) return file
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)

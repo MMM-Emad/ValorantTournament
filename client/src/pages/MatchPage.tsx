@@ -1,5 +1,6 @@
 ﻿import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { Button, Chip, Field, Panel, PanelSkeleton, SectionTitle, Skeleton, SkeletonRegion, matchStatusLabel } from '../components/ui'
 import MatchLock from '../components/MatchLock'
 import {
@@ -103,6 +104,7 @@ export default function MatchPage() {
     }))
 
   const { canManage } = useAdminScope()
+  const queryClient = useQueryClient()
   const user = useSession()
   const signedIn = Boolean(user)
   const userId = user?.id
@@ -341,6 +343,12 @@ export default function MatchPage() {
     // inRoom flips true when the admin scope lands or captaincy moves
     // to this viewer, and the effect reruns then.
     if (!loadedMatchId || !userId || loadedMatchId !== matchId || lockedForViewer || !inRoom) {
+      // Leaving the room (locked, captaincy/admin moved, signed out, route
+      // switch) must forget the scope: keeping it made the in-flight
+      // loadOlder/submitChat guards still match the room just left, and
+      // re-entering the same match+account skipped the draft/channel
+      // reset below because the scope looked unchanged.
+      chatScopeRef.current = ''
       setChats(null)
       setChannels([])
       setUnread([])
@@ -412,13 +420,22 @@ export default function MatchPage() {
               onMatchChanged: () => void refresh(),
               // Anything posted during a disconnect gap is refetched and merged.
               onRejoined: () => {
+                // A rejoin landing after this effect was cleaned up
+                // (match/account/team switch) belongs to the old room:
+                // merging its pages would carry that room's messages
+                // into whatever is open now.
+                if (cancelled) return
                 void refresh()
                 void getChat(loadedMatchId)
-                  .then((result) => mergeMessages('shared', result.messages))
+                  .then((result) => {
+                    if (!cancelled) mergeMessages('shared', result.messages)
+                  })
                   .catch(() => undefined)
                 for (const channel of shared.channels)
                   void getChat(loadedMatchId, channel.teamId)
-                    .then((result) => mergeMessages(String(channel.teamId), result.messages))
+                    .then((result) => {
+                      if (!cancelled) mergeMessages(String(channel.teamId), result.messages)
+                    })
                     .catch(() => undefined)
               },
             },
@@ -463,27 +480,53 @@ export default function MatchPage() {
     if (!chatBody.trim() && !chatFile) return
 
     // Capture the channel: switching tabs while the send is in flight
-    // must clear the room sent from, not the one now open.
+    // must clear the room sent from, not the one now open. Capture the
+    // room scope too (match + account, like loadOlderChat): a send
+    // landing after a match/account switch must not insert the old
+    // room's message — private ones included — into the new room, nor
+    // clear a draft typed there under the same channel key.
     const channel = activeChat
+    const scopeAtStart = chatScopeRef.current
+    const sentMatchId = match.id
     setChatBusy(true)
     try {
       const teamId = channel === 'shared' ? null : Number(channel)
-      const sent = await sendChat(match.id, chatBody, chatFile, teamId)
+      const sent = await sendChat(sentMatchId, chatBody, chatFile, teamId)
+      if (chatScopeRef.current !== scopeAtStart) return
       addMessage(sent)
       setChatDrafts((prev) => ({ ...prev, [channel]: '' }))
       setChatFiles((prev) => ({ ...prev, [channel]: null }))
     } catch (e) {
-      toast.error(e instanceof Error ? errorMessage(e) : 'Could not send that.')
+      if (chatScopeRef.current === scopeAtStart)
+        toast.error(e instanceof Error ? errorMessage(e) : 'Could not send that.')
     } finally {
+      // Always clear: busy stayed true across the scope switch (that is
+      // what stopped a second send starting), so guarding this too
+      // would leave the new room's Send disabled for good.
       setChatBusy(false)
     }
   }
 
   async function run(action: () => Promise<unknown>, done: string) {
+    const tournamentId = match?.tournamentId
     setBusy(true)
     try {
       await action()
       toast.success(done)
+      // This page fetches outside React Query, but the tournament page
+      // and home/tournaments lists cache what a result, forfeit, time
+      // or veto start just changed (bracket scores/advancement, the
+      // tournament's status/champion, the list's status). Mark those
+      // prefixes stale so going back refetches instead of showing the
+      // pre-action copy for the rest of the staleTime.
+      await Promise.all([
+        queryClient.invalidateQueries({
+          // ['bracket', undefined] would prefix-match nothing.
+          queryKey: tournamentId === undefined ? ['bracket'] : ['bracket', tournamentId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ['tournament'] }),
+        queryClient.invalidateQueries({ queryKey: ['tournaments', 'all'] }),
+      ])
       // Draft scores belong to the state before the action; after an
       // entry or a revert they would pre-fill the wrong map.
       setMapScores({})

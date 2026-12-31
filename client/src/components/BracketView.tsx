@@ -74,6 +74,15 @@ const MatchCard = memo(function MatchCard({
   connector: boolean
   highlighted?: boolean
 }) {
+  // A bye is not a match anyone plays: leave its slot empty so the
+  // bracket keeps its shape without a card saying so. A plain spacer
+  // holds roughly a card's height — at 300 teams there are 200+ byes,
+  // and building the full card element tree for each, only to throw it
+  // away below, was pure weight. The column's justify-around absorbs
+  // the small height difference.
+  if (match.status === 'Bye')
+    return <div aria-hidden className={match.scheduledAt ? 'h-40' : 'h-32'} />
+
   const played = match.status === 'Done' || match.status === 'Forfeit'
   // A live series shows map wins: teamAScore/teamBScore are the decided
   // result from the log and stay 0-0 until the series ends, so reading
@@ -85,7 +94,7 @@ const MatchCard = memo(function MatchCard({
 
   const body = (
     <div
-      {...(match.status === 'Bye' ? {} : { 'data-bracket-card': true })}
+      data-bracket-card
       className={[
         'panel-flat cut-tr relative border px-4 py-3 transition-all duration-200',
         highlighted
@@ -114,14 +123,12 @@ const MatchCard = memo(function MatchCard({
           score={scoreA}
           winner={played && match.winnerTeamId === match.teamAId}
           played={played || live}
-          placeholder={match.status === 'Bye' ? 'BYE' : 'TBD'}
         />
         <Side
           name={match.teamBName}
           score={scoreB}
           winner={played && match.winnerTeamId === match.teamBId}
           played={played || live}
-          placeholder={match.status === 'Bye' ? 'BYE' : 'TBD'}
         />
       </div>
 
@@ -132,14 +139,6 @@ const MatchCard = memo(function MatchCard({
       )}
     </div>
   )
-
-  // A bye is not a match anyone plays: leave its slot empty so the
-  // bracket keeps its shape without a card saying so. A plain spacer
-  // holds roughly a card's height — at 300 teams there are 200+ byes,
-  // and a full invisible card DOM for each was pure weight. The
-  // column's justify-around absorbs the small height difference.
-  if (match.status === 'Bye')
-    return <div aria-hidden className={match.scheduledAt ? 'h-40' : 'h-32'} />
 
   if (empty) return body
 
@@ -721,17 +720,21 @@ export default function BracketView({
     [],
   )
 
+  // Keep the total alongside the shown page: silently capping at 8
+  // read as "these are all the matches for that name" on a 300-team
+  // bracket, where a common substring hits far more.
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (q.length < 2) return []
-    return located
-      .filter(
-        ({ match }) =>
-          match.teamAName?.toLowerCase().includes(q) ||
-          match.teamBName?.toLowerCase().includes(q),
-      )
-      .slice(0, 8)
+    if (q.length < 2) return { shown: [], total: 0 }
+    const all = located.filter(
+      ({ match }) =>
+        match.teamAName?.toLowerCase().includes(q) ||
+        match.teamBName?.toLowerCase().includes(q),
+    )
+    return { shown: all.slice(0, 8), total: all.length }
   }, [located, query])
+  const searchActive = query.trim().length >= 2
+  const searchHidden = searchResults.total - searchResults.shown.length
 
   const myMatch = useMemo(() => {
     if (!myTeamId) return null
@@ -773,8 +776,18 @@ export default function BracketView({
     const onPointerDown = (event: PointerEvent) => {
       if (!searchRef.current?.contains(event.target as Node)) setSearchOpen(false)
     }
+    // Escape at document level, not just in the input: once focus has
+    // moved onto a result button, the input's own key handler no
+    // longer sees the key and the dropdown stayed open.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSearchOpen(false)
+    }
     document.addEventListener('pointerdown', onPointerDown)
-    return () => document.removeEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
   }, [searchOpen])
 
   return (
@@ -824,13 +837,18 @@ export default function BracketView({
               }}
               placeholder="Find team"
               aria-label="Find team"
-              aria-expanded={searchOpen && searchResults.length > 0}
+              aria-expanded={searchOpen && searchActive}
               aria-controls="bracket-search-results"
               className="w-44 border border-line bg-ink-deep px-3 py-2 text-xs uppercase tracking-[0.08em] text-val-white placeholder:text-val-muted/60"
             />
-            {searchOpen && searchResults.length > 0 && (
+            {searchOpen && searchActive && (
               <div id="bracket-search-results" className="absolute left-0 top-full z-20 mt-1 w-72 border border-line bg-ink-deep shadow-xl">
-                {searchResults.map(({ match, round, side: matchSide }) => (
+                {searchResults.total === 0 && (
+                  <p className="px-3 py-2 text-xs uppercase tracking-[0.08em] text-val-muted">
+                    No teams match
+                  </p>
+                )}
+                {searchResults.shown.map(({ match, round, side: matchSide }) => (
                   <button
                     key={match.id}
                     onClick={() => jumpTo({ match, round, side: matchSide })}
@@ -843,6 +861,11 @@ export default function BracketView({
                     </span>
                   </button>
                 ))}
+                {searchHidden > 0 && (
+                  <p className="border-t border-line-soft px-3 py-2 text-xs uppercase tracking-[0.08em] text-val-muted/70">
+                    +{searchHidden} more {searchHidden === 1 ? 'match' : 'matches'} — keep typing to narrow it down
+                  </p>
+                )}
               </div>
             )}
           </div>

@@ -253,7 +253,15 @@ namespace ValorantTournament.API.RateLimiting
                 // chains the tighter image bucket onto the same message
                 // bucket text posts count against, so both budgets must
                 // grant and neither has a twin counter — the auth-entry
-                // shape above.
+                // shape above. The chained partition key carries the
+                // client IP as well as the player: the middleware
+                // caches the partition's limiter by that key and the
+                // factory captures this request's per-IP image bucket,
+                // so a player-only key charged every later screenshot
+                // from another address to the first address's bucket
+                // (and left the new address's bucket unspent). The
+                // inner message/image buckets still key by player
+                // alone, so those budgets stay shared across addresses.
                 options.AddPolicy(RateLimitPolicies.ChatUpload, context =>
                 {
                     var messageKey = "chat-upload:" + ClientKey(context);
@@ -261,7 +269,7 @@ namespace ValorantTournament.API.RateLimiting
                     {
                         var imageKey = "chat-image:" + ClientKey(context);
                         return RateLimitPartition.Get(
-                            "chat-chained:" + imageKey,
+                            "chat-chained:" + imageKey + ":ip:" + ClientIp(context),
                             _ => new SharedChainedLimiter(
                                 ChatChainedLimiter,
                                 (messageKey, imageKey, ImageIpKey(context))));
@@ -276,14 +284,18 @@ namespace ValorantTournament.API.RateLimiting
                 // Per player, like chat uploads. A post carrying a
                 // screenshot additionally chains the shared per-IP
                 // image bucket (ChatImageBucketMiddleware flags it),
-                // so throwaway accounts cannot multiply uploads.
+                // so throwaway accounts cannot multiply uploads. The
+                // chained partition key carries the client IP for
+                // the same reason as chat-chained above: a
+                // player-only key froze the first address's image
+                // bucket into the cached partition.
                 options.AddPolicy(RateLimitPolicies.TicketWrite, context =>
                 {
                     var ticketKey = "ticket-write:" + ClientKey(context);
                     if (context.Items.ContainsKey(ChatImageBucketMiddleware.HasImageItem))
                     {
                         return RateLimitPartition.Get(
-                            "ticket-chained:" + ticketKey,
+                            "ticket-chained:" + ticketKey + ":ip:" + ClientIp(context),
                             _ => new SharedChainedLimiter(
                                 TicketChainedLimiter,
                                 (ticketKey, string.Empty, ImageIpKey(context))));

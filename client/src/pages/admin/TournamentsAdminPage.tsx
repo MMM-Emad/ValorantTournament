@@ -1,4 +1,5 @@
 ﻿import { useCallback, useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Alert } from '../../components/AuthShell'
 import { Button, EmptyState, Field, Panel, PanelSkeleton, SectionTitle, Skeleton, SkeletonRegion } from '../../components/ui'
 import { formatDate } from '../../components/TournamentCard'
@@ -122,6 +123,7 @@ function BannerPicker({
 }
 
 export default function TournamentsAdminPage() {
+  const queryClient = useQueryClient()
   const [tournaments, setTournaments] = useState<Tournament[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -150,6 +152,30 @@ export default function TournamentsAdminPage() {
   const [editRules, setEditRules] = useState('')
   const [editDiscordInvite, setEditDiscordInvite] = useState('')
   const [editRulesLocked, setEditRulesLocked] = useState(false)
+
+  // This page fetches outside React Query, but home/tournaments cache
+  // the public list and the tournament page caches the detail, bracket,
+  // team list and my-team state (status/registrationOpen ride on it).
+  // A create/edit/status/banner/delete/admin change here must mark
+  // those prefixes stale, or going back shows the pre-action copy for
+  // the rest of staleTime. No id (a create whose response carried none)
+  // falls back to the unscoped bracket/team prefixes — ['bracket',
+  // undefined] would prefix-match nothing.
+  const invalidateTournamentCaches = (tournamentId?: number) =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['tournaments', 'all'] }),
+      queryClient.invalidateQueries({ queryKey: ['tournament'] }),
+      queryClient.invalidateQueries({
+        queryKey: tournamentId === undefined ? ['bracket'] : ['bracket', tournamentId],
+      }),
+      queryClient.invalidateQueries({
+        queryKey:
+          tournamentId === undefined
+            ? ['tournament-teams']
+            : ['tournament-teams', tournamentId],
+      }),
+      queryClient.invalidateQueries({ queryKey: ['my-teams'] }),
+    ])
 
   const adminsSeq = useRef(0)
   const loadAdmins = useCallback(async (tournamentId: number) => {
@@ -188,6 +214,9 @@ export default function TournamentsAdminPage() {
       const result = await addTournamentAdmin(tournamentId, adminEmail)
       toast.success(result?.message ?? 'Tournament admin added.')
       setAdminEmail('')
+      // Who runs it decides what the cached detail/bracket/team copies
+      // may show; drop them rather than serve the old admin set's view.
+      await invalidateTournamentCaches(tournamentId)
       await loadAdmins(tournamentId)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not add the admin.')
@@ -204,6 +233,7 @@ export default function TournamentsAdminPage() {
     try {
       const result = await removeTournamentAdmin(tournamentId, userId)
       toast.success(result?.message ?? 'Tournament admin removed.')
+      await invalidateTournamentCaches(tournamentId)
       await loadAdmins(tournamentId)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not remove the admin.')
@@ -245,12 +275,17 @@ export default function TournamentsAdminPage() {
     void refresh()
   }, [refresh, userId])
 
-  async function run(action: () => Promise<unknown>, done: string): Promise<boolean> {
+  async function run(
+    action: () => Promise<unknown>,
+    done: string,
+    tournamentId: number,
+  ): Promise<boolean> {
     setError('')
     setBusy(true)
     try {
       await action()
       toast.success(done)
+      await invalidateTournamentCaches(tournamentId)
       await refresh()
       return true
     } catch (err) {
@@ -306,6 +341,7 @@ export default function TournamentsAdminPage() {
           discordInviteUrl: editDiscordInvite.trim(),
         }),
       'Tournament updated.',
+      editing.id,
     )
     if (saved) setEditing(null)
   }
@@ -335,6 +371,9 @@ export default function TournamentsAdminPage() {
           bannerFailed = err instanceof Error ? err.message : 'the upload failed'
         }
       }
+      // Created (banner or not): the public list and any cached
+      // not-found detail for the new slug are stale now.
+      await invalidateTournamentCaches(created?.id)
       await refresh()
       if (bannerFailed) {
         toast.error(`Tournament created, but the banner failed: ${bannerFailed}`)
@@ -493,7 +532,7 @@ export default function TournamentsAdminPage() {
                   label={t.bannerUrl ? 'Replace banner' : 'Add banner'}
                   previewUrl={t.bannerUrl}
                   disabled={busy || t.status === 'Finished'}
-                  onPick={(file) => run(() => uploadTournamentBanner(t.id, file), 'Banner saved.')}
+                  onPick={(file) => run(() => uploadTournamentBanner(t.id, file), 'Banner saved.', t.id)}
                 />
                 <div className="flex flex-wrap gap-2">
                   {nextStatuses(t)
@@ -515,7 +554,7 @@ export default function TournamentsAdminPage() {
                             )
                           )
                             return
-                          run(() => setTournamentStatus(t.id, s), `Status set to ${s}.`)
+                          run(() => setTournamentStatus(t.id, s), `Status set to ${s}.`, t.id)
                         }}
                       >
                         {s}
@@ -546,7 +585,7 @@ export default function TournamentsAdminPage() {
                       disabled={busy}
                       onClick={() => {
                         if (window.confirm(`Delete ${t.name}? This removes its teams, bracket and chat.`)) {
-                          void run(() => deleteTournament(t.id), 'Tournament deleted.')
+                          void run(() => deleteTournament(t.id), 'Tournament deleted.', t.id)
                         }
                       }}
                     >
