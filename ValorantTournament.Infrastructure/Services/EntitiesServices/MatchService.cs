@@ -243,6 +243,26 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public async Task<MatchResponseDTO> EnterMapResultAsync(int matchId, int mapNumber, EnterMapResultDTO enterMapResultDTO, string adminUserId)
         {
+            // Bracket lock from the first read (see
+            // TournamentBracketLockScope): a deciding map resolves the
+            // bracket and may finish the tournament, and two of those
+            // racing on snapshots left it Running forever. Non-deciding
+            // maps ride the same lock — entries are admin-paced, and
+            // deciding which map decides needs the read anyway.
+            var tournamentId = await _context.Matches.AsNoTracking()
+                .Where(m => m.Id == matchId)
+                .Select(m => (int?)m.TournamentId)
+                .FirstOrDefaultAsync();
+            if (tournamentId is null)
+                return new MatchResponseDTO { IsSuccess = false, Message = "Match not found." };
+
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+            await using var bracketLock = await TournamentBracketLockScope
+                .BeginAsync(_context, tournamentId.Value);
+            if (!bracketLock.Acquired)
+                return new MatchResponseDTO { IsSuccess = false, Message = "Another result is being entered right now, please try again in a moment." };
+            _context.ChangeTracker.Clear();
+
             var match = await _context.Matches
                 .Include(m => m.Round)
                 .Include(m => m.Maps)
@@ -345,8 +365,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             // The score, the series row, the result log and the two placements are one change. Each
             // was its own save, so a failure in the middle left a match marked Done with the winner
-            // never placed in the next round.
-            await using var transaction = await _context.Database.BeginTransactionAsync();
+            // never placed in the next round. (Transaction opened above,
+            // with the bracket lock.)
 
             map.TeamAScore = a;
             map.TeamBScore = b;
@@ -420,6 +440,21 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public async Task<MatchResponseDTO> ForfeitAsync(int matchId, ForfeitMatchDTO forfeitMatchDTO, string adminUserId)
         {
+            // Bracket lock from the first read, as in EnterMapResultAsync.
+            var tournamentId = await _context.Matches.AsNoTracking()
+                .Where(m => m.Id == matchId)
+                .Select(m => (int?)m.TournamentId)
+                .FirstOrDefaultAsync();
+            if (tournamentId is null)
+                return new MatchResponseDTO { IsSuccess = false, Message = "Match not found." };
+
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+            await using var bracketLock = await TournamentBracketLockScope
+                .BeginAsync(_context, tournamentId.Value);
+            if (!bracketLock.Acquired)
+                return new MatchResponseDTO { IsSuccess = false, Message = "Another result is being entered right now, please try again in a moment." };
+            _context.ChangeTracker.Clear();
+
             var match = await _context.Matches
                 .Include(m => m.Round)
                 .Include(m => m.Maps)
@@ -464,8 +499,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             int loserId = winnerId == match.TeamAId ? match.TeamBId.Value : match.TeamAId.Value;
             int needed = match.BestOf / 2 + 1;
-
-            await using var transaction = await _context.Database.BeginTransactionAsync();
 
             // A forfeit is recorded as a clean sweep. Maps entered before it would
             // still show in the match detail and inflate map difference, so the
@@ -537,8 +570,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // from the first read closes that window; clearing the tracker
             // first means an entity an earlier step in this request loaded
             // cannot hand back pre-transaction state.
+            var tournamentId = await _context.Matches.AsNoTracking()
+                .Where(m => m.Id == matchId)
+                .Select(m => (int?)m.TournamentId)
+                .FirstOrDefaultAsync();
+            if (tournamentId is null)
+                return new MatchResponseDTO { IsSuccess = false, Message = "Match not found." };
+
             await using var transaction = await _context.Database
                 .BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            // Bracket lock before the chat locks below (fixed order:
+            // bracket -> match-chat), serialising against a decisive
+            // result landing downstream while this unwinds.
+            await using var bracketLock = await TournamentBracketLockScope
+                .BeginAsync(_context, tournamentId.Value);
+            if (!bracketLock.Acquired)
+                return new MatchResponseDTO { IsSuccess = false, Message = "Another result is being entered right now, please try again in a moment." };
             _context.ChangeTracker.Clear();
 
             var match = await _context.Matches.FirstOrDefaultAsync(m => m.Id == matchId);

@@ -79,29 +79,36 @@ namespace ValorantTournament.Infrastructure.Services
 
             // Ascending, deduplicated: two teardowns overlapping on
             // several matches take them in the same order and cannot
-            // deadlock each other.
-            foreach (var matchId in matchIds.Distinct().OrderBy(id => id))
+            // deadlock each other. One batch command, not one round
+            // trip per match: tournament delete locks ~1,022 rooms,
+            // and 1,022 sequential sp_getapplock calls were most of
+            // its runtime. timeoutMs is the total wait budget, split
+            // across the locks (floor 1s each so a single contended
+            // room still waits properly); the command timeout covers
+            // the whole budget plus headroom, or SqlClient would cut
+            // the batch with error -2 before SQL returns busy.
+            var ids = matchIds.Distinct().OrderBy(id => id).ToList();
+            if (ids.Count == 0)
+                return true;
+            var perLockMs = Math.Max(1000, timeoutMs / ids.Count);
+            var connection = context.Database.GetDbConnection();
+            await using var command = connection.CreateCommand();
+            command.Transaction =
+                context.Database.CurrentTransaction?.GetDbTransaction();
+            command.CommandTimeout = timeoutMs / 1000 + 15;
+            var text = new System.Text.StringBuilder("DECLARE @result int = 0; ");
+            foreach (var matchId in ids)
             {
-                var connection = context.Database.GetDbConnection();
-                await using var command = connection.CreateCommand();
-                command.Transaction =
-                    context.Database.CurrentTransaction?.GetDbTransaction();
-                command.CommandText =
-                    "DECLARE @result int; " +
-                    "EXEC @result = sp_getapplock @Resource = @resource, " +
-                    "@LockMode = 'Exclusive', " +
-                    "@LockOwner = 'Transaction', " +
-                    $"@LockTimeout = {timeoutMs}; SELECT @result;";
-                var resource = command.CreateParameter();
-                resource.ParameterName = "@resource";
-                resource.Value = $"match-chat:{matchId}";
-                command.Parameters.Add(resource);
-                var result = await command.ExecuteScalarAsync();
-                if (result is not int code || code < 0)
-                    return false;
+                text.Append(
+                    "IF @result >= 0 EXEC @result = sp_getapplock " +
+                    $"@Resource = 'match-chat:{matchId}', " +
+                    "@LockMode = 'Exclusive', @LockOwner = 'Transaction', " +
+                    $"@LockTimeout = {perLockMs}; ");
             }
-
-            return true;
+            text.Append("SELECT @result;");
+            command.CommandText = text.ToString();
+            var result = await command.ExecuteScalarAsync();
+            return result is int code && code >= 0;
         }
 
         // Commits the owned transaction (releasing the lock). A scope

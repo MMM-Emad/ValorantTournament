@@ -75,7 +75,10 @@ namespace ValorantTournament.Infrastructure.Services
                 context.Database.CurrentTransaction?.GetDbTransaction();
             // Shared waits only for a pool edit in progress; exclusive
             // waits for the veto starts already in flight to land.
-            var timeoutMs = exclusive ? 30000 : 10000;
+            // Exclusive waits are capped at 15s: a freeze/draw that
+            // cannot start in 15s is stuck behind real work, and the
+            // caller gets the friendly busy answer instead of hanging.
+            var timeoutMs = exclusive ? 15000 : 10000;
             command.CommandText =
                 "DECLARE @result int; " +
                 "EXEC @result = sp_getapplock @Resource = @resource, " +
@@ -86,6 +89,10 @@ namespace ValorantTournament.Infrastructure.Services
             resource.ParameterName = "@resource";
             resource.Value = "map-pool";
             command.Parameters.Add(resource);
+            // The command must outlive the lock wait: with the 30s
+            // SqlClient default, a 30s LockTimeout was cut by error
+            // -2 (a 500) before SQL Server could return -1 (busy).
+            command.CommandTimeout = timeoutMs / 1000 + 15;
             var result = await command.ExecuteScalarAsync();
             return result is int code && code >= 0;
         }

@@ -116,6 +116,64 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             }
         }
 
+        // Bulk validation for the hub sweep: at 1,000 connections the
+        // per-user ValidateAsync loop turned a TTL expiry into up to
+        // 1,000 sequential stamp queries in one tick. Fresh entries
+        // answer from memory; every miss rides one loader call (the
+        // caller runs a single WHERE Id IN (...) query). The loader
+        // returns only accounts that exist, mapped to their stamp
+        // (empty string for a null stamp); an absent id is a deleted
+        // account. A null claim skips the stamp check but still
+        // requires the account to exist, matching the sweep's old
+        // legacy-token rule. Generation handling mirrors the single
+        // load: an invalidation mid-load discards the store and
+        // reloads once.
+        public async Task<IReadOnlyDictionary<(string UserId, string? StampClaim), bool>>
+            ValidateManyAsync(
+                IReadOnlyCollection<(string UserId, string? StampClaim)> checks,
+                Func<IReadOnlyCollection<string>, Task<IReadOnlyDictionary<string, string>>> loadStamps)
+        {
+            var results = new Dictionary<(string, string?), bool>();
+            var misses = new HashSet<string>();
+            foreach (var (userId, claim) in checks)
+            {
+                if (claim is not null && TryGetFresh(userId, out var cached))
+                    results[(userId, claim)] = Matches(claim, cached);
+                else
+                    misses.Add(userId);
+            }
+            if (misses.Count == 0)
+                return results;
+
+            IReadOnlyDictionary<string, string> loaded;
+            for (var attempt = 0; ; attempt++)
+            {
+                var generation = Volatile.Read(ref _generation);
+                loaded = await loadStamps(misses);
+                if (Volatile.Read(ref _generation) == generation)
+                {
+                    foreach (var userId in misses)
+                        Store(userId, new Entry(
+                            loaded.TryGetValue(userId, out var stamp) ? stamp : null,
+                            _clock() + _ttl));
+                    break;
+                }
+                if (attempt == 1)
+                    break;
+            }
+
+            foreach (var (userId, claim) in checks)
+            {
+                if (results.ContainsKey((userId, claim)))
+                    continue;
+                var exists = loaded.TryGetValue(userId, out var current);
+                results[(userId, claim)] = claim is null
+                    ? exists
+                    : exists && Matches(claim, current);
+            }
+            return results;
+        }
+
         private bool TryGetFresh(string userId, out string? stamp)
         {
             if (_entries.TryGetValue(userId, out var cached) && cached.ExpiresAt > _clock())

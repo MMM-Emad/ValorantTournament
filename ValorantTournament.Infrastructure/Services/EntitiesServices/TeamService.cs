@@ -276,7 +276,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (await _context.TeamMembers.AnyAsync(m => m.TournamentId == tournament.Id && m.UserId == userId))
                 return new TeamResponseDTO { Message = "You are already in a team for this tournament!" };
 
-            if (await _tournamentAdmins.CanManageAsync(tournament.Id, userId))
+            if (await _tournamentAdmins.CanManageFreshAsync(tournament.Id, userId))
                 return new TeamResponseDTO { Message = "You run this tournament, so you cannot play in it!" };
 
             var team = new Team
@@ -545,7 +545,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (await _context.TeamMembers.AnyAsync(m => m.TournamentId == team.TournamentId && m.UserId == invited.Id))
                 return new InviteResponseDTO { Message = "This player is already in a team for this tournament!" };
 
-            if (await _tournamentAdmins.CanManageAsync(team.TournamentId, invited.Id))
+            if (await _tournamentAdmins.CanManageFreshAsync(team.TournamentId, invited.Id))
                 return new InviteResponseDTO { Message = "This player runs this tournament, so they cannot play in it!" };
 
             var now = DateTime.UtcNow;
@@ -765,7 +765,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (await _context.TeamMembers.AnyAsync(m => m.TournamentId == team.TournamentId && m.UserId == userId))
                 return new InviteResponseDTO { Message = "You are already in a team for this tournament!" };
 
-            if (await _tournamentAdmins.CanManageAsync(team.TournamentId, userId))
+            if (await _tournamentAdmins.CanManageFreshAsync(team.TournamentId, userId))
                 return new InviteResponseDTO { Message = "You run this tournament, so you cannot play in it!" };
 
             team.Members.Add(new TeamMember
@@ -1073,6 +1073,15 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (!registrationLock.Acquired)
                 return new TeamResponseDTO { Message = BusyMessage };
 
+            // Bracket lock second (registration -> bracket): the
+            // resolve below forfeits open matches and may finish the
+            // tournament, so it must not race a decisive result
+            // resolving from the pre-withdrawal snapshot.
+            await using var bracketLock = await TournamentBracketLockScope
+                .BeginAsync(_context, team.TournamentId);
+            if (!bracketLock.Acquired)
+                return new TeamResponseDTO { Message = BusyMessage };
+
             // Re-read the tournament inside the transaction: the entity was
             // loaded before it, so a finish (or publish) that committed in
             // between is invisible on it. Serializable holds the row until
@@ -1311,7 +1320,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 || await _context.TeamMembers.AnyAsync(m => m.TournamentId == team.TournamentId && m.UserId == userId))
                 return new TeamResponseDTO { Message = "You are already in a team for this tournament!" };
 
-            if (await _tournamentAdmins.CanManageAsync(team.TournamentId, userId))
+            if (await _tournamentAdmins.CanManageFreshAsync(team.TournamentId, userId))
                 return new TeamResponseDTO { Message = "You run this tournament, so you cannot play in it!" };
 
             if (team.Members.Count >= MaxTeamSize)

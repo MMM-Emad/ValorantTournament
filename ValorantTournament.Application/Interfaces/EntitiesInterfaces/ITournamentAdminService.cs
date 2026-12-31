@@ -25,6 +25,15 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
         // Main admin, or a row for this tournament. This is the rule every
         // tournament-scoped endpoint goes through.
         Task<bool> CanManageAsync(int tournamentId, string? userId);
+
+        // CanManageAsync without the cache, for the registration
+        // write gates. Adding an admin commits (releasing the
+        // registration lock) before the cache bump lands, so a
+        // create/join waking in that gap read a cached false and a
+        // player-admin was born. The gates already hold the shared
+        // registration lock, which serialises them against the add,
+        // so a direct read here is settled state.
+        Task<bool> CanManageFreshAsync(int tournamentId, string? userId);
         Task<bool> CanManageMatchAsync(int matchId, string? userId);
         Task<bool> CanManageTeamAsync(int teamId, string? userId);
 

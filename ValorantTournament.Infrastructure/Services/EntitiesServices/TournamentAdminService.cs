@@ -152,6 +152,26 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return (facts?.IsMain ?? false) || (facts?.IsScoped ?? false);
         }
 
+        public async Task<bool> CanManageFreshAsync(int tournamentId, string? userId)
+        {
+            if (string.IsNullOrWhiteSpace(userId))
+                return false;
+
+            var facts = await _context.Users
+                .AsNoTracking()
+                .Where(u => u.Id == userId)
+                .Select(u => new
+                {
+                    IsMain = _context.UserRoles
+                        .Join(_context.Roles, ur => ur.RoleId, r => r.Id, (ur, r) => new { ur.UserId, r.Name })
+                        .Any(x => x.UserId == userId && x.Name == "Admin"),
+                    IsScoped = _context.TournamentAdmins
+                        .Any(a => a.TournamentId == tournamentId && a.UserId == userId),
+                })
+                .FirstOrDefaultAsync();
+            return (facts?.IsMain ?? false) || (facts?.IsScoped ?? false);
+        }
+
         public async Task<bool> CanManageMatchAsync(int matchId, string? userId)
         {
             var tournamentId = await ResolveTournamentIdAsync(TournamentScope.Match, matchId);
@@ -219,6 +239,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     return new PlayerDirectoryResponseDTO
                     {
                         Message = "You do not run a tournament, so there are no players to show."
+                    };
+
+                // Filtering by a tournament they do not run intersected
+                // with their own players, which still revealed which
+                // of their players also play over there. Refuse it
+                // outright instead of answering a narrower question.
+                if (tournamentId is not null && !managedIds.Contains(tournamentId.Value))
+                    return new PlayerDirectoryResponseDTO
+                    {
+                        Message = "You do not run that tournament, so its players are not yours to see."
                     };
             }
 
@@ -436,7 +466,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Message = "No account uses " + cleanEmail + ". They have to register on the site first, then you can add them to this tournament."
                 };
 
-            if (await IsTournamentAdminAsync(tournamentId, user.Id))
+            // Direct read, not the cache: a cached false from before a
+            // concurrent add committed would insert a duplicate row.
+            if (await _context.TournamentAdmins.AsNoTracking()
+                    .AnyAsync(a => a.TournamentId == tournamentId && a.UserId == user.Id))
                 return new TournamentAdminResponseDTO { Message = "This user already runs this tournament." };
 
             // A player of the tournament cannot also run it: they would be entering

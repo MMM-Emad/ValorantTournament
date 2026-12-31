@@ -263,7 +263,16 @@ namespace ValorantTournament.API.Hubs
             IHubContext<MatchChatHub> hubContext,
             ILogger logger)
         {
-            var snapshot = Connections.ToArray();
+            // One snapshot of connections AND their channels, taken
+            // before any query runs. Reading Channels again at verdict
+            // time judged rooms joined while the queries were in
+            // flight: their match was not in the loaded facts, so the
+            // sweep read it as deleted and aborted a healthy
+            // connection. Channels joined mid-sweep are judged next
+            // tick, one interval later at worst.
+            var snapshot = Connections
+                .Select(c => (c.Key, c.Value, Channels: c.Value.Channels.Keys.ToArray()))
+                .ToArray();
             if (snapshot.Length == 0)
                 return;
 
@@ -280,47 +289,34 @@ namespace ValorantTournament.API.Hubs
             var sessionLost = new HashSet<string>();
             var stampChecks = snapshot
                 .Where(c => c.Value.ExpiresAt is null || c.Value.ExpiresAt > now)
-                .GroupBy(c => (c.Value.UserId, c.Value.StampClaim));
-            foreach (var group in stampChecks)
+                .Select(c => (c.Value.UserId, c.Value.StampClaim))
+                .Distinct()
+                .ToList();
+            // One bulk validation: fresh cache entries answer in
+            // memory, every miss rides a single WHERE Id IN query.
+            // The per-user loop this replaces fired up to ~1,000
+            // sequential stamp queries in one tick when the 60s TTL
+            // expired under a full crowd.
+            var verdicts = await SecurityStampCache.Shared.ValidateManyAsync(
+                stampChecks,
+                async userIds => (await db.Users
+                    .AsNoTracking()
+                    .Where(u => userIds.Contains(u.Id))
+                    .Select(u => new { u.Id, u.SecurityStamp })
+                    .ToListAsync())
+                    .ToDictionary(u => u.Id, u => u.SecurityStamp ?? string.Empty));
+            foreach (var (connectionId, state, _) in snapshot)
             {
-                var (userId, stampClaim) = group.Key;
-                bool valid;
-                if (stampClaim is not null)
-                {
-                    valid = await SecurityStampCache.Shared.ValidateAsync(userId, stampClaim, async () =>
-                    {
-                        // Only the stamp: project it instead of
-                        // materialising the whole user row. The row's
-                        // existence rides along so a deleted account
-                        // still fails.
-                        var row = await db.Users
-                            .AsNoTracking()
-                            .Where(u => u.Id == userId)
-                            .Select(u => new { u.SecurityStamp })
-                            .SingleOrDefaultAsync();
-                        return row is null ? null : row.SecurityStamp ?? string.Empty;
-                    });
-                }
-                else
-                {
-                    // Legacy token without the claim: the stamp check is
-                    // skipped, but a deleted account still loses the
-                    // room, as the old per-channel watcher had it.
-                    valid = await db.Users.AsNoTracking().AnyAsync(u => u.Id == userId);
-                }
-
-                if (!valid)
-                    foreach (var connection in group)
-                        sessionLost.Add(connection.Key);
-            }
-            foreach (var (connectionId, state) in snapshot)
                 if (state.ExpiresAt is not null && state.ExpiresAt <= now)
                     sessionLost.Add(connectionId);
+                else if (!verdicts.TryGetValue((state.UserId, state.StampClaim), out var valid) || !valid)
+                    sessionLost.Add(connectionId);
+            }
 
             // --- Access facts for every watched match, batched. ---
             var live = snapshot.Where(c => !sessionLost.Contains(c.Key)).ToArray();
             var matchIds = live
-                .SelectMany(c => c.Value.Channels.Keys.Select(k => k.MatchId))
+                .SelectMany(c => c.Channels.Select(k => k.MatchId))
                 .Distinct()
                 .ToList();
 
@@ -408,7 +404,7 @@ namespace ValorantTournament.API.Hubs
             }
 
             // --- Apply verdicts. ---
-            foreach (var (connectionId, state) in snapshot)
+            foreach (var (connectionId, state, channels) in snapshot)
             {
                 if (state.Caller.ConnectionAborted.IsCancellationRequested)
                 {
@@ -416,7 +412,6 @@ namespace ValorantTournament.API.Hubs
                     continue;
                 }
 
-                var channels = state.Channels.Keys.ToArray();
                 var connectionLost = sessionLost.Contains(connectionId);
                 var lostChannels = new List<ChannelKey>();
 

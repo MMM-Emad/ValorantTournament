@@ -108,8 +108,16 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (!registrationLock.Acquired)
                 return new BracketResponseDTO { IsSuccess = false, Message = "The tournament is busy right now, please try again in a moment." };
 
-            // Exclusive map-pool lock second (lock order is always
-            // registration -> map-pool; veto starts and pool edits take
+            // Bracket lock second (fixed order: registration ->
+            // bracket -> map-pool -> match-chat): the redraw deletes
+            // and rebuilds every match, so a decisive result must not
+            // resolve against the half-built bracket.
+            await using var bracketLock = await TournamentBracketLockScope
+                .BeginAsync(_context, tournamentId);
+            if (!bracketLock.Acquired)
+                return new BracketResponseDTO { IsSuccess = false, Message = "The tournament is busy right now, please try again in a moment." };
+
+            // Exclusive map-pool lock third (veto starts and pool edits take
             // only the map-pool lock, so nothing inverts it). A redraw
             // deletes every match, and VetoSession cascades from Match:
             // without this, a veto start could land between the
@@ -592,6 +600,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await using var registrationLock = await TournamentRegistrationLockScope
                 .BeginAsync(_context, tournamentId, exclusive: true);
             if (!registrationLock.Acquired)
+                return new BracketResponseDTO { IsSuccess = false, Message = "The tournament is busy right now, please try again in a moment." };
+
+            // Bracket lock second: publishing resolves withdrawal
+            // forfeits, so it serialises with decisive results.
+            await using var bracketLock = await TournamentBracketLockScope
+                .BeginAsync(_context, tournamentId);
+            if (!bracketLock.Acquired)
                 return new BracketResponseDTO { IsSuccess = false, Message = "The tournament is busy right now, please try again in a moment." };
 
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId);

@@ -1073,6 +1073,8 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             resource.ParameterName = "@resource";
             resource.Value = "clutched-guest-ticket-create";
             command.Parameters.Add(resource);
+            // Outlive the 10s lock wait (see TournamentBracketLock).
+            command.CommandTimeout = 25;
             var result = await command.ExecuteScalarAsync();
             return result is int code && code >= 0;
         }

@@ -558,6 +558,25 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         public async Task<TournamentResponseDTO> DeleteAsync(int id)
         {
+            // Locks first, reads after (fixed order: registration ->
+            // bracket -> match-chat). The status check used to run
+            // before the exclusive lock, so a tournament that turned
+            // Running between the check and the delete was deleted
+            // mid-play; and without the bracket lock a decisive
+            // result could resolve against matches being deleted.
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
+            await using var registrationLock = await TournamentRegistrationLockScope
+                .BeginAsync(_context, id, exclusive: true);
+            if (!registrationLock.Acquired)
+                return new TournamentResponseDTO { Message = "The tournament is busy right now, please try again in a moment." };
+
+            await using var bracketLock = await TournamentBracketLockScope
+                .BeginAsync(_context, id);
+            if (!bracketLock.Acquired)
+                return new TournamentResponseDTO { Message = "The tournament is busy right now, please try again in a moment." };
+
+            _context.ChangeTracker.Clear();
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == id);
 
             if (tournament is null)
@@ -566,17 +585,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (tournament.Status == TournamentStatus.Running)
                 return new TournamentResponseDTO { Message = "A running tournament cannot be deleted!" };
 
-            // Matches point at their rounds and at each other with Restrict FKs, so a drawn
-            // bracket has to come apart first, the same way a redraw does it.
-            await using var transaction = await _context.Database.BeginTransactionAsync();
-
-            await using var registrationLock = await TournamentRegistrationLockScope
-                .BeginAsync(_context, id, exclusive: true);
-            if (!registrationLock.Acquired)
-                return new TournamentResponseDTO { Message = "The tournament is busy right now, please try again in a moment." };
-
-            var matches = await _context.Matches
+            // Ids only: loading ~1,022 match entities to delete them
+            // through the change tracker was the slow path; the
+            // teardown below is set-based, like a redraw.
+            var matchIds = await _context.Matches
+                .AsNoTracking()
                 .Where(m => m.TournamentId == id)
+                .Select(m => m.Id)
                 .ToListAsync();
 
             // Chat locks before snapshotting screenshot ids, held to
@@ -584,8 +599,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // cascades rooms and messages away, and a send racing the
             // delete either lands first (its screenshot joins the delete
             // list) or waits and then refuses on the missing room.
+            // One batched applock command for all rooms.
             await using var chatLocks = await MatchChatLockScope
-                .BeginAsync(_context, matches.Select(m => m.Id).ToList(), timeoutMs: 30000);
+                .BeginAsync(_context, matchIds, timeoutMs: 30000);
             if (!chatLocks.Acquired)
                 return new TournamentResponseDTO { Message = "A match chat is busy right now, please try again in a moment." };
 
@@ -598,19 +614,26 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Select(m => m.ImagePublicId!)
                 .ToListAsync();
 
-            if (matches.Count > 0)
+            if (matchIds.Count > 0)
             {
-                foreach (var match in matches)
-                {
-                    match.NextMatchId = null;
-                    match.LoserNextMatchId = null;
-                }
-
-                await _context.SaveChangesAsync();
-
-                _context.Matches.RemoveRange(matches);
-                _context.Rounds.RemoveRange(await _context.Rounds.Where(r => r.TournamentId == id).ToListAsync());
-                await _context.SaveChangesAsync();
+                // Matches point at their rounds and at each other with
+                // Restrict FKs, so the bracket comes apart first, the
+                // same way a redraw does it: clear the self-links,
+                // delete matches (dependents cascade), delete rounds.
+                await _context.Matches
+                    .Where(m => m.TournamentId == id)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(m => m.NextMatchId, (int?)null)
+                        .SetProperty(m => m.LoserNextMatchId, (int?)null));
+                await _context.Matches
+                    .Where(m => m.TournamentId == id)
+                    .ExecuteDeleteAsync();
+                await _context.Rounds
+                    .Where(r => r.TournamentId == id)
+                    .ExecuteDeleteAsync();
+                // Set-based writes bypass SaveChanges; mark the public
+                // cache dirty for the commit below.
+                _context.MarkPublicDataDirty();
             }
 
             var bannerPublicId = tournament.BannerPublicId;

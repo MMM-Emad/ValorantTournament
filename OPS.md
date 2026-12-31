@@ -313,13 +313,15 @@ their history, text is uncapped.
 2. Run the migration preflight queries above (duplicate emails, Discord
    and Riot ids, refresh tokens) and resolve anything they return.
 3. Confirm the production database login can execute `sp_getapplock`
-   (registration freezes, guest-ticket creation, and match-chat
-   sends/teardown use it). `public` has
+   (registration freezes, decisive bracket writes, guest-ticket
+   creation, and match-chat sends/teardown use it). `public` has
    EXECUTE by default, but a restricted login may not — and a missing
    permission throws an exception on those paths instead of returning the
    "busy, try again" response. Player registration waits up to 10s for a
-   shared lock and freeze operations up to 30s for the exclusive one, so a
+   shared lock and freeze operations up to 15s for the exclusive one, so a
    player only sees "busy" while a freeze (close/draw/publish) is running.
+   Exclusive locks wait at most 15s; every applock command's timeout
+   outlives its lock wait, so contention answers "busy", never a 500.
 4. Apply EF migrations against the production database:
    `dotnet ef database update --project ValorantTournament.Infrastructure --startup-project ValorantTournament.API`
    (with the production connection string in the environment).
