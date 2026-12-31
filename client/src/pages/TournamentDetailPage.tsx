@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react'
+﻿import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Button, Chip, EmptyState, Field, Panel, PanelSkeleton, SectionTitle, ShareIcon, Skeleton, SkeletonRegion, TrophyIcon, matchStatusLabel } from '../components/ui'
 import {
@@ -45,6 +45,12 @@ export default function TournamentDetailPage() {
   const [bracket, setBracket] = useState<Bracket | null>(null)
   const [teamsLoaded, setTeamsLoaded] = useState(false)
   const [onlyMine, setOnlyMine] = useState(false)
+  const [teamSearch, setTeamSearch] = useState('')
+  const [teamStatus, setTeamStatus] = useState('all')
+  const [teamPage, setTeamPage] = useState(1)
+  const [matchSearch, setMatchSearch] = useState('')
+  const [matchStatus, setMatchStatus] = useState('all')
+  const [matchPage, setMatchPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -167,6 +173,70 @@ export default function TournamentDetailPage() {
     }
   }, [tournamentId, tab, adminHere, teamsLoaded])
 
+  // Derived lists memoized: at 300 teams / 1,022 matches the grouping and
+  // filtering must not redo O(N^2) array copies on every render (the page
+  // re-renders on each countdown tick in its leaf controls' parent state).
+  const myTeam = useMemo(
+    () => (me ? (teams.find((t) => t.members.some((m) => m.userId === me.id)) ?? null) : null),
+    [teams, me],
+  )
+  const matches = useMemo<Match[]>(
+    () =>
+      bracket
+        ? [
+            ...bracket.upperBracket.flatMap((r) => r.matches),
+            ...bracket.lowerBracket.flatMap((r) => r.matches),
+            ...(bracket.grandFinal ? [bracket.grandFinal] : []),
+          ].sort(
+            (a, b) =>
+              Number(a.isLowerBracket) - Number(b.isLowerBracket) ||
+              a.roundNumber - b.roundNumber ||
+              a.positionInRound - b.positionInRound,
+          )
+        : [],
+    [bracket],
+  )
+  const shownMatches = useMemo(() => {
+    const needle = matchSearch.trim().toLowerCase()
+    return matches.filter((m) => {
+      if (onlyMine && myTeam && m.teamAId !== myTeam.id && m.teamBId !== myTeam.id) return false
+      if (matchStatus !== 'all' && m.status !== matchStatus) return false
+      if (needle && !`${m.teamAName ?? ''} ${m.teamBName ?? ''} ${m.roundName}`.toLowerCase().includes(needle))
+        return false
+      return true
+    })
+  }, [matches, onlyMine, myTeam, matchStatus, matchSearch])
+  const matchPageCount = Math.max(1, Math.ceil(shownMatches.length / 50))
+  const safeMatchPage = Math.min(matchPage, matchPageCount)
+  const matchesByRound = useMemo(() => {
+    const groups: Record<string, Match[]> = {}
+    for (const match of shownMatches.slice((safeMatchPage - 1) * 50, safeMatchPage * 50)) {
+      const key = `${match.isLowerBracket ? 'Lower' : 'Upper'} / ${match.roundName}`
+      ;(groups[key] ??= []).push(match)
+    }
+    return groups
+  }, [shownMatches, safeMatchPage])
+  const shownTeams = useMemo(() => {
+    const needle = teamSearch.trim().toLowerCase()
+    return teams.filter((t) => {
+      if (teamStatus !== 'all' && t.status !== teamStatus) return false
+      if (needle && !`${t.name} ${t.members.map((m) => m.userName).join(' ')}`.toLowerCase().includes(needle))
+        return false
+      return true
+    })
+  }, [teams, teamStatus, teamSearch])
+  const teamPageCount = Math.max(1, Math.ceil(shownTeams.length / 24))
+  const safeTeamPage = Math.min(teamPage, teamPageCount)
+  const pagedTeams = shownTeams.slice((safeTeamPage - 1) * 24, safeTeamPage * 24)
+  const drawCounts = useMemo(
+    () => ({
+      registered: teams.filter((t) => t.status === 'Registered').length,
+      waiting: teams.some((t) => t.status === 'WithdrawalRequested'),
+    }),
+    [teams],
+  )
+
+
   if (loading) {
     return (
       <div className="mx-auto max-w-6xl px-5 py-14">
@@ -277,9 +347,6 @@ export default function TournamentDetailPage() {
   // of this tournament.
   const isAdmin = canManage(tournament.id)
 
-  const myTeam = me
-    ? (teams.find((t) => t.members.some((m) => m.userId === me.id)) ?? null)
-    : null
   const myTeamIds = myTeam ? [myTeam.id] : []
 
   // Registration happens here, on the tournament's own page: create a team
@@ -305,33 +372,6 @@ export default function TournamentDetailPage() {
       setRegisterBusy(false)
     }
   }
-
-  // The Matches tab reads the same DTOs out of the bracket instead of
-  // downloading every match a second time. Grand final rides outside
-  // the upper rounds in the bracket DTO, so it joins here explicitly.
-  const matches: Match[] = bracket
-    ? [
-        ...bracket.upperBracket.flatMap((r) => r.matches),
-        ...bracket.lowerBracket.flatMap((r) => r.matches),
-        ...(bracket.grandFinal ? [bracket.grandFinal] : []),
-      ].sort(
-        (a, b) =>
-          Number(a.isLowerBracket) - Number(b.isLowerBracket) ||
-          a.roundNumber - b.roundNumber ||
-          a.positionInRound - b.positionInRound,
-      )
-    : []
-
-  const shownMatches =
-    onlyMine && myTeamIds.length > 0
-      ? matches.filter((m) => (m.teamAId !== null && myTeamIds.includes(m.teamAId)) || (m.teamBId !== null && myTeamIds.includes(m.teamBId)))
-      : matches
-
-  const matchesByRound = shownMatches.reduce<Record<string, Match[]>>((groups, match) => {
-    const key = `${match.isLowerBracket ? 'Lower' : 'Upper'} / ${match.roundName}`
-    groups[key] = [...(groups[key] ?? []), match]
-    return groups
-  }, {})
 
   const toneOf = (status: Match['status']): 'live' | 'soon' | 'done' | 'muted' =>
     status === 'AwaitingResult' ? 'live' : status === 'Done' || status === 'Forfeit' ? 'done' : 'muted'
@@ -777,7 +817,8 @@ export default function TournamentDetailPage() {
                   {isAdmin && !sectionError && (
                     <DrawBracketControl
                       tournament={tournament}
-                      teams={teams}
+                      registered={drawCounts.registered}
+                      waiting={drawCounts.waiting}
                       busy={busy}
                       onDraw={async () => {
                         setBusy(true)
@@ -876,16 +917,37 @@ export default function TournamentDetailPage() {
               <EmptyState title="No matches yet" hint={bracketNote || 'They show up here once the bracket is drawn.'} />
             ) : (
               <div>
+                <div className="mb-6 flex flex-wrap gap-3">
+                  <input
+                    value={matchSearch}
+                    onChange={(e) => { setMatchSearch(e.target.value); setMatchPage(1) }}
+                    placeholder="Search team or round"
+                    className="min-w-56 flex-1 border border-line bg-ink px-4 py-2.5 text-sm outline-none placeholder:text-val-muted/50 focus:border-val-red"
+                  />
+                  <select
+                    value={matchStatus}
+                    onChange={(e) => { setMatchStatus(e.target.value); setMatchPage(1) }}
+                    className="border border-line bg-ink px-4 py-2.5 text-sm outline-none focus:border-val-red"
+                    aria-label="Match status"
+                  >
+                    <option value="all">All statuses</option>
+                    <option value="Scheduled">Scheduled</option>
+                    <option value="AwaitingResult">Awaiting result</option>
+                    <option value="Done">Done</option>
+                    <option value="Forfeit">Forfeit</option>
+                    <option value="Bye">Bye</option>
+                  </select>
+                </div>
                 {signedIn && myTeamIds.length > 0 && (
                   <div className="mb-6 flex flex-wrap items-center gap-3">
                     <button
-                      onClick={() => setOnlyMine(false)}
+                      onClick={() => { setOnlyMine(false); setMatchPage(1) }}
                       className={`px-3 py-1.5 text-xs uppercase tracking-[0.08em] ${onlyMine ? 'text-val-muted hover:text-val-white' : 'bg-val-red text-ink-deep'}`}
                     >
                       All matches
                     </button>
                     <button
-                      onClick={() => setOnlyMine(true)}
+                      onClick={() => { setOnlyMine(true); setMatchPage(1) }}
                       className={`px-3 py-1.5 text-xs uppercase tracking-[0.08em] ${onlyMine ? 'bg-val-red text-ink-deep' : 'text-val-muted hover:text-val-white'}`}
                     >
                       My matches
@@ -904,7 +966,7 @@ export default function TournamentDetailPage() {
                       <div className="mt-3 space-y-2">
                         {list.map((match) => (
                           <Link key={match.id} to={`/matches/${match.id}`} className="block">
-                            <Panel className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:border-val-red/60">
+                            <Panel flat className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:border-val-red/60">
                               <div className="flex min-w-0 items-center gap-3">
                                 <span className="text-sm tabular text-val-muted">
                                   M{match.positionInRound}
@@ -940,6 +1002,21 @@ export default function TournamentDetailPage() {
                     </section>
                   ))}
                 </div>
+                {shownMatches.length > 50 && (
+                  <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-sm text-val-muted">
+                      Page {safeMatchPage} of {matchPageCount} — {shownMatches.length} matches
+                    </p>
+                    <div className="flex gap-2">
+                      <Button size="sm" variant="ghost" disabled={safeMatchPage <= 1} onClick={() => setMatchPage(safeMatchPage - 1)}>
+                        Previous
+                      </Button>
+                      <Button size="sm" variant="ghost" disabled={safeMatchPage >= matchPageCount} onClick={() => setMatchPage(safeMatchPage + 1)}>
+                        Next
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
             )
           )}
@@ -967,9 +1044,33 @@ export default function TournamentDetailPage() {
                 <EmptyState title="No teams yet" hint="The first team to register shows up here." />
               )
             ) : (
+              <>
+              <div className="mb-6 flex flex-wrap gap-3">
+                <input
+                  value={teamSearch}
+                  onChange={(e) => { setTeamSearch(e.target.value); setTeamPage(1) }}
+                  placeholder="Search team or player"
+                  className="min-w-56 flex-1 border border-line bg-ink px-4 py-2.5 text-sm outline-none placeholder:text-val-muted/50 focus:border-val-red"
+                />
+                <select
+                  value={teamStatus}
+                  onChange={(e) => { setTeamStatus(e.target.value); setTeamPage(1) }}
+                  className="border border-line bg-ink px-4 py-2.5 text-sm outline-none focus:border-val-red"
+                  aria-label="Team status"
+                >
+                  <option value="all">All statuses</option>
+                  <option value="Registered">Registered</option>
+                  <option value="Incomplete">Incomplete</option>
+                  <option value="WithdrawalRequested">Withdrawal waiting</option>
+                  <option value="Withdrawn">Withdrawn</option>
+                </select>
+              </div>
+              {shownTeams.length === 0 ? (
+                <EmptyState title="No teams match" hint="Try a different search or status." />
+              ) : (
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {teams.map((team) => (
-                  <Panel key={team.id} className="p-5">
+                {pagedTeams.map((team) => (
+                  <Panel flat key={team.id} className="p-5">
                     <div className="flex items-start justify-between">
                       <div>
                         <p className="text-xl font-semibold">{team.name}</p>
@@ -1156,6 +1257,23 @@ export default function TournamentDetailPage() {
                 ))}
               </div>
               )}
+              {shownTeams.length > 24 && (
+                <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-sm text-val-muted">
+                    Page {safeTeamPage} of {teamPageCount} — {shownTeams.length} teams
+                  </p>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="ghost" disabled={safeTeamPage <= 1} onClick={() => setTeamPage(safeTeamPage - 1)}>
+                      Previous
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={safeTeamPage >= teamPageCount} onClick={() => setTeamPage(safeTeamPage + 1)}>
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              )}
+              </>
+            )}
             </>
           )}
         </div>
@@ -1177,18 +1295,20 @@ function DetailStatusChip({ tournament }: { tournament: Tournament }) {
 // countdown hit zero until a manual refresh.
 function DrawBracketControl({
   tournament,
-  teams,
+  registered,
+  waiting,
   busy,
   onDraw,
 }: {
   tournament: Tournament
-  teams: Team[]
+  // Counted once by the parent (useMemo), not refiltered from 300 teams
+  // on every one-second countdown tick here.
+  registered: number
+  waiting: boolean
   busy: boolean
   onDraw: () => Promise<void>
 }) {
   const now = useNow()
-  const registered = teams.filter((t) => t.status === 'Registered').length
-  const waiting = teams.some((t) => t.status === 'WithdrawalRequested')
   const registrationStillOpen =
     tournament.status === 'Registration' &&
     !tournament.bracketGeneratedAt &&

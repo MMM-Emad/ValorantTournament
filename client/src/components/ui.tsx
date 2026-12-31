@@ -190,8 +190,22 @@ export function Stat({ value, label }: { value: string; label: string }) {
   )
 }
 
-export function Panel({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <div className={`panel cut-tl-br border border-line ${className}`}>{children}</div>
+export function Panel({
+  children,
+  className = '',
+  flat = false,
+}: {
+  children: ReactNode
+  className?: string
+  // Flat drops the drop-shadow filter: hundreds of filtered cards (a
+  // 300-team grid, a 1,022-match list) cost a compositor layer each.
+  flat?: boolean
+}) {
+  return (
+    <div className={`${flat ? 'panel-flat' : 'panel'} cut-tl-br border border-line ${className}`}>
+      {children}
+    </div>
+  )
 }
 
 export function Field({

@@ -23,7 +23,7 @@ namespace ValorantTournament.API.Controllers
         }
 
         [HttpGet]
-        public async Task<IActionResult> GetPlayers()
+        public async Task<IActionResult> GetPlayers([FromQuery] string? search, [FromQuery] int? tournamentId, [FromQuery] int page = 1, [FromQuery] int pageSize = 50)
         {
             var userId = User.FindFirstValue("uid")
                 ?? User.FindFirstValue(ClaimTypes.NameIdentifier)
@@ -37,7 +37,7 @@ namespace ValorantTournament.API.Controllers
             }
 
             var isMainAdmin = await _tournamentAdmins.IsMainAdminAsync(userId);
-            var result = await _tournamentAdmins.ListPlayersAsync(userId, isMainAdmin);
+            var result = await _tournamentAdmins.ListPlayersAsync(userId, isMainAdmin, search, tournamentId, page, pageSize);
 
             if (!result.IsSuccess)
             {

@@ -34,7 +34,7 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
         // The players directory: every account for a main admin, only the
         // members of teams in the tournaments this user runs otherwise.
         // Refused (IsSuccess false) for anyone who runs nothing.
-        Task<PlayerDirectoryResponseDTO> ListPlayersAsync(string userId, bool isMainAdmin);
+        Task<PlayerDirectoryResponseDTO> ListPlayersAsync(string userId, bool isMainAdmin, string? search = null, int? tournamentId = null, int page = 1, int pageSize = 50);
 
         Task<TournamentAdminListResponseDTO> ListAsync(int tournamentId);
         Task<TournamentAdminResponseDTO> AddAsync(int tournamentId, string email, string addedByUserId);

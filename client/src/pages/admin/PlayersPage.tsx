@@ -1,46 +1,45 @@
-import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { listPlayers } from '../../api/players'
-import { Chip, EmptyState, Panel, PanelSkeleton, SkeletonRegion } from '../../components/ui'
+import { Button, Chip, EmptyState, Panel, PanelSkeleton, SkeletonRegion } from '../../components/ui'
 import { errorMessage } from '../../lib/api'
+
+const PAGE_SIZE = 50
 
 // The players directory. The API scopes it: a main admin sees every account,
 // a tournament admin only the players of the tournaments they run, contact
 // details included so they never have to go through a main admin to reach
-// their own registrants. Search and the tournament filter are client-side
-// over that already-scoped list.
+// their own registrants. Search, the tournament filter and paging are
+// server-side: at 300 teams the directory is 2,100+ players, and shipping
+// all of them to filter in the browser froze the page on every keystroke.
 export default function PlayersPage() {
-  const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['players'],
-    queryFn: listPlayers,
-  })
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [tournamentId, setTournamentId] = useState<number | 'all'>('all')
+  const [page, setPage] = useState(1)
 
-  const players = useMemo(() => data?.players ?? [], [data])
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 300)
+    return () => clearTimeout(timer)
+  }, [search])
 
-  const tournaments = useMemo(() => {
-    const byId = new Map<number, string>()
-    for (const player of players)
-      for (const seat of player.memberships) byId.set(seat.tournamentId, seat.tournamentName)
-    return [...byId.entries()]
-      .map(([id, name]) => ({ id, name }))
-      .sort((a, b) => a.name.localeCompare(b.name))
-  }, [players])
-
-  const needle = search.trim().toLowerCase()
-  const shown = players.filter((player) => {
-    if (
-      tournamentId !== 'all' &&
-      !player.memberships.some((seat) => seat.tournamentId === tournamentId)
-    )
-      return false
-    if (!needle) return true
-    return [player.userName, player.email, player.riotId, player.discordId]
-      .join(' ')
-      .toLowerCase()
-      .includes(needle)
+  const { data, isLoading, isError, error, refetch } = useQuery({
+    queryKey: ['players', debouncedSearch, tournamentId, page],
+    queryFn: () =>
+      listPlayers({
+        search: debouncedSearch || undefined,
+        tournamentId: tournamentId === 'all' ? undefined : tournamentId,
+        page,
+        pageSize: PAGE_SIZE,
+      }),
+    placeholderData: keepPreviousData,
   })
+
+  const players = data?.players ?? []
+  const tournaments = data?.tournaments ?? []
+  const totalCount = data?.totalCount ?? 0
+  const pageCount = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
+  const shown = players
 
   return (
     <div className="mx-auto max-w-6xl px-5 py-12">
@@ -61,31 +60,26 @@ export default function PlayersPage() {
         {data && (
           <div className="cut-tl-br border border-line bg-surface/50 px-5 py-3">
             <p className="text-xs uppercase tracking-[0.08em] text-val-muted">Players</p>
-            <p className="mt-1 font-display text-2xl tabular">{shown.length}</p>
+            <p className="mt-1 font-display text-2xl tabular">{totalCount}</p>
           </div>
         )}
       </div>
 
-      {data?.truncated && (
-        <p className="mt-6 border border-val-red/50 bg-val-red/10 px-4 py-3 text-sm text-val-red">
-          This directory hit its safety cap, so the list below is partial — some players or
-          team seats are not shown.
-        </p>
-      )}
 
       <div className="mt-8 flex flex-wrap gap-3">
         <input
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => { setSearch(e.target.value); setPage(1) }}
           placeholder="Search name, email, Riot ID or Discord"
           className="min-w-64 flex-1 border border-line bg-ink px-4 py-3 text-sm outline-none placeholder:text-val-muted/50 focus:border-val-red"
         />
         {tournaments.length > 1 && (
           <select
             value={tournamentId}
-            onChange={(e) =>
+            onChange={(e) => {
               setTournamentId(e.target.value === 'all' ? 'all' : Number(e.target.value))
-            }
+              setPage(1)
+            }}
             className="border border-line bg-ink px-4 py-3 text-sm outline-none focus:border-val-red"
             aria-label="Tournament"
           >
@@ -123,9 +117,9 @@ export default function PlayersPage() {
       {data && shown.length === 0 && (
         <div className="mt-8">
           <EmptyState
-            title={players.length === 0 ? 'No players yet' : 'Nobody matches'}
+            title={totalCount === 0 && !debouncedSearch && tournamentId === 'all' ? 'No players yet' : 'Nobody matches'}
             hint={
-              players.length === 0
+              totalCount === 0 && !debouncedSearch && tournamentId === 'all'
                 ? 'Registered players show up here with their contact details.'
                 : 'Try a different search or tournament.'
             }
@@ -189,6 +183,22 @@ export default function PlayersPage() {
           </Panel>
         ))}
       </div>
+
+      {totalCount > PAGE_SIZE && (
+        <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-val-muted">
+            Page {page} of {pageCount} — {totalCount} players
+          </p>
+          <div className="flex gap-2">
+            <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+              Previous
+            </Button>
+            <Button size="sm" variant="ghost" disabled={page >= pageCount} onClick={() => setPage((p) => p + 1)}>
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

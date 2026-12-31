@@ -136,7 +136,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return result;
         }
 
-        public async Task<PlayerDirectoryResponseDTO> ListPlayersAsync(string userId, bool isMainAdmin)
+        public async Task<PlayerDirectoryResponseDTO> ListPlayersAsync(
+            string userId, bool isMainAdmin,
+            string? search = null, int? tournamentId = null,
+            int page = 1, int pageSize = 50)
         {
             // The scope is decided here, never by the caller: a main admin sees
             // every account, a tournament admin only the players of the
@@ -159,13 +162,67 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     };
             }
 
-            var membershipQuery = _context.TeamMembers.AsNoTracking().AsQueryable();
-            if (managedIds is not null)
-                membershipQuery = membershipQuery.Where(m => managedIds.Contains(m.TournamentId));
+            page = Math.Max(1, page);
+            pageSize = Math.Clamp(pageSize, 1, 100);
 
-            // One query for every seat in scope, names joined in, so the list
-            // never turns into a query per player. The cap is a backstop
-            // against an unbounded response, far above a real roster count.
+            // Scoped, searched and paged in SQL. The old shape loaded every
+            // seat and up to 2,000 users, then filtered in the browser: at
+            // 300 teams with substitutes the cap silently dropped players
+            // from admin search and the member-id list ran to thousands of
+            // parameters. EXISTS keeps the scope in the query itself.
+            var usersQuery = _context.Users.AsNoTracking().AsQueryable();
+            if (managedIds is not null)
+            {
+                var scope = managedIds;
+                usersQuery = usersQuery.Where(u => _context.TeamMembers
+                    .Any(m => m.UserId == u.Id && scope.Contains(m.TournamentId)));
+            }
+            if (tournamentId is not null)
+            {
+                var filterId = tournamentId.Value;
+                usersQuery = usersQuery.Where(u => _context.TeamMembers
+                    .Any(m => m.UserId == u.Id && m.TournamentId == filterId));
+            }
+            var needle = search?.Trim();
+            if (!string.IsNullOrEmpty(needle))
+            {
+                usersQuery = usersQuery.Where(u =>
+                    (u.UserName != null && u.UserName.Contains(needle)) ||
+                    (u.Email != null && u.Email.Contains(needle)) ||
+                    u.RiotId.Contains(needle) ||
+                    u.DiscordId.Contains(needle));
+            }
+
+            var totalCount = await usersQuery.CountAsync();
+            var users = await usersQuery
+                .OrderBy(u => u.NormalizedUserName)
+                .ThenBy(u => u.Id)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .Select(u => new
+                {
+                    u.Id,
+                    u.UserName,
+                    u.Email,
+                    u.RiotId,
+                    u.DiscordId,
+                    IsMainAdmin = _context.UserRoles
+                        .Join(_context.Roles, ur => ur.RoleId, r => r.Id,
+                            (ur, r) => new { ur.UserId, r.Name })
+                        .Any(x => x.UserId == u.Id && x.Name == "Admin"),
+                })
+                .ToListAsync();
+
+            // Seats only for the page being shown (at most 100 ids), still
+            // scoped to the caller's tournaments.
+            var pageIds = users.Select(u => u.Id).ToList();
+            var membershipQuery = _context.TeamMembers.AsNoTracking()
+                .Where(m => pageIds.Contains(m.UserId));
+            if (managedIds is not null)
+            {
+                var scope = managedIds;
+                membershipQuery = membershipQuery.Where(m => scope.Contains(m.TournamentId));
+            }
             var seats = await membershipQuery
                 .Join(_context.Teams.AsNoTracking(),
                     m => m.TeamId, t => t.Id,
@@ -184,33 +241,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     })
                 .OrderBy(x => x.TournamentName)
                 .ThenBy(x => x.TeamName)
-                .Take(5001)
                 .ToListAsync();
 
-            var usersQuery = _context.Users.AsNoTracking().AsQueryable();
+            // Filter-dropdown options: scoped tournaments that have players.
+            var tournamentsQuery = _context.Tournaments.AsNoTracking()
+                .Where(t => _context.TeamMembers.Any(m => m.TournamentId == t.Id));
             if (managedIds is not null)
             {
-                var memberIds = seats.Select(x => x.UserId).Distinct().ToList();
-                usersQuery = usersQuery.Where(u => memberIds.Contains(u.Id));
+                var scope = managedIds;
+                tournamentsQuery = tournamentsQuery.Where(t => scope.Contains(t.Id));
             }
-
-            var users = await usersQuery
-                .OrderBy(u => u.UserName)
-                .Take(2001)
-                .Select(u => new { u.Id, u.UserName, u.Email, u.RiotId, u.DiscordId })
+            var tournaments = await tournamentsQuery
+                .OrderBy(t => t.Name)
+                .Select(t => new PlayerDirectoryTournamentDTO { Id = t.Id, Name = t.Name })
                 .ToListAsync();
-
-            // One row past each cap tells us the list was cut; trim back
-            // to the cap and say so instead of silently dropping people.
-            var truncated = seats.Count > 5000 || users.Count > 2000;
-            if (seats.Count > 5000) seats = seats.Take(5000).ToList();
-            if (users.Count > 2000) users = users.Take(2000).ToList();
-
-            var mainAdminIds = (await _context.UserRoles
-                .Join(_context.Roles, ur => ur.RoleId, r => r.Id, (ur, r) => new { ur.UserId, r.Name })
-                .Where(x => x.Name == "Admin")
-                .Select(x => x.UserId)
-                .ToListAsync()).ToHashSet();
 
             var seatsByUser = seats
                 .GroupBy(x => x.UserId)
@@ -220,7 +264,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 IsMainAdmin = isMainAdmin,
-                Truncated = truncated,
+                TotalCount = totalCount,
+                Page = page,
+                PageSize = pageSize,
+                Tournaments = tournaments,
                 Players = users.Select(u => new PlayerDirectoryEntryDTO
                 {
                     UserId = u.Id,
@@ -228,7 +275,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Email = u.Email ?? string.Empty,
                     RiotId = u.RiotId,
                     DiscordId = u.DiscordId,
-                    IsMainAdmin = mainAdminIds.Contains(u.Id),
+                    IsMainAdmin = u.IsMainAdmin,
                     Memberships = seatsByUser.TryGetValue(u.Id, out var mine)
                         ? mine.Select(x => new PlayerMembershipDTO
                         {

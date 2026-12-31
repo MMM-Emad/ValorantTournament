@@ -32,6 +32,12 @@ namespace ValorantTournament.Application.DTOs.PlayerDTOs
         public List<PlayerMembershipDTO> Memberships { get; set; } = new();
     }
 
+    public class PlayerDirectoryTournamentDTO
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = string.Empty;
+    }
+
     public class PlayerDirectoryResponseDTO
     {
         public bool IsSuccess { get; set; }
@@ -41,9 +47,19 @@ namespace ValorantTournament.Application.DTOs.PlayerDTOs
         // false when it is only the players of the tournaments they run.
         public bool IsMainAdmin { get; set; }
 
-        // True when a safety cap cut the list: the UI must say so instead
-        // of presenting a partial directory as complete.
+        // Kept for response compatibility; paging replaced the safety cap,
+        // so this is always false now.
         public bool Truncated { get; set; }
+
+        // Server-side paging over the scoped, searched directory: total
+        // matches across all pages, and the page actually returned.
+        public int TotalCount { get; set; }
+        public int Page { get; set; } = 1;
+        public int PageSize { get; set; } = 50;
+
+        // Tournaments in the caller's scope that have players, for the
+        // filter dropdown (the page no longer derives it from all rows).
+        public List<PlayerDirectoryTournamentDTO> Tournaments { get; set; } = new();
         public List<PlayerDirectoryEntryDTO> Players { get; set; } = new();
     }
 }

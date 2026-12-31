@@ -162,6 +162,10 @@ export type PlayerDirectory = {
   message: string | null
   isMainAdmin: boolean
   truncated: boolean
+  totalCount: number
+  page: number
+  pageSize: number
+  tournaments: { id: number; name: string }[]
   players: PlayerDirectoryEntry[]
 }
 
