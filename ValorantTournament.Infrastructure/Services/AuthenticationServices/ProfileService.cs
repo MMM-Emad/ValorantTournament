@@ -221,6 +221,13 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
         public async Task<ProfileResponseDTO> UpdateAsync(string userId, UpdateProfileDTO updateDTO)
         {
+            // Same per-account session gate refresh takes: without it a
+            // profile save racing a refresh collided on ConcurrencyStamp
+            // and one of the two failed for no reason the player caused.
+            var sessionGate = AuthService.SessionGateFor(userId);
+            await sessionGate.WaitAsync();
+            try
+            {
             var user = await _userManager.FindByIdAsync(userId);
             if (user is null)
                 return Fail("Account not found.");
@@ -278,27 +285,36 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // would both defeat the point of keeping the log.
             await using var transaction = await _context.Database.BeginTransactionAsync();
 
-            if (!string.Equals(user.UserName, userName, StringComparison.Ordinal))
-            {
-                // SetUserNameAsync keeps NormalizedUserName in step and runs the
-                // same username validation registration gets.
-                var nameResult = await _userManager.SetUserNameAsync(user, userName);
-                if (!nameResult.Succeeded)
-                    return Fail(IdentityErrors(nameResult));
-            }
-
-            user.DiscordId = discordId;
-            user.RiotId = riotId;
-            _context.UserProfileChangeLogs.AddRange(changes);
             try
             {
+                if (!string.Equals(user.UserName, userName, StringComparison.Ordinal))
+                {
+                    // SetUserNameAsync keeps NormalizedUserName in step and
+                    // runs the same username validation registration gets.
+                    // It saves through Identity, so it belongs inside the
+                    // same DbUpdateException catch as the save below: a
+                    // username taken between check and save used to escape
+                    // as a 500 instead of the duplicate answer.
+                    var nameResult = await _userManager.SetUserNameAsync(user, userName);
+                    if (!nameResult.Succeeded)
+                    {
+                        await transaction.RollbackAsync();
+                        return Fail(IdentityErrors(nameResult));
+                    }
+                }
+
+                user.DiscordId = discordId;
+                user.RiotId = riotId;
+                _context.UserProfileChangeLogs.AddRange(changes);
                 await _context.SaveChangesAsync();
             }
             catch (DbUpdateException)
             {
-                // Someone took the Discord/Riot id between check and save.
+                // Someone took the username/Discord/Riot id between check and save.
                 await transaction.RollbackAsync();
                 _context.ChangeTracker.Clear();
+                if (await _userManager.Users.AnyAsync(u => u.Id != userId && u.NormalizedUserName == normalizedName))
+                    return Fail("This username is already registered!");
                 if (await _userManager.Users.AnyAsync(u => u.Id != userId && u.DiscordId == discordId))
                     return Fail("This Discord ID is already registered!");
                 if (await _userManager.Users.AnyAsync(u => u.Id != userId && u.RiotId == riotId))
@@ -313,6 +329,11 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 Message = "Profile updated.",
                 Profile = await GetAsync(user.Id)
             };
+            }
+            finally
+            {
+                sessionGate.Release();
+            }
         }
 
         public async Task<ProfileResponseDTO> ChangePasswordAsync(
@@ -482,6 +503,10 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // the one code sent to the new address.
             var sessionGate = AuthService.SessionGateFor(userId);
             await sessionGate.WaitAsync();
+            ProfileResponseDTO? confirmed = null;
+            string? noticeOldEmail = null;
+            string? noticeNewEmail = null;
+            string? noticeUserId = null;
             try
             {
             _context.ChangeTracker.Clear();
@@ -543,35 +568,44 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // password change so other sessions die on REST at once.
             SecurityStampCache.InvalidateUser(user.Id);
 
-            var confirmed = new ProfileResponseDTO
+            confirmed = new ProfileResponseDTO
             {
                 IsSuccess = true,
                 Message = "Email updated. Other sessions have been signed out.",
                 Profile = await GetAsync(user.Id)
             };
-            // Tell the old address. If this change was not the owner's, that
-            // inbox is the one place they will hear about it. Best effort: the
-            // change is already committed and must not fail on the notice.
-            // Awaited inside the gate: the email service is request-scoped,
-            // so backgrounding it would race scope disposal.
-            if (!string.IsNullOrEmpty(oldEmail))
-            {
-                try
-                {
-                    var (noticeSubject, noticeHtml) = EmailTemplates.EmailChangedNotice(newEmail);
-                    await _emailService.SendEmailAsync(oldEmail, noticeSubject, noticeHtml);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Sending the email-change notice for user {UserId} failed.", user.Id);
-                }
-            }
-            return confirmed;
+            noticeOldEmail = oldEmail;
+            noticeNewEmail = newEmail;
+            noticeUserId = user.Id;
             }
             finally
             {
                 sessionGate.Release();
             }
+
+            // Tell the old address. If this change was not the owner's, that
+            // inbox is the one place they will hear about it. Best effort: the
+            // change is already committed and must not fail on the notice.
+            // Awaited after the gate is released, still in-request (the email
+            // service is request-scoped, so backgrounding it would race scope
+            // disposal): holding the session gate through a slow Brevo call
+            // blocked this account's own tab refreshes for up to the mail
+            // timeout, right after the stamp invalidation made them refresh.
+            if (!string.IsNullOrEmpty(noticeOldEmail))
+            {
+                try
+                {
+                    var (noticeSubject, noticeHtml) =
+                        EmailTemplates.EmailChangedNotice(noticeNewEmail!);
+                    await _emailService.SendEmailAsync(noticeOldEmail, noticeSubject, noticeHtml);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex,
+                        "Sending the email-change notice for user {UserId} failed.", noticeUserId);
+                }
+            }
+            return confirmed!;
         }
 
         public async Task<List<ProfileChangeDTO>?> GetChangesAsync(string userId, int take = 50)

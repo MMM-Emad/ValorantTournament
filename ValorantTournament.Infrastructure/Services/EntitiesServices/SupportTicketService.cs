@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -39,7 +39,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private const int MaxBodyLength = 2000;
         private const int MaxMessagesPerTicket = 50;
         private const int PageSize = 20;
-        private const int PurgeBatch = 50;
+        private const int PurgeBatch = 20;
         private const int MaxClosedTicketsPerUser = 3;
         private const int MaxGuestNameLength = 60;
         private static readonly TimeSpan ClosedRetention = TimeSpan.FromDays(30);
@@ -290,6 +290,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     await transaction.CommitAsync();
                     ticket = fresh;
                     break;
+                }
+                catch (Exception ex) when (attempt == 0 && IsDeadlock(ex))
+                {
+                    // Deadlock victim against a purge/delete batch: the
+                    // transaction rolled back, nothing posted, so one
+                    // retry on a clear tracker is safe. The uploaded
+                    // image is kept for the retry.
+                    _context.ChangeTracker.Clear();
                 }
                 catch (DbUpdateConcurrencyException) when (attempt == 0)
                 {
@@ -595,10 +603,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // insert into it (SQL 1205), even with the queue nearly
             // empty. An application lock serializes just guest creates
             // at ReadCommitted, with no range locks to collide.
-            await using var transaction =
-                await _context.Database.BeginTransactionAsync();
+            // Begun inside the try: if taking a pooled connection itself
+            // fails under load, the catch below still refunds the email
+            // reservation and deletes the uploaded screenshot instead of
+            // leaking both.
+            Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction = null;
             try
             {
+                transaction = await _context.Database.BeginTransactionAsync();
                 if (_context.Database.IsSqlServer()
                     && !await TryAcquireGuestCreateLockAsync())
                 {
@@ -629,7 +641,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 // Whatever failed — duplicate, deadlock, timeout, a
                 // dropped connection — the uploaded screenshot and the
                 // reserved email must not leak with it.
-                try { await transaction.RollbackAsync(); } catch { /* already gone */ }
+                try
+                {
+                    if (transaction is not null) await transaction.RollbackAsync();
+                }
+                catch { /* already gone */ }
                 RefundGuestEmail();
                 _context.Entry(ticket).State = EntityState.Detached;
                 await DeleteQuietlyAsync(publicId);
@@ -639,6 +655,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 if (IsDeadlock(ex))
                     return Fail("Guest support is busy right now. Please try again in a moment.");
                 throw;
+            }
+            finally
+            {
+                if (transaction is not null) await transaction.DisposeAsync();
             }
 
             SendGuestEmailInBackground(email,
@@ -730,6 +750,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     await transaction.CommitAsync();
                     ticket = fresh;
                     break;
+                }
+                catch (Exception ex) when (attempt == 0 && IsDeadlock(ex))
+                {
+                    // Deadlock victim against a purge/delete batch: the
+                    // transaction rolled back, nothing posted, so one
+                    // retry on a clear tracker is safe. The uploaded
+                    // image is kept for the retry.
+                    _context.ChangeTracker.Clear();
                 }
                 catch (DbUpdateConcurrencyException) when (attempt == 0)
                 {
@@ -1181,15 +1209,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await using (var transaction =
                 await _context.Database.BeginTransactionAsync())
             {
-                // Lock the ticket rows before collecting screenshot ids:
-                // a reply racing the delete either committed before the
-                // lock (so its image is in the snapshot) or blocks on
-                // the foreign-key check until commit and then fails,
-                // which the reply path turns into not-found plus image
-                // cleanup. Without the lock its image could slip
-                // between snapshot and cascade, orphaned.
+                // Lock the open guest ticket rows before collecting
+                // screenshot ids: a reply racing the delete either
+                // committed before the lock (so its image is in the
+                // snapshot) or blocks on the foreign-key check until
+                // commit and then fails, which the reply path turns into
+                // not-found plus image cleanup. Without the lock its
+                // image could slip between snapshot and cascade,
+                // orphaned. Only open guest rows are touched: closed
+                // registered tickets in a purge batch are read-only
+                // already, and updating them too widened the lock
+                // footprint toward table-lock escalation and AB-BA
+                // deadlocks against replies for no benefit.
                 await _context.SupportTickets
-                    .Where(t => ids.Contains(t.Id))
+                    .Where(t => ids.Contains(t.Id)
+                                && t.UserId == null
+                                && t.Status == TicketStatus.Open)
                     .ExecuteUpdateAsync(set =>
                         set.SetProperty(t => t.Status, TicketStatus.Closed));
 
