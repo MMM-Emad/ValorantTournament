@@ -362,6 +362,15 @@ namespace ValorantTournament.Infrastructure.Persistence
             b.Property(x => x.ImagePublicId).HasMaxLength(200);
 
             b.HasIndex(x => new { x.MatchRoomId, x.SentAt });
+            // The chat page query cursors and orders by Id alone
+            // (WHERE MatchRoomId = @room AND Id < @beforeId ORDER BY
+            // Id DESC, newest page first): the SentAt index above
+            // cannot serve that order, so every page open sorted the
+            // room's rows. This one walks the page straight off the
+            // index. SentAt stays for the latest-screenshot lookup,
+            // which orders by SentAt.
+            b.HasIndex(x => new { x.MatchRoomId, x.Id })
+             .IsDescending(false, true);
 
             b.HasOne(x => x.MatchRoom)
              .WithMany(r => r.Messages)

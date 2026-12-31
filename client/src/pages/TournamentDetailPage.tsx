@@ -54,6 +54,21 @@ export default function TournamentDetailPage() {
   const [matchSearch, setMatchSearch] = useState('')
   const [matchStatus, setMatchStatus] = useState('all')
   const [matchPage, setMatchPage] = useState(1)
+  // Navigating tournament -> tournament keeps this component mounted, so
+  // the previous tournament's search/status/page would silently filter
+  // this one's teams and matches. Reset the filters on slug change
+  // (render-phase adjustment, same pattern as the admin pages).
+  const [filtersSlug, setFiltersSlug] = useState(slug)
+  if (filtersSlug !== slug) {
+    setFiltersSlug(slug)
+    setOnlyMine(false)
+    setTeamSearch('')
+    setTeamStatus('all')
+    setTeamPage(1)
+    setMatchSearch('')
+    setMatchStatus('all')
+    setMatchPage(1)
+  }
   const [busy, setBusy] = useState(false)
   const [teamError, setTeamError] = useState('')
   // Which team's name the admin is editing, keyed by id so two cards never share it.
@@ -980,7 +995,14 @@ export default function TournamentDetailPage() {
                 )}
 
                 {shownMatches.length === 0 && (
-                  <EmptyState title="Nothing for your team yet" hint="Your matches appear here once they are drawn." />
+                  // Only an unfiltered "My matches" view means the team
+                  // has no matches; a search/status filter hiding them
+                  // all is a different empty state.
+                  onlyMine && myTeam && matchSearch.trim() === '' && matchStatus === 'all' ? (
+                    <EmptyState title="Nothing for your team yet" hint="Your matches appear here once they are drawn." />
+                  ) : (
+                    <EmptyState title="No matches match" hint="Try a different search or status." />
+                  )
                 )}
 
                 <div className="space-y-8">

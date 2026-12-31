@@ -52,7 +52,20 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             _logger = logger;
         }
 
-        public async Task<bool> CanAccessAsync(int matchId, string userId, bool isAdmin, int? teamId = null)
+        public async Task<bool> CanAccessAsync(int matchId, string userId, bool isAdmin, int? teamId = null) =>
+            (await AccessAsync(matchId, userId, isAdmin, teamId, wantChannels: false)).Allowed;
+
+        // One match projection + at most one teams query answering
+        // access, the private-channel tabs and the write checks
+        // together. These used to be three passes over the same rows
+        // (CanAccess, Channels, WriteRefusal's own match read): every
+        // chat open paid the match and teams queries twice, and every
+        // send paid the match query twice. The teams query doubles as
+        // the captain check — a non-admin only ever sees rows for
+        // teams they captain, so "row present" is "captain of it".
+        private async Task<(bool Allowed, List<MatchChatChannelDTO> Channels,
+            MatchStatus? Status, bool Published)> AccessAsync(
+            int matchId, string userId, bool isAdmin, int? teamId, bool wantChannels)
         {
             // Projection, not Include(Round).Include(Tournament): this
             // runs on every chat read/send and hub join, and the includes
@@ -73,62 +86,39 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 })
                 .FirstOrDefaultAsync();
 
-            if (match is null) return false;
+            var noChannels = new List<MatchChatChannelDTO>();
+            if (match is null) return (false, noChannels, null, false);
+
+            var published = match.BracketPublishedAt is not null;
 
             // A private channel exists only for a team actually in this
             // match — for the admin too, so a stray team id cannot conjure
             // a room (or probe whether some other match has one).
             if (teamId is not null && teamId != match.TeamAId && teamId != match.TeamBId)
-                return false;
+                return (false, noChannels, match.Status, published);
 
-            if (isAdmin) return true;
-
-            // The room stays shut until the bracket is published and the
-            // match opens — the same rule MatchSchedule.BlockedReason
-            // states, on the projected fields.
-            if (match.BracketPublishedAt is null) return false;
-            var opensAt = match.ScheduledAt ?? match.RoundScheduledAt;
-            var locked = match.Status is not (MatchStatus.Done or MatchStatus.Forfeit or MatchStatus.Bye)
-                && (opensAt is null
-                    || DateTime.SpecifyKind(opensAt.Value, DateTimeKind.Utc) > DateTime.UtcNow);
-            if (locked) return false;
-
-            if (teamId is not null)
+            if (!isAdmin)
             {
-                // The private room belongs to that team's captain alone;
-                // the opposing captain gets the same refusal as a stranger.
-                return await _context.Teams
-                    .AsNoTracking()
-                    .AnyAsync(t => t.Id == teamId && t.CaptainUserId == userId);
+                // The room stays shut until the bracket is published and the
+                // match opens — the same rule MatchSchedule.BlockedReason
+                // states, on the projected fields.
+                if (!published) return (false, noChannels, match.Status, published);
+                var opensAt = match.ScheduledAt ?? match.RoundScheduledAt;
+                var locked = match.Status is not (MatchStatus.Done or MatchStatus.Forfeit or MatchStatus.Bye)
+                    && (opensAt is null
+                        || DateTime.SpecifyKind(opensAt.Value, DateTimeKind.Utc) > DateTime.UtcNow);
+                if (locked) return (false, noChannels, match.Status, published);
             }
 
-            var teamIds = new List<int>();
-            if (match.TeamAId is not null) teamIds.Add(match.TeamAId.Value);
-            if (match.TeamBId is not null) teamIds.Add(match.TeamBId.Value);
-
-            if (teamIds.Count == 0) return false;
-
-            return await _context.Teams
-                .AsNoTracking()
-                .AnyAsync(t => teamIds.Contains(t.Id) && t.CaptainUserId == userId);
-        }
-
-        // The private channels this caller may open, so the client can
-        // build its tabs from the server's answer instead of guessing
-        // which team (if any) the caller captains.
-        private async Task<List<MatchChatChannelDTO>> ChannelsAsync(int matchId, string userId, bool isAdmin)
-        {
-            var match = await _context.Matches
-                .AsNoTracking()
-                .Where(m => m.Id == matchId)
-                .Select(m => new { m.TeamAId, m.TeamBId })
-                .FirstOrDefaultAsync();
-            if (match is null) return new List<MatchChatChannelDTO>();
+            // An admin who does not need the tabs needs no teams query.
+            if (isAdmin && !wantChannels)
+                return (true, noChannels, match.Status, published);
 
             var teamIds = new List<int>();
             if (match.TeamAId is not null) teamIds.Add(match.TeamAId.Value);
             if (match.TeamBId is not null) teamIds.Add(match.TeamBId.Value);
-            if (teamIds.Count == 0) return new List<MatchChatChannelDTO>();
+            if (teamIds.Count == 0)
+                return (isAdmin, noChannels, match.Status, published);
 
             var teams = await _context.Teams
                 .AsNoTracking()
@@ -136,27 +126,47 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Select(t => new { t.Id, t.Name })
                 .ToListAsync();
 
-            // Keep match order (A then B), not database order.
-            return teamIds
-                .Where(id => teams.Any(t => t.Id == id))
-                .Select(id => new MatchChatChannelDTO
-                {
-                    TeamId = id,
-                    TeamName = teams.First(t => t.Id == id).Name
-                })
-                .ToList();
+            // The private channels this caller may open, so the client
+            // can build its tabs from the server's answer instead of
+            // guessing which team (if any) the caller captains. Match
+            // order (A then B), not database order.
+            var channels = wantChannels
+                ? teamIds
+                    .Where(id => teams.Any(t => t.Id == id))
+                    .Select(id => new MatchChatChannelDTO
+                    {
+                        TeamId = id,
+                        TeamName = teams.First(t => t.Id == id).Name
+                    })
+                    .ToList()
+                : noChannels;
+
+            if (isAdmin) return (true, channels, match.Status, published);
+
+            // The private room belongs to that team's captain alone;
+            // the opposing captain gets the same refusal as a stranger.
+            var allowed = teamId is not null
+                ? teams.Any(t => t.Id == teamId.Value)
+                : teams.Count > 0;
+            return (allowed, channels, match.Status, published);
         }
 
         public async Task<MatchChatResponseDTO> GetAsync(int matchId, string userId, bool isAdmin, int? teamId = null, int? beforeId = null)
         {
-            if (!await CanAccessAsync(matchId, userId, isAdmin, teamId))
+            // Paging backwards (beforeId set) skips the channel tabs:
+            // the client already built them from the first page, and
+            // rebuilding them cost the teams query on every scroll-back
+            // page. Channels comes back empty on those pages.
+            var access = await AccessAsync(matchId, userId, isAdmin, teamId,
+                wantChannels: beforeId is null);
+            if (!access.Allowed)
                 return new MatchChatResponseDTO
                 {
                     IsSuccess = false,
                     Message = "Only the two captains and the admin can open this chat."
                 };
 
-            var channels = await ChannelsAsync(matchId, userId, isAdmin);
+            var channels = access.Channels;
 
             var room = await _context.MatchRooms
                 .AsNoTracking()
@@ -220,9 +230,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (text is not null && text.Length > 2000)
                 return new MatchMessageResponseDTO { IsSuccess = false, Message = "A message is at most 2000 characters." };
 
-            // Room first: two first messages racing used to split across two
-            // rooms (or lose one to the unique index) after the upload.
-            var room = await GetOrCreateRoomAsync(matchId, teamId);
+            // Existing room only, for the pre-upload cap check. Creating
+            // it waits for the chat lock below: a room created here,
+            // outside the lock, could land while a revert/tournament
+            // delete held the lock and was tearing this match's rooms
+            // down — the new room survived the teardown and the message
+            // posted into the next pairing's chat. Inside the lock the
+            // create serialises with teardown exactly like the insert.
+            var existingRoomId = await _context.MatchRooms
+                .AsNoTracking()
+                .Where(r => r.MatchId == matchId && r.TeamId == teamId)
+                .Select(r => (int?)r.Id)
+                .FirstOrDefaultAsync();
 
             string? imageUrl = null;
             string? publicId = null;
@@ -232,9 +251,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 // Cap check before the upload, not only under the lock
                 // below: a full room must not still accept screenshots
                 // to Cloudinary just to refuse them.
-                if (!isAdmin)
+                if (!isAdmin && existingRoomId is not null)
                 {
-                    var capRefusal = await ImageCapRefusalAsync(room.Id, userId);
+                    var capRefusal = await ImageCapRefusalAsync(existingRoomId.Value, userId);
                     if (capRefusal is not null)
                         return new MatchMessageResponseDTO { IsSuccess = false, Message = capRefusal };
                 }
@@ -278,23 +297,36 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     lockedRefusal =
                         "The chat is busy right now, please try again in a moment.";
                 }
-                else if (!await _context.MatchRooms.AnyAsync(r => r.Id == room.Id))
+                else if (existingRoomId is not null
+                    && !await _context.MatchRooms.AnyAsync(r => r.Id == existingRoomId.Value))
                 {
                     lockedRefusal =
                         "This chat was reset while you were sending, so the message was not posted.";
                 }
-                else if (imageUrl is not null && !isAdmin
-                    && await ImageCapRefusalAsync(room.Id, userId) is { } capRefusal)
-                {
-                    // Rechecked under the lock: two screenshots racing
-                    // at the cap edge both passed the pre-upload check.
-                    lockedRefusal = capRefusal;
-                }
                 else
                 {
+                    // First message in the room: create it here, under
+                    // the lock (see existingRoomId above). Two first
+                    // messages serialise on the lock instead of racing
+                    // the unique index.
+                    var roomId = existingRoomId
+                        ?? (await GetOrCreateRoomAsync(matchId, teamId)).Id;
+
+                    // Cap rechecked under the lock, on the resolved
+                    // room: two screenshots racing at the cap edge
+                    // both passed the pre-upload check, and a room
+                    // another send created while this one uploaded is
+                    // not the empty room the pre-check saw.
+                    if (imageUrl is not null && !isAdmin
+                        && await ImageCapRefusalAsync(roomId, userId) is { } capRefusal)
+                    {
+                        lockedRefusal = capRefusal;
+                    }
+                    else
+                    {
                     message = new MatchMessage
                     {
-                        MatchRoomId = room.Id,
+                        MatchRoomId = roomId,
                         SenderUserId = userId,
                         Type = imageUrl is null ? MessageType.Text : MessageType.Image,
                         Body = text,
@@ -314,6 +346,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     catch (Exception ex)
                     {
                         insertFailure = ex;
+                    }
                     }
                 }
             }
@@ -346,16 +379,23 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // ImageUrl even when the public id was never recorded).
         private async Task<string?> ImageCapRefusalAsync(int roomId, string userId)
         {
-            var mine = await _context.MatchMessages.AsNoTracking()
-                .CountAsync(m => m.MatchRoomId == roomId
-                    && m.SenderUserId == userId && m.ImageUrl != null);
-            if (mine >= MaxImagesPerCaptainPerRoom)
+            // Both counts in one aggregate pass over the room's image
+            // rows, not two COUNT queries.
+            var counts = await _context.MatchMessages.AsNoTracking()
+                .Where(m => m.MatchRoomId == roomId && m.ImageUrl != null)
+                .GroupBy(m => 1)
+                .Select(g => new
+                {
+                    Mine = g.Count(m => m.SenderUserId == userId),
+                    Room = g.Count(),
+                })
+                .FirstOrDefaultAsync();
+            if (counts is null) return null;
+            if (counts.Mine >= MaxImagesPerCaptainPerRoom)
                 return $"You have already posted {MaxImagesPerCaptainPerRoom} screenshots " +
                     "in this room. Ask the admin to post any further result screenshot.";
 
-            var roomImages = await _context.MatchMessages.AsNoTracking()
-                .CountAsync(m => m.MatchRoomId == roomId && m.ImageUrl != null);
-            if (roomImages >= MaxImagesPerRoom)
+            if (counts.Room >= MaxImagesPerRoom)
                 return $"This room already has {MaxImagesPerRoom} screenshots. " +
                     "Ask the admin to post any further result screenshot.";
 
@@ -364,26 +404,25 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
         private async Task<string?> WriteRefusalAsync(int matchId, string userId, bool isAdmin, int? teamId)
         {
-            if (!await CanAccessAsync(matchId, userId, isAdmin, teamId))
+            // Access, published and status from the one AccessAsync
+            // pass; this used to re-read the match row after
+            // CanAccessAsync had already read it.
+            var access = await AccessAsync(matchId, userId, isAdmin, teamId,
+                wantChannels: false);
+            if (!access.Allowed)
                 return "Only the two captains and the admin can post in this chat.";
 
             // Nobody writes into an unpublished draft, admin included: one
             // message there makes the bracket un-redrawable for good
             // ("Redrawing would delete match chat"), and the draw is still
             // the admin's to change until it is published.
-            var match = await _context.Matches
-                .AsNoTracking()
-                .Where(m => m.Id == matchId)
-                .Select(m => new { m.Status, Published = m.Tournament!.BracketPublishedAt != null })
-                .FirstOrDefaultAsync();
-
-            if (match is null || !match.Published)
+            if (!access.Published)
                 return "The bracket is not published yet, so the chat is closed.";
 
             // Reading stays open, writing does not: the room is for talking
             // through the game, and it is read-only once the result is in.
             // A bye never opens at all.
-            return match.Status is MatchStatus.Done or MatchStatus.Forfeit or MatchStatus.Bye
+            return access.Status is MatchStatus.Done or MatchStatus.Forfeit or MatchStatus.Bye
                 ? "This match is over, so the room is read-only."
                 : null;
         }

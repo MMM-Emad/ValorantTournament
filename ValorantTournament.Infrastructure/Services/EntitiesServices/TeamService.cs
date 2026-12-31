@@ -385,7 +385,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // The admin's way out of a locked name. Deliberately not IsRegistrationOpen:
         // the whole point is that this one still works after registration closed.
         // The unique index stays the real guard on the name, exactly as above.
-        public async Task<TeamResponseDTO> RenameAsAdminAsync(int id, UpdateTeamDTO updateTeamDTO, bool canManage)
+        // Shared registration lock like every other team write: without
+        // it this rename (and the captain transfer below) ran outside
+        // the freeze the draw/close take Exclusive, so either could
+        // land mid-draw — the bracket built from the old name/captain
+        // while the team row already said otherwise.
+        public async Task<TeamResponseDTO> RenameAsAdminAsync(int id, UpdateTeamDTO updateTeamDTO, bool canManage) =>
+            await WithRegistrationLockAsync(await TeamTournamentIdAsync(id),
+                () => RenameAsAdminCoreAsync(id, updateTeamDTO, canManage),
+                () => new TeamResponseDTO { Message = BusyMessage });
+
+        private async Task<TeamResponseDTO> RenameAsAdminCoreAsync(int id, UpdateTeamDTO updateTeamDTO, bool canManage)
         {
             var team = await LoadTeamAsync(id);
 
@@ -1195,6 +1205,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // when the captain is the one who vanished. Any time before the
         // tournament ends — mid-tournament is exactly when it is needed.
         public async Task<TeamResponseDTO> TransferCaptainAsync(
+            int teamId, TransferCaptainDTO dto, string actorUserId, bool canManage) =>
+            await WithRegistrationLockAsync(await TeamTournamentIdAsync(teamId),
+                () => TransferCaptainCoreAsync(teamId, dto, actorUserId, canManage),
+                () => new TeamResponseDTO { Message = BusyMessage });
+
+        private async Task<TeamResponseDTO> TransferCaptainCoreAsync(
             int teamId, TransferCaptainDTO dto, string actorUserId, bool canManage)
         {
             var team = await LoadTeamAsync(teamId);

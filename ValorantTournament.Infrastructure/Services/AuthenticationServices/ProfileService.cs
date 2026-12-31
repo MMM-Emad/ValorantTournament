@@ -18,6 +18,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         private readonly AppDbContext _context;
         private readonly IOTPService _otpService;
         private readonly IEmailService _emailService;
+        private readonly IEmailQueue? _emailQueue;
         private readonly IEmailQuotaGuard _quota;
         private readonly ILogger<ProfileService> _logger;
 
@@ -63,7 +64,20 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         {
             public readonly SemaphoreSlim Gate = new(1, 1);
             public int Failures;
-            public DateTime CooldownUntilUtc;
+            // Read outside the gate (the wait loop, the prune) while
+            // written inside it, so the plain DateTime field was a
+            // data race: no atomicity or visibility guarantee, and a
+            // torn/stale read lets parallel guesses burst through a
+            // cooldown that was just pushed out. Ticks behind
+            // Interlocked make every read see a whole, current value.
+            private long _cooldownUntilUtcTicks;
+            public DateTime CooldownUntilUtc
+            {
+                get => new(Interlocked.Read(ref _cooldownUntilUtcTicks),
+                    DateTimeKind.Utc);
+                set => Interlocked.Exchange(
+                    ref _cooldownUntilUtcTicks, value.Ticks);
+            }
             public DateTime LastFailureUtc;
             // Requests currently holding this state (checking, waiting
             // for the gate, or serving a cooldown/delay). Only touched
@@ -363,12 +377,14 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             IOTPService otpService,
             IEmailService emailService,
             ILogger<ProfileService> logger,
-            IEmailQuotaGuard? quota = null)
+            IEmailQuotaGuard? quota = null,
+            IEmailQueue? emailQueue = null)
         {
             _userManager = userManager;
             _context = context;
             _otpService = otpService;
             _emailService = emailService;
+            _emailQueue = emailQueue;
             _quota = quota ?? new EmailQuotaGuard();
             _logger = logger;
         }
@@ -798,28 +814,50 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // Tell the old address. If this change was not the owner's, that
             // inbox is the one place they will hear about it. Best effort: the
             // change is already committed and must not fail on the notice.
-            // Awaited after the gate is released, still in-request (the email
-            // service is request-scoped, so backgrounding it would race scope
-            // disposal): holding the session gate through a slow Brevo call
-            // blocked this account's own tab refreshes for up to the mail
-            // timeout, right after the stamp invalidation made them refresh.
+            // Through the email queue, not awaited in-request: the
+            // notice used to hold this response open for a whole Brevo
+            // round trip (after the gate, so refreshes were safe, but
+            // the confirm itself still waited on the mail provider).
+            // The quota reservation rides the job: refunded if the
+            // queue drops it or the worker's send fails, exactly as
+            // the in-request send refunded on failure. No request
+            // token anywhere near it: the caller disconnecting must
+            // not be able to cancel the old inbox's warning.
             if (!string.IsNullOrEmpty(noticeOldEmail)
                 && _quota.TryReserve(EmailQuotaCategory.EmailChange))
             {
-                try
+                var (noticeSubject, noticeHtml) =
+                    EmailTemplates.EmailChangedNotice(noticeNewEmail!);
+                if (_emailQueue is not null)
                 {
-                    var (noticeSubject, noticeHtml) =
-                        EmailTemplates.EmailChangedNotice(noticeNewEmail!);
-                    // Deliberately no request token: this notice is the
-                    // old inbox's warning, and the caller disconnecting
-                    // must not be able to cancel it.
-                    await _emailService.SendEmailAsync(noticeOldEmail, noticeSubject, noticeHtml);
+                    var queued = _emailQueue.TryEnqueue(new SendEmailJob(
+                        noticeOldEmail, noticeSubject, noticeHtml,
+                        OnFailure: () => _quota.Refund(
+                            EmailQuotaCategory.EmailChange)));
+                    if (!queued)
+                    {
+                        _quota.Refund(EmailQuotaCategory.EmailChange);
+                        _logger.LogError(
+                            "Email queue full; email-change notice for user {UserId} dropped.",
+                            noticeUserId);
+                    }
                 }
-                catch (Exception ex)
+                else
                 {
-                    _quota.Refund(EmailQuotaCategory.EmailChange);
-                    _logger.LogError(ex,
-                        "Sending the email-change notice for user {UserId} failed.", noticeUserId);
+                    // No queue wired (direct construction in tests):
+                    // the old in-request send, same refund on failure.
+                    try
+                    {
+                        await _emailService.SendEmailAsync(
+                            noticeOldEmail, noticeSubject, noticeHtml);
+                    }
+                    catch (Exception ex)
+                    {
+                        _quota.Refund(EmailQuotaCategory.EmailChange);
+                        _logger.LogError(ex,
+                            "Sending the email-change notice for user {UserId} failed.",
+                            noticeUserId);
+                    }
                 }
             }
             return confirmed!;

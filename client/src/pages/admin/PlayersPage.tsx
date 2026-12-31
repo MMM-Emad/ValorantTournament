@@ -19,9 +19,18 @@ export default function PlayersPage() {
   const [page, setPage] = useState(1)
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 300)
+    // Page reset rides with the debounced search, not the keystroke:
+    // resetting on change fetched page 1 of the old search first, then
+    // page 1 of the new one when the debounce landed. Only when the
+    // debounced value actually changes — the mount run (and typing
+    // back to the same search) must not yank a pager back to page 1.
+    if (search.trim() === debouncedSearch) return
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim())
+      setPage(1)
+    }, 300)
     return () => clearTimeout(timer)
-  }, [search])
+  }, [search, debouncedSearch])
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['players', debouncedSearch, tournamentId, page],
@@ -69,7 +78,7 @@ export default function PlayersPage() {
       <div className="mt-8 flex flex-wrap gap-3">
         <input
           value={search}
-          onChange={(e) => { setSearch(e.target.value); setPage(1) }}
+          onChange={(e) => setSearch(e.target.value)}
           placeholder="Search name, email, Riot ID or Discord"
           className="min-w-64 flex-1 border border-line bg-ink px-4 py-3 text-sm outline-none placeholder:text-val-muted/50 focus:border-val-red"
         />

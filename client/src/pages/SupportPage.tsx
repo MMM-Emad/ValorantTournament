@@ -2,7 +2,7 @@
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createGuestTicket, createTicket, getMyTicket, resendGuestLink } from '../api/tickets'
-import { listTournaments } from '../api/tournaments'
+import { tournamentsQuery } from '../api/tournaments'
 import TicketThread from '../components/TicketThread'
 import { Button, Panel, PanelSkeleton, SectionTitle, SkeletonRegion } from '../components/ui'
 import { errorMessage } from '../lib/api'
@@ -27,8 +27,7 @@ function PlayerSupport() {
     queryFn: getMyTicket,
   })
   const tournaments = useQuery({
-    queryKey: ['tournaments', 'all'],
-    queryFn: () => listTournaments(),
+    ...tournamentsQuery,
     enabled: !data?.open,
   })
 

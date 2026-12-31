@@ -1259,13 +1259,31 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 var guestCutoff = DateTime.UtcNow - GuestIdleRetention;
                 // Long-closed registered tickets, and guest tickets idle
                 // for 14 days (freeing their slot under the guest cap).
-                var expired = await _context.SupportTickets
-                    .Where(t => (t.Status == TicketStatus.Closed && t.ClosedAt != null && t.ClosedAt < cutoff)
-                        || (t.UserId == null && t.Status == TicketStatus.Open && t.LastMessageAt < guestCutoff))
+                // Two queries, not one OR: the OR shape could use
+                // neither the (Status, ClosedAt) nor the
+                // (Status, LastMessageAt) index and scanned the table
+                // every hour. Each side now seeks its own index,
+                // oldest first; the merge keeps the batch bound and
+                // the oldest-first order across both kinds.
+                var closed = await _context.SupportTickets.AsNoTracking()
+                    .Where(t => t.Status == TicketStatus.Closed
+                        && t.ClosedAt != null && t.ClosedAt < cutoff)
+                    .OrderBy(t => t.ClosedAt)
+                    .Take(PurgeBatch)
+                    .Select(t => new { t.Id, At = t.ClosedAt!.Value })
+                    .ToListAsync(cancellationToken);
+                var idleGuests = await _context.SupportTickets.AsNoTracking()
+                    .Where(t => t.UserId == null && t.Status == TicketStatus.Open
+                        && t.LastMessageAt < guestCutoff)
                     .OrderBy(t => t.LastMessageAt)
                     .Take(PurgeBatch)
-                    .Select(t => t.Id)
+                    .Select(t => new { t.Id, At = t.LastMessageAt })
                     .ToListAsync(cancellationToken);
+                var expired = closed.Concat(idleGuests)
+                    .OrderBy(t => t.At)
+                    .Take(PurgeBatch)
+                    .Select(t => t.Id)
+                    .ToList();
                 await DeleteTicketsAsync(expired, cancellationToken);
                 if (expired.Count < PurgeBatch) break;
             }
@@ -1301,7 +1319,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         {
             if (ids.Count == 0) return;
 
-            List<string> publicIds;
+            // One deadlock retry, like the reply paths: the delete
+            // touches ticket rows a reply may hold (and vice versa),
+            // and SQL Server picks a victim — without the retry the
+            // hourly purge (or a guest close) surfaced that as a 500 /
+            // a failed purge round for a race that resolves itself.
+            // Safe to repeat whole: every statement is set-based by
+            // id, a rolled-back attempt changed nothing, and an
+            // attempt that somehow committed before reporting the
+            // deadlock simply finds no rows the second time. The
+            // screenshot ids are unioned across attempts so that
+            // case still deletes the assets.
+            var publicIds = new List<string>();
+            for (var attempt = 0; ; attempt++)
+            {
+            try
+            {
             await using (var transaction =
                 await _context.Database.BeginTransactionAsync())
             {
@@ -1325,10 +1358,10 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                         set.SetProperty(t => t.Status, TicketStatus.Closed),
                         cancellationToken);
 
-                publicIds = await _context.SupportTicketMessages.AsNoTracking()
+                publicIds.AddRange(await _context.SupportTicketMessages.AsNoTracking()
                     .Where(m => ids.Contains(m.SupportTicketId) && m.ImagePublicId != null)
                     .Select(m => m.ImagePublicId!)
-                    .ToListAsync(cancellationToken);
+                    .ToListAsync(cancellationToken));
 
                 // Messages cascade from the ticket.
                 await _context.SupportTickets
@@ -1336,8 +1369,17 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     .ExecuteDeleteAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
             }
+            break;
+            }
+            catch (Exception ex) when (attempt == 0 && IsDeadlock(ex)
+                && !cancellationToken.IsCancellationRequested)
+            {
+                // Rolled back whole by the transaction dispose above;
+                // the second attempt re-collects and re-deletes.
+            }
+            }
 
-            await DeleteManyQuietlyAsync(publicIds);
+            await DeleteManyQuietlyAsync(publicIds.Distinct().ToList());
         }
 
         private async Task<TicketDTO> ToDTOAsync(SupportTicket ticket)

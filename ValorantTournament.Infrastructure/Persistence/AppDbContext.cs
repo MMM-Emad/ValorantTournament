@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Infrastructure.Services;
 
@@ -132,11 +133,55 @@ namespace ValorantTournament.Infrastructure.Persistence
             }
         }
 
+        // Pool return: production registers this context with
+        // AddDbContextPool, and returning it to the pool runs through
+        // Dispose/DisposeAsync (EF resets its own state — change
+        // tracker, connection — before the next lease). The one piece
+        // of custom state EF does not know about is the pending-bump
+        // flag above: a request that set it inside a transaction and
+        // then died without commit or rollback reaching the
+        // interceptor (connection drop, host shutdown mid-scope) would
+        // hand the next lease a flag that flushes a spare eviction on
+        // ITS next commit — harmless but wrong — or, worse, masks the
+        // reasoning that a set flag means this lease wrote public
+        // data. Clear it here, before the base call returns the
+        // context to the pool. A still-open transaction at dispose
+        // rolls back, so nothing the flag stood for can commit after
+        // this point.
+        public override void Dispose()
+        {
+            _pendingPublicBump = false;
+            base.Dispose();
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            _pendingPublicBump = false;
+            await base.DisposeAsync();
+        }
+
+        // The interceptor production DI puts on the pooled options.
+        // Public because pooling forbids OnConfiguring from modifying
+        // options (it throws), so the pool registration must add it
+        // itself; OnConfiguring below only fills the gap for contexts
+        // built directly (tests, design-time without DI).
+        public static DbTransactionInterceptor PublicBumpInterceptor =>
+            PublicBumpTransactionInterceptor.Instance;
+
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
         {
             base.OnConfiguring(optionsBuilder);
-            // Registered here, not in DI, so every context — production,
-            // tests, design-time — flushes the pending bump the same way.
+            // Already on the options (the pooled production
+            // registration): touching the builder here is exactly
+            // what pooling refuses, so leave it alone.
+            var alreadyRegistered = optionsBuilder.Options.Extensions
+                .OfType<CoreOptionsExtension>()
+                .Any(e => e.Interceptors?.Any(i => ReferenceEquals(
+                        i, PublicBumpTransactionInterceptor.Instance)) == true
+                    || e.SingletonInterceptors?.Any(i => ReferenceEquals(
+                        i, PublicBumpTransactionInterceptor.Instance)) == true);
+            if (alreadyRegistered)
+                return;
             // One shared instance: a fresh interceptor per context would
             // make every context's options unequal and defeat EF's
             // internal service-provider cache.

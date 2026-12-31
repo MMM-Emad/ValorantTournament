@@ -107,6 +107,25 @@ export default function MatchPage() {
   const signedIn = Boolean(user)
   const userId = user?.id
 
+  // The match room (veto + chat) is the two captains' and the admins'
+  // only; the API refuses everyone else with a 403. The single-match
+  // read carries both captain ids, so a spectator is known before
+  // firing getVeto/getChat at all — no pair of doomed 403s per visit.
+  // A tournament admin whose scope has not loaded yet reads as a
+  // spectator here; canManage changes identity when it lands, which
+  // reruns load and the chat effect and opens the room then.
+  const inRoomFor = useCallback(
+    (m: Match | null | undefined) =>
+      Boolean(
+        m &&
+          userId &&
+          (canManage(m.tournamentId) ||
+            m.teamACaptainUserId === userId ||
+            m.teamBCaptainUserId === userId),
+      ),
+    [canManage, userId],
+  )
+
   const load = useCallback(async () => {
     const seq = ++loadSeq.current
     setLoading(true)
@@ -122,10 +141,13 @@ export default function MatchPage() {
       setMatch(result.match)
       setTime(toLocalInput(result.match?.ownScheduledAt ?? null))
       // A locked room the viewer does not run answers veto/chat with
-      // refusals; do not fire those requests until it opens.
+      // refusals; do not fire those requests until it opens. A
+      // spectator (not a captain, not an admin here) is refused the
+      // same way, so the veto is not requested for them either; the
+      // forbidden flag just hides the Start button, as the 403 did.
       const lockedForViewer =
         result.match?.isLocked && !canManage(result.match.tournamentId)
-      if (signedIn && !lockedForViewer) {
+      if (!lockedForViewer && inRoomFor(result.match)) {
         try {
           const vetoResult = await getVeto(matchId)
           if (seq !== loadSeq.current) return
@@ -137,6 +159,8 @@ export default function MatchPage() {
           setVetoForbidden(status === 403)
           setVeto(null)
         }
+      } else if (signedIn && !lockedForViewer) {
+        setVetoForbidden(true)
       }
     } catch (err) {
       if (seq !== loadSeq.current) return
@@ -147,7 +171,7 @@ export default function MatchPage() {
       // while its replacement is still in flight.
       if (seq === loadSeq.current) setLoading(false)
     }
-  }, [matchId, signedIn, canManage])
+  }, [matchId, signedIn, canManage, inRoomFor])
 
   useEffect(() => {
     void load()
@@ -163,6 +187,14 @@ export default function MatchPage() {
       if (matchId !== matchIdRef.current) return
       setMatch(result.match)
       if (result.match?.isLocked && !canManage(result.match.tournamentId)) return
+      // Captaincy moved away (or this was always a spectator): the veto
+      // is no longer ours to request, and a summary from when it was
+      // must not stay on screen.
+      if (!inRoomFor(result.match)) {
+        setVeto(null)
+        setVetoForbidden(true)
+        return
+      }
       try {
         const vetoResult = await getVeto(matchId)
         if (matchId !== matchIdRef.current) return
@@ -183,7 +215,7 @@ export default function MatchPage() {
     } catch {
       // A live refresh is best effort; the page keeps what it already shows.
     }
-  }, [matchId, canManage])
+  }, [matchId, canManage, inRoomFor])
 
   // MatchLock's silent check: refetch the match only. Once it opens (or
   // the viewer turns out to run it), the full refresh pulls the veto in
@@ -238,6 +270,10 @@ export default function MatchPage() {
     const channel = activeChat
     const oldest = (chats?.[channel] ?? [])[0]
     if (!oldest) return
+    // Capture the exact room scope (match + account) this page belongs
+    // to. A prefix check on the match id let an account switch on the
+    // same match merge the previous account's page into the new room.
+    const scopeAtStart = chatScopeRef.current
     const box = chatBox.current
     const prevHeight = box?.scrollHeight ?? 0
     const prevTop = box?.scrollTop ?? 0
@@ -248,18 +284,22 @@ export default function MatchPage() {
       const result = await getChat(match.id, teamId, oldest.id)
       // Navigated to another match (or account) while loading: the
       // page belongs to the old room, not whatever is open now.
-      if (!chatScopeRef.current.startsWith(`${match.id}:`)) return
+      if (chatScopeRef.current !== scopeAtStart) return
       mergeMessages(channel, result.messages)
       setChatHasMore((prev) => ({ ...prev, [channel]: result.hasMore }))
       requestAnimationFrame(() => {
+        if (chatScopeRef.current !== scopeAtStart) return
         if (chatBox.current)
           chatBox.current.scrollTop =
             prevTop + (chatBox.current.scrollHeight - prevHeight)
       })
     } catch (e) {
-      toast.error(e instanceof Error ? errorMessage(e) : 'Could not load older messages.')
+      if (chatScopeRef.current === scopeAtStart)
+        toast.error(e instanceof Error ? errorMessage(e) : 'Could not load older messages.')
     } finally {
-      setLoadingOlder(false)
+      // The chat effect resets the flag when the scope changes; an old
+      // load finishing late must not clear a new room's in-flight load.
+      if (chatScopeRef.current === scopeAtStart) setLoadingOlder(false)
     }
   }
 
@@ -277,6 +317,9 @@ export default function MatchPage() {
   const lockedForViewer = Boolean(
     match?.isLocked && !canManage(match.tournamentId),
   )
+  // In the room for the match actually on screen (not the previous one
+  // still in state during a route switch) and not locked out of it.
+  const inRoom = match?.id === matchId && !lockedForViewer && inRoomFor(match)
 
   const chatScopeRef = useRef('')
   const teamKey = `${match?.teamAId ?? ''}:${match?.teamBId ?? ''}`
@@ -286,10 +329,14 @@ export default function MatchPage() {
     // old match still in state until the new one loads. Until they agree,
     // show no chat at all: merging would carry the previous match's
     // private rooms into the new match's tabs.
-    if (!loadedMatchId || !userId || loadedMatchId !== matchId || lockedForViewer) {
+    // Spectators never open the room: getChat would only answer 403.
+    // inRoom flips true when the admin scope lands or captaincy moves
+    // to this viewer, and the effect reruns then.
+    if (!loadedMatchId || !userId || loadedMatchId !== matchId || lockedForViewer || !inRoom) {
       setChats(null)
       setChannels([])
       setUnread([])
+      setLoadingOlder(false)
       return
     }
 
@@ -306,6 +353,7 @@ export default function MatchPage() {
       setChatHasMore({})
       setChatDrafts({})
       setChatFiles({})
+      setLoadingOlder(false)
     }
 
     let connection: { stop: () => Promise<void> } | null = null
@@ -393,7 +441,7 @@ export default function MatchPage() {
     // rejoin groups — instead of missing the new captain's private
     // messages until a manual refresh. The string is stable across
     // ordinary refreshes, so this cannot loop.
-  }, [loadedMatchId, matchId, userId, addMessage, mergeMessages, refresh, reconnectNonce, teamKey, lockedForViewer])
+  }, [loadedMatchId, matchId, userId, addMessage, mergeMessages, refresh, reconnectNonce, teamKey, lockedForViewer, inRoom])
 
   useEffect(() => {
     // Scroll inside the chat box only, and only when the reader is already

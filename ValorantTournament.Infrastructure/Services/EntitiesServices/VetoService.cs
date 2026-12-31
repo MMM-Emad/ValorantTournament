@@ -1,4 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using ValorantTournament.Application.DTOs.VetoDTOs;
 using ValorantTournament.Application.Exceptions;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
@@ -145,6 +146,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     IsSuccess = false,
                     Message = "The map pool is being changed right now. Try again in a moment."
                 };
+
+            // Lock the match row itself (UPDLOCK, held to commit) before
+            // the re-read below. The pool lock alone did not stop a
+            // forfeit/withdraw/result landing between the re-read and
+            // the session insert: those paths never take the pool lock,
+            // so the re-read saw a live match, the forfeit committed,
+            // and the insert still left an InProgress session on a
+            // finished match. With the row locked, a racing writer of
+            // the match either committed before this lock (the re-read
+            // sees it and refuses) or waits until the session exists
+            // (and then forfeits a match whose veto it can see). Two
+            // captains starting the same match also serialise here:
+            // the second waits, then finds the winner's session below
+            // instead of racing it to the unique index. SQL Server
+            // only; the SQLite suite has no row locks to take.
+            await LockMatchRowAsync(matchId);
 
             // Re-read the match inside the lock. The checks above ran on
             // a copy loaded before it, and a forfeit/withdraw landing in
@@ -810,6 +827,36 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     PickedSide = m.PickedSide?.ToString()
                 }).ToList()
             };
+        }
+
+        // UPDLOCK + HOLDLOCK on the one match row, inside the pool
+        // lock's transaction (see StartAsync). A plain SELECT through
+        // EF would take only a shared lock released at statement end
+        // under ReadCommitted; the hints are the point, so this goes
+        // through ADO on the context's connection/transaction, the
+        // same shape the applock scopes use. The result is discarded:
+        // the lock is the product, the re-read after it is EF's.
+        private async Task LockMatchRowAsync(int matchId)
+        {
+            if (!_context.Database.IsSqlServer())
+                return;
+
+            var connection = _context.Database.GetDbConnection();
+            await using var command = connection.CreateCommand();
+            command.Transaction =
+                _context.Database.CurrentTransaction?.GetDbTransaction();
+            command.CommandText =
+                "SELECT [Id] FROM [Matches] WITH (UPDLOCK, HOLDLOCK) " +
+                "WHERE [Id] = @matchId;";
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = "@matchId";
+            parameter.Value = matchId;
+            command.Parameters.Add(parameter);
+            // Match the EF command timeout: a match row locked longer
+            // than that is a stuck writer, and failing frees the pool
+            // lock instead of queueing veto starts behind it.
+            command.CommandTimeout = 20;
+            await command.ExecuteScalarAsync();
         }
 
         private static bool IsUniqueViolation(DbUpdateException exception) =>

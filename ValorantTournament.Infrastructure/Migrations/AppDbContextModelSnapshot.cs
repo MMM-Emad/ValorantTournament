@@ -409,6 +409,9 @@ namespace ValorantTournament.Infrastructure.Migrations
 
                     b.HasIndex("SenderUserId");
 
+                    b.HasIndex("MatchRoomId", "Id")
+                        .IsDescending(false, true);
+
                     b.HasIndex("MatchRoomId", "SentAt");
 
                     b.ToTable("MatchMessages");

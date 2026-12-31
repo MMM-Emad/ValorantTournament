@@ -632,6 +632,8 @@ export default function BracketView({
   // past 64 while this stays mounted must not keep the canvas up.
   const showColumns = columns && allowColumns
   const [query, setQuery] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const searchRef = useRef<HTMLDivElement | null>(null)
   const [page, setPage] = useState(0)
   const [highlightMatchId, setHighlightMatchId] = useState<number | null>(null)
   const gridRef = useRef<HTMLDivElement | null>(null)
@@ -659,13 +661,11 @@ export default function BracketView({
     (r) => r.matches.length === 0 || !r.matches.every((m) => m.status === 'Bye'),
   )
   const rounds = visibleRounds.length > 0 ? visibleRounds : allRounds
-  const active =
-    rounds.find((r) => r.id === roundId) ??
-    rounds.find((r) => r.matches.some((m) => m.status === 'AwaitingResult')) ??
-    rounds[0]
 
   // The round to open on: first with a playable match, else first unfinished,
-  // else the last one.
+  // else the last one. One definition for both views — the single-round
+  // view's active round and the canvas viewport's focus used to disagree
+  // (a finished bracket opened on round 1 in one, the final in the other).
   const focusIndex = Math.max(
     0,
     (() => {
@@ -676,6 +676,7 @@ export default function BracketView({
       return open >= 0 ? open : rounds.length - 1
     })(),
   )
+  const active = rounds.find((r) => r.id === roundId) ?? rounds[focusIndex]
 
   const switchSide = (next: 'upper' | 'lower') => {
     setSide(next)
@@ -709,6 +710,7 @@ export default function BracketView({
       const index = siblings.findIndex((m) => m.id === target.match.id)
       setPage(index >= 0 ? Math.floor(index / PAGE_SIZE) : 0)
       setQuery('')
+      setSearchOpen(false)
       // After the round/page render, bring the card into view.
       window.setTimeout(() => {
         gridRef.current
@@ -736,15 +738,44 @@ export default function BracketView({
     const mine = located.filter(
       ({ match }) => match.teamAId === myTeamId || match.teamBId === myTeamId,
     )
+    // located lists the upper side (Grand Final included) before the
+    // lower, so plain order is not match order: a team that came
+    // through the Lower Final into the Grand Final has its Lower Final
+    // last in the list, and the fallback below used to jump there
+    // instead of the Grand Final. Within each tier the Grand Final
+    // wins, then the Lower Final (the last lower round).
+    const grandFinalId = bracket.grandFinal?.id
+    const lowerFinalRoundId = bracket.lowerBracket[bracket.lowerBracket.length - 1]?.id
+    const finalRank = (entry: (typeof mine)[number]) =>
+      entry.match.id === grandFinalId
+        ? 0
+        : entry.side === 'lower' && entry.round.id === lowerFinalRoundId
+          ? 1
+          : 2
+    const byFinal = [...mine].sort((a, b) => finalRank(a) - finalRank(b))
     return (
-      mine.find(({ match }) => match.status === 'AwaitingResult') ??
-      mine.find(
+      byFinal.find(({ match }) => match.status === 'AwaitingResult') ??
+      byFinal.find(
         ({ match }) => match.status !== 'Done' && match.status !== 'Forfeit',
       ) ??
+      mine.find(({ match }) => match.id === grandFinalId) ??
+      mine.find((entry) => finalRank(entry) === 1) ??
       mine[mine.length - 1] ??
       null
     )
-  }, [located, myTeamId])
+  }, [located, myTeamId, bracket])
+
+  // The find-team dropdown closes on Escape or a click outside it;
+  // typing or refocusing reopens it. It used to stay open over the
+  // bracket until a result was picked or the query was cleared.
+  useEffect(() => {
+    if (!searchOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (!searchRef.current?.contains(event.target as Node)) setSearchOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [searchOpen])
 
   return (
     <div className="space-y-6">
@@ -779,16 +810,26 @@ export default function BracketView({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative">
+          <div className="relative" ref={searchRef}>
             <input
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                setSearchOpen(true)
+              }}
+              onFocus={() => setSearchOpen(true)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') setSearchOpen(false)
+                else if (event.key === 'ArrowDown') setSearchOpen(true)
+              }}
               placeholder="Find team"
               aria-label="Find team"
+              aria-expanded={searchOpen && searchResults.length > 0}
+              aria-controls="bracket-search-results"
               className="w-44 border border-line bg-ink-deep px-3 py-2 text-xs uppercase tracking-[0.08em] text-val-white placeholder:text-val-muted/60"
             />
-            {searchResults.length > 0 && (
-              <div className="absolute left-0 top-full z-20 mt-1 w-72 border border-line bg-ink-deep shadow-xl">
+            {searchOpen && searchResults.length > 0 && (
+              <div id="bracket-search-results" className="absolute left-0 top-full z-20 mt-1 w-72 border border-line bg-ink-deep shadow-xl">
                 {searchResults.map(({ match, round, side: matchSide }) => (
                   <button
                     key={match.id}

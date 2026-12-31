@@ -14,8 +14,9 @@ namespace ValorantTournament.Infrastructure.Services
     // takes it Shared, so any number of matches start in parallel,
     // while changing the pool (create / activate / deactivate a map)
     // takes it Exclusive and waits for in-flight starts to land before
-    // it checks for a running veto. Drawing/redrawing a bracket also
-    // takes it Exclusive: a redraw deletes every match and VetoSession
+    // it checks for a running veto. Redrawing a bracket also
+    // takes it Exclusive (a first draw does not: no match exists for
+    // a veto to start on yet): a redraw deletes every match and VetoSession
     // cascades from Match, so a start landing mid-redraw would have
     // its session silently cascade-deleted. Lock order where both
     // locks are held is always registration -> map-pool (the draw);

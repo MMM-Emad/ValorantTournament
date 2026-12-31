@@ -9,6 +9,14 @@ export async function listTournaments(status?: string): Promise<Tournament[]> {
   return result?.tournaments ?? []
 }
 
+// The one shared copy of the public list: Home, Tournaments and Support
+// all read it through this query, so hopping between them reuses the
+// cache (30s staleTime in main.tsx) instead of refetching per mount.
+export const tournamentsQuery = {
+  queryKey: ['tournaments', 'all'] as const,
+  queryFn: () => listTournaments(),
+}
+
 // The admin area's list: every tournament for a main admin, only the ones this user
 // runs for a tournament admin. The server decides which, never the browser.
 export async function listManagedTournaments(): Promise<Tournament[]> {

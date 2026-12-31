@@ -252,7 +252,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     };
             }
 
-            page = Math.Max(1, page);
+            // Upper bound too: (page - 1) * pageSize below overflowed
+            // int for a page near int.MaxValue and Skip went negative
+            // (EF/SQL then error or, worse, wrap to the first page).
+            // 100,000 pages at 100 a page is ten million players —
+            // past any directory this site will hold, so a clamped
+            // page simply answers empty.
+            page = Math.Clamp(page, 1, 100_000);
             pageSize = Math.Clamp(pageSize, 1, 100);
 
             // Scoped, searched and paged in SQL. The old shape loaded every

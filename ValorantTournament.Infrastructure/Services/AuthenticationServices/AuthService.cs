@@ -51,7 +51,20 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         {
             public readonly SemaphoreSlim Gate = new(1, 1);
             public int Failures;
-            public DateTime CooldownUntilUtc;
+            // Read outside the gate (the wait loop, the prune) while
+            // written inside it, so the plain DateTime field was a
+            // data race: no atomicity or visibility guarantee, and a
+            // torn/stale read lets parallel guesses burst through a
+            // cooldown that was just pushed out. Ticks behind
+            // Interlocked make every read see a whole, current value.
+            private long _cooldownUntilUtcTicks;
+            public DateTime CooldownUntilUtc
+            {
+                get => new(Interlocked.Read(ref _cooldownUntilUtcTicks),
+                    DateTimeKind.Utc);
+                set => Interlocked.Exchange(
+                    ref _cooldownUntilUtcTicks, value.Ticks);
+            }
             public DateTime LastFailureUtc;
             // Requests currently holding this state (checking, waiting
             // for the gate, or serving a cooldown/delay). Only touched
@@ -380,7 +393,13 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             {
                 var stampAtPasswordCheck = user.SecurityStamp;
                 _context.ChangeTracker.Clear();
-                user = await _context.Users.SingleOrDefaultAsync(u => u.Id == user.Id, cancellationToken)
+                // Include the tokens on this reload: CreateSessionAsync
+                // trims the collection against its caps, and without
+                // the Include its LoadRefreshTokensAsync paid a second
+                // query for the same user row moments later.
+                user = await _context.Users
+                    .Include(u => u.RefreshTokens)
+                    .SingleOrDefaultAsync(u => u.Id == user.Id, cancellationToken)
                     ?? throw new UnauthorizedException("Email or Password is incorrect!");
                 if (!string.Equals(user.SecurityStamp, stampAtPasswordCheck, StringComparison.Ordinal))
                     throw new UnauthorizedException("Email or Password is incorrect!");
@@ -441,6 +460,12 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // the new cookie exists only in a response nobody received.
             var gate = SessionGateFor(userId);
             await gate.WaitAsync(cancellationToken);
+            // Set inside the gate once the rotation has saved; the
+            // roles/claims/flags reads run after the gate is released
+            // (below), so they are captured, not returned, from here.
+            AppUser? rotatedUser = null;
+            string? rotatedPlainToken = null;
+            DateTime rotatedExpiresOn = default;
             try
             {
                 // Reload inside the gate: whatever another tab rotated a moment
@@ -533,31 +558,43 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     return loginResponse;
                 }
 
-                // Create New JWT Token
-                var (roles, claims) = await LoadRolesAndClaimsAsync(user);
-                var jwtToken = CreateJwtToken(user, roles, claims);
-
-                var flags = await SessionFlagsAsync(
-                    user.Id, roles.Contains("Admin"));
-                loginResponse.HasManagedTournaments = flags.HasManagedTournaments;
-                loginResponse.PendingInvitesCount = flags.PendingInvitesCount;
-                loginResponse.Message = "Logged successfully!";
-                loginResponse.Id = user.Id;
-                loginResponse.Email = user.Email;
-                loginResponse.UserName = user.UserName;
-                loginResponse.IsAuthenticated = true;
-                loginResponse.Token = new JwtSecurityTokenHandler().WriteToken(jwtToken);
-                loginResponse.ExpiresOn = jwtToken.ValidTo;
-                loginResponse.Role = roles.FirstOrDefault();
-                loginResponse.RefreshToken = plainToken;
-                loginResponse.RefreshTokenExpiration = newRefreshToken.ExpiresOn;
-
-                return loginResponse;
+                rotatedUser = user;
+                rotatedPlainToken = plainToken;
+                rotatedExpiresOn = newRefreshToken.ExpiresOn;
             }
             finally
             {
                 gate.Release();
             }
+
+            if (rotatedUser is null)
+                return loginResponse;
+
+            // Roles, claims and session flags outside the gate: three
+            // read queries that used to serialise behind every other
+            // tab's refresh (and block the account's password/email
+            // changes) for data the rotation does not depend on. The
+            // token is already saved; reading roles a moment later
+            // only makes them fresher.
+            var (roles, claims) = await LoadRolesAndClaimsAsync(rotatedUser);
+            var jwtToken = CreateJwtToken(rotatedUser, roles, claims);
+
+            var flags = await SessionFlagsAsync(
+                rotatedUser.Id, roles.Contains("Admin"));
+            loginResponse.HasManagedTournaments = flags.HasManagedTournaments;
+            loginResponse.PendingInvitesCount = flags.PendingInvitesCount;
+            loginResponse.Message = "Logged successfully!";
+            loginResponse.Id = rotatedUser.Id;
+            loginResponse.Email = rotatedUser.Email;
+            loginResponse.UserName = rotatedUser.UserName;
+            loginResponse.IsAuthenticated = true;
+            loginResponse.Token = new JwtSecurityTokenHandler().WriteToken(jwtToken);
+            loginResponse.ExpiresOn = jwtToken.ValidTo;
+            loginResponse.Role = roles.FirstOrDefault();
+            loginResponse.RefreshToken = rotatedPlainToken;
+            loginResponse.RefreshTokenExpiration = rotatedExpiresOn;
+
+            return loginResponse;
         }
 
         // What the client would otherwise fetch two lists to learn on every
@@ -893,16 +930,22 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 // cookie coming back later must not read as theft and kill the
                 // account's other sessions.
                 user.RefreshTokens.Remove(refreshToken);
-                var result = await _userManager.UpdateAsync(user);
-                if (!result.Succeeded)
+                // Direct save, not _userManager.UpdateAsync (same as
+                // rotation): only an owned token row is deleted, and
+                // UpdateAsync paid username/email validator queries
+                // plus a user-row write and concurrency-stamp rotation
+                // for it — then the SaveChanges after it saved again.
+                try
                 {
-                    _logger.LogWarning(
-                        "Revoking a refresh token for user {UserId} failed: {Errors}",
-                        user.Id, string.Join(", ", result.Errors.Select(e => e.Description)));
+                    await _context.SaveChangesAsync();
+                }
+                catch (DbUpdateConcurrencyException ex)
+                {
+                    _logger.LogWarning(ex,
+                        "Revoking a refresh token for user {UserId} lost a concurrency race.",
+                        user.Id);
                     return false;
                 }
-
-                await _context.SaveChangesAsync();
                 return true;
             }
             finally

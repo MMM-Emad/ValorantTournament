@@ -1,8 +1,10 @@
-﻿import { useEffect, useState } from 'react'
+﻿import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import TournamentCard from '../components/TournamentCard'
 import { Button, EmptyState, SkeletonRegion, TournamentCardSkeleton } from '../components/ui'
-import { listTournaments } from '../api/tournaments'
-import type { Tournament, TournamentStatus } from '../types'
+import { tournamentsQuery } from '../api/tournaments'
+import { errorMessage } from '../lib/api'
+import type { TournamentStatus } from '../types'
 
 const filters: Array<{ key: 'all' | TournamentStatus; label: string }> = [
   { key: 'all', label: 'All' },
@@ -14,16 +16,12 @@ const filters: Array<{ key: 'all' | TournamentStatus; label: string }> = [
 export default function TournamentsPage() {
   const [filter, setFilter] = useState<'all' | TournamentStatus>('all')
   const [query, setQuery] = useState('')
-  const [tournaments, setTournaments] = useState<Tournament[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    listTournaments()
-      .then(setTournaments)
-      .catch((err) => setError(err instanceof Error ? err.message : 'Could not load tournaments.'))
-      .finally(() => setLoading(false))
-  }, [])
+  // Shared with the Home page: same query key, same cache entry.
+  const { data, isLoading: loading, isError, error: queryError } = useQuery(tournamentsQuery)
+  const tournaments = data ?? []
+  // A failed background refetch keeps the cached list on screen; only a
+  // load with nothing to show is an error state.
+  const error = isError && !data ? errorMessage(queryError) : ''
 
   const search = query.trim().toLowerCase()
   const list = tournaments.filter(

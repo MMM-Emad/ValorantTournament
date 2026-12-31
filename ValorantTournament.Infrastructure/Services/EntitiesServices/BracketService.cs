@@ -117,23 +117,6 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             if (!bracketLock.Acquired)
                 return new BracketResponseDTO { IsSuccess = false, Message = "The tournament is busy right now, please try again in a moment." };
 
-            // Exclusive map-pool lock third (veto starts and pool edits take
-            // only the map-pool lock, so nothing inverts it). A redraw
-            // deletes every match, and VetoSession cascades from Match:
-            // without this, a veto start could land between the
-            // veto-existence check below and the commit, and its new
-            // session would be cascade-deleted with the old match —
-            // the captain was told the veto started, then it is gone.
-            // Starts hold the lock Shared, so this waits for in-flight
-            // starts (the check then sees their sessions and refuses)
-            // and blocks new ones until the redraw commits. Redraws
-            // are rare; starts waiting out the timeout only happens
-            // while one is actually running.
-            await using var poolLock = await MapPoolLockScope
-                .BeginAsync(_context, exclusive: true);
-            if (!poolLock.Acquired)
-                return new BracketResponseDTO { IsSuccess = false, Message = "Vetoes are starting right now. Try again in a moment." };
-
             var tournament = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId);
             if (tournament is null)
                 return new BracketResponseDTO { IsSuccess = false, Message = "Tournament not found." };
@@ -191,6 +174,39 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .AsNoTracking()
                 .Where(r => r.TournamentId == tournamentId)
                 .ToListAsync();
+
+            // Exclusive map-pool lock third (registration -> bracket ->
+            // map-pool; veto starts and pool edits take only the
+            // map-pool lock, so nothing inverts it) — but only on a
+            // redraw. A redraw deletes every match, and VetoSession
+            // cascades from Match: without this, a veto start could
+            // land between the veto-existence check below and the
+            // commit, and its new session would be cascade-deleted
+            // with the old match — the captain was told the veto
+            // started, then it is gone. Starts hold the lock Shared,
+            // so this waits for in-flight starts (the check then sees
+            // their sessions and refuses) and blocks new ones until
+            // the redraw commits.
+            // A first draw needs none of it: no match exists yet for a
+            // veto to start on, the bracket lock above serialises
+            // draws against each other, and the new matches are
+            // invisible until this transaction commits — so the draw
+            // no longer queues behind (or blocks) every veto start
+            // and pool edit site-wide. existingRounds is read under
+            // the registration + bracket locks, so no other draw can
+            // have created rounds between that read and here.
+            MapPoolLockScope? poolLock = null;
+            if (existingRounds.Count > 0)
+            {
+                poolLock = await MapPoolLockScope
+                    .BeginAsync(_context, exclusive: true);
+                if (!poolLock.Acquired)
+                {
+                    await poolLock.DisposeAsync();
+                    return new BracketResponseDTO { IsSuccess = false, Message = "Vetoes are starting right now. Try again in a moment." };
+                }
+            }
+            await using var poolLockScope = poolLock;
 
             // A redraw rebuilds every round/match; carry the schedule over
             // by side + round + position instead of silently erasing it.

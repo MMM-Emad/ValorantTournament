@@ -174,15 +174,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             return new MapResponseDTO { IsSuccess = true, Message = "Map status updated successfully", Map = ToDTO(map) };
         }
 
-        // Only sessions on open matches freeze the pool. An InProgress
-        // session orphaned on a forfeited/done match (started around
-        // the forfeit) can never be acted in; counting it froze pool
-        // edits site-wide until manual SQL. Reset cleans those up.
+        // Only sessions on a live match freeze the pool: AwaitingResult
+        // with both teams still in it. An InProgress session orphaned
+        // on a forfeited/done match (started around the forfeit) can
+        // never be acted in; counting it froze pool edits site-wide
+        // until manual SQL. The same goes for a session whose match
+        // fell back to Scheduled or lost a team to a revert — Act
+        // refuses it ("teams changed, reset the veto"), so it is not
+        // playing from this pool and must not freeze it either; the
+        // admin resets it and the captains start over on whatever
+        // pool is current then. Reset cleans those up.
         private Task<bool> VetoInProgressAsync() =>
             _context.VetoSessions.AnyAsync(s =>
                 s.State == VetoState.InProgress
-                && (s.Match.Status == MatchStatus.Scheduled
-                    || s.Match.Status == MatchStatus.AwaitingResult));
+                && s.Match.Status == MatchStatus.AwaitingResult
+                && s.Match.TeamAId != null
+                && s.Match.TeamBId != null);
 
         private static string? Validate(string name, string imageUrl)
         {

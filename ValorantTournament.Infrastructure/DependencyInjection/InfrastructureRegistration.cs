@@ -30,10 +30,34 @@ namespace ValorantTournament.Infrastructure.DependencyInjection
         public static IServiceCollection InfrastructureConfiguration(this IServiceCollection services, IConfiguration configuration, IWebHostEnvironment env)
         {
             var ConnectionString = configuration.GetConnectionString("ValorantTournamentDb");
-            services.AddDbContext<AppDbContext>(options =>
+            // Pooled: at the 1,000-viewer scale a fresh context (and its
+            // change tracker / service-provider plumbing) per request is
+            // pure allocation churn; the pool hands back a reset one.
+            // 256 covers the request concurrency this single instance
+            // sees without pinning unbounded state. CommandTimeout 20s
+            // (down from the 30s SqlClient default): a query still
+            // running at 20s is stuck behind a lock or a bad plan, and
+            // failing it frees the connection for the crowd instead of
+            // queueing behind it. Deliberately NO EnableRetryOnFailure:
+            // the codebase owns its transactions and applocks explicitly
+            // (registration / map-pool / chat scopes), and EF's retrying
+            // execution strategy refuses user-initiated transactions
+            // outside its own wrapper — it would break those scopes,
+            // not harden them. Deadlock retries stay targeted (ticket
+            // delete, replies) where the retry is provably safe.
+            // AppDbContext clears its custom pending-bump flag on
+            // Dispose, which is the pool-return path.
+            services.AddDbContextPool<AppDbContext>(options =>
             {
-                options.UseSqlServer(ConnectionString);
-            });
+                options.UseSqlServer(ConnectionString,
+                    sql => sql.CommandTimeout(20));
+                // On the pooled options, not in OnConfiguring:
+                // pooling throws if OnConfiguring modifies options.
+                // This is the public-read-cache commit flush (see
+                // AppDbContext); without it a transactional write
+                // would never evict the cache.
+                options.AddInterceptors(AppDbContext.PublicBumpInterceptor);
+            }, poolSize: 256);
 
             services
                 .AddIdentity<AppUser, IdentityRole>(options =>
