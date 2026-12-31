@@ -32,11 +32,13 @@ namespace ValorantTournament.API.Controllers
             _tournamentAdmins = tournamentAdmins;
         }
 
+        // beforeId pages backwards from the oldest message the client
+        // holds; omitted is the latest page.
         [HttpGet]
-        public async Task<IActionResult> Get(int matchId, [FromQuery] int? teamId = null)
+        public async Task<IActionResult> Get(int matchId, [FromQuery] int? teamId = null, [FromQuery] int? beforeId = null)
         {
             var canManage = await _tournamentAdmins.CanManageMatchAsync(matchId, CurrentUserId);
-            var result = await _matchChatService.GetAsync(matchId, CurrentUserId!, canManage, teamId);
+            var result = await _matchChatService.GetAsync(matchId, CurrentUserId!, canManage, teamId, beforeId);
 
             if (!result.IsSuccess)
             {
@@ -48,8 +50,9 @@ namespace ValorantTournament.API.Controllers
             return Ok(response);
         }
 
-        // Every post can carry a screenshot, so the room has its own budget instead of
-        // riding the global per-IP limit.
+        // The room has its own budget instead of riding the global
+        // per-IP limit: 50 messages a minute, screenshots additionally
+        // 10 a minute (ChatImageBucketMiddleware flags them).
         [EnableRateLimiting(RateLimitPolicies.ChatUpload)]
         [HttpPost]
         [RequestSizeLimit(6 * 1024 * 1024)]

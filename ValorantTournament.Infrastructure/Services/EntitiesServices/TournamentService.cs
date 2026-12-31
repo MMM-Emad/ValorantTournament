@@ -564,6 +564,25 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .Where(m => m.TournamentId == id)
                 .ToListAsync();
 
+            // Chat locks before snapshotting screenshot ids, held to
+            // commit (see MatchChatLockScope): deleting the matches
+            // cascades rooms and messages away, and a send racing the
+            // delete either lands first (its screenshot joins the delete
+            // list) or waits and then refuses on the missing room.
+            await using var chatLocks = await MatchChatLockScope
+                .BeginAsync(_context, matches.Select(m => m.Id).ToList(), timeoutMs: 30000);
+            if (!chatLocks.Acquired)
+                return new TournamentResponseDTO { Message = "A match chat is busy right now, please try again in a moment." };
+
+            // Ids only: a tournament can hold ~1,000 rooms of up to 30
+            // screenshots, and nobody here reads the messages. Legacy
+            // messages carry no public id; those assets leak (OPS.md).
+            var screenshotIds = await _context.MatchMessages
+                .AsNoTracking()
+                .Where(m => m.MatchRoom.Match.TournamentId == id && m.ImagePublicId != null)
+                .Select(m => m.ImagePublicId!)
+                .ToListAsync();
+
             if (matches.Count > 0)
             {
                 foreach (var match in matches)
@@ -586,8 +605,11 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await transaction.CommitAsync();
             PublicReadCache.Bump();
 
-            // After the commit, so a rolled-back delete keeps its banner.
-            await DeleteBannerQuietlyAsync(bannerPublicId);
+            // After the commit, so a rolled-back delete keeps its banner
+            // and its chat screenshots.
+            if (bannerPublicId is not null)
+                screenshotIds.Add(bannerPublicId);
+            await MatchChatAssets.DeleteQuietlyAsync(_files, _logger, screenshotIds);
 
             return new TournamentResponseDTO { IsSuccess = true, Message = "Tournament deleted successfully" };
         }

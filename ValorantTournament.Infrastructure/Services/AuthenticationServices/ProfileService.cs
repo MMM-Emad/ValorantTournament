@@ -1,5 +1,4 @@
-﻿using System.Collections.Concurrent;
-using Microsoft.AspNetCore.Identity;
+﻿using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using System.Net.Mail;
@@ -25,8 +24,25 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         // the OTP budget is per address, so rotating addresses otherwise
         // resets it and one account can mail-bomb strangers / drain the
         // provider quota that password resets depend on.
-        private static readonly ConcurrentDictionary<string, List<DateTimeOffset>> EmailChangeSends = new();
         private const int MaxEmailChangeSendsPerHour = 5;
+
+        // Bounded at 10,000 accounts with least-recently-active
+        // eviction: entries used to accumulate for every account that
+        // ever requested a code and were never removed. Evicting resets
+        // that account's hourly count, but reaching it takes 10,000
+        // other accounts requesting codes more recently — far past
+        // this site's scale. All three structures are only touched
+        // under EmailChangeSendsGate; reserve/refund are short and
+        // never await, so one lock for the whole structure is cheaper
+        // than the orphaned-list race per-entry locks allowed (evict
+        // between lookup and lock, and the send lands in a list
+        // nobody counts).
+        private const int MaxEmailChangeSendEntries = 10_000;
+        private static readonly Dictionary<string, List<DateTimeOffset>> EmailChangeSends = new();
+        private static readonly Dictionary<string, LinkedListNode<string>> EmailChangeSendNodes = new();
+        private static readonly LinkedList<string> EmailChangeSendsByRecency = new();
+        private static readonly object EmailChangeSendsGate = new();
+        private static DateTimeOffset _lastEmailChangeSweep = DateTimeOffset.MinValue;
 
         // Wrong current-password guesses from a stolen session get the same
         // progressive delay login uses, shared across both endpoints that
@@ -45,39 +61,109 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             public int Failures;
             public DateTime CooldownUntilUtc;
             public DateTime LastFailureUtc;
+            // Requests currently holding this state (checking, waiting
+            // for the gate, or serving a cooldown/delay). Only touched
+            // under CurrentPasswordAttemptsGate; an entry may be
+            // removed only at zero, or a waiter left holding an
+            // orphaned state and a fresh entry created beside it would
+            // run two gates — and two cooldowns — for one account.
+            public int RefCount;
         }
 
-        private static readonly ConcurrentDictionary<string, CurrentPasswordAttemptState>
+        // Every access is under CurrentPasswordAttemptsGate, so a plain
+        // Dictionary is the honest type; the lock is held only for
+        // lookup, refcount and pruning, never across a password check,
+        // the verified work, or a delay.
+        private static readonly Dictionary<string, CurrentPasswordAttemptState>
             CurrentPasswordAttempts = new();
+        private static readonly object CurrentPasswordAttemptsGate = new();
+        private const int MaxCurrentPasswordAttempts = 10_000;
+        private const int CurrentPasswordAttemptsPruneTarget = 9_000;
+        private static DateTime _lastFailedCurrentPasswordPruneUtc = DateTime.MinValue;
+
+        private static CurrentPasswordAttemptState AcquireCurrentPasswordAttempt(string userId)
+        {
+            lock (CurrentPasswordAttemptsGate)
+            {
+                var created = !CurrentPasswordAttempts.TryGetValue(userId, out var attempt);
+                if (created)
+                {
+                    attempt = new CurrentPasswordAttemptState();
+                    CurrentPasswordAttempts[userId] = attempt;
+                }
+                // Refcount first: pruning before this increment would
+                // see the brand-new entry as idle (refcount zero,
+                // oldest failure) and evict the very state this
+                // request is about to use, orphaning it.
+                attempt!.RefCount++;
+                if (created)
+                    // Growth only happens on a new key, so that is the
+                    // only moment worth checking the cap.
+                    PruneCurrentPasswordAttemptsLocked();
+                return attempt;
+            }
+        }
+
+        private static void ReleaseCurrentPasswordAttempt(
+            string userId, CurrentPasswordAttemptState attempt)
+        {
+            lock (CurrentPasswordAttemptsGate)
+            {
+                attempt.RefCount--;
+                // A clean state (a correct password reset it) with
+                // nobody left holding it carries nothing worth keeping.
+                // A state with failures stays for its cooldown and
+                // count, to be pruned once idle.
+                if (attempt.RefCount == 0 && attempt.Failures == 0
+                    && CurrentPasswordAttempts.TryGetValue(userId, out var current)
+                    && ReferenceEquals(current, attempt))
+                    CurrentPasswordAttempts.Remove(userId);
+            }
+        }
 
         private static TimeSpan WrongCurrentPasswordDelay(int failures) =>
             TimeSpan.FromSeconds(Math.Min(8, 1 << Math.Min(failures - 1, 3)));
 
-        // Entries are dropped on success; this sweeps what guessing leaves
-        // behind once there are enough to be worth a pass. An entry whose
-        // cooldown has passed, whose gate is free and which has been idle
-        // an hour carries nothing worth keeping; if that is not enough to
-        // get under the cap, expired-cooldown entries go regardless of
-        // idleness (their failure count resetting under that much pressure
-        // is the same trade login pruning makes).
-        private static void PruneCurrentPasswordAttempts()
+        // Entries are dropped on success; this bounds what guessing
+        // leaves behind. It runs under CurrentPasswordAttemptsGate,
+        // only when a new key pushes the count to the cap — never as
+        // an O(n) pass on every attempt — and prunes in a batch down
+        // to the target, so the next pass needs another thousand
+        // net-new accounts. Only idle entries go: refcount zero
+        // (nobody checking, waiting or serving a delay on it — the old
+        // gate-free check missed waiters still in their cooldown) and
+        // cooldown passed, oldest failure first, so entries idle for
+        // hours go long before fresher ones; evicting a fresher one
+        // under that much pressure resets its failure count, the same
+        // trade login pruning makes. If too few entries are idle to
+        // get under the cap, the next attempt waits a minute (unless
+        // the count doubles past the cap) instead of rescanning per
+        // request.
+        private static void PruneCurrentPasswordAttemptsLocked()
         {
-            if (CurrentPasswordAttempts.Count < 10_000) return;
+            if (CurrentPasswordAttempts.Count < MaxCurrentPasswordAttempts) return;
 
             var now = DateTime.UtcNow;
-            foreach (var (key, state) in CurrentPasswordAttempts)
+            if (now - _lastFailedCurrentPasswordPruneUtc < TimeSpan.FromMinutes(1)
+                && CurrentPasswordAttempts.Count < 2 * MaxCurrentPasswordAttempts)
+                return;
+
+            var idle = new List<KeyValuePair<string, CurrentPasswordAttemptState>>();
+            foreach (var pair in CurrentPasswordAttempts)
             {
-                if (state.CooldownUntilUtc <= now
-                    && state.Gate.CurrentCount == 1
-                    && state.LastFailureUtc <= now.AddHours(-1))
-                    CurrentPasswordAttempts.TryRemove(key, out _);
+                if (pair.Value.RefCount == 0 && pair.Value.CooldownUntilUtc <= now)
+                    idle.Add(pair);
             }
-            if (CurrentPasswordAttempts.Count < 10_000) return;
-            foreach (var (key, state) in CurrentPasswordAttempts)
+            idle.Sort((a, b) => a.Value.LastFailureUtc.CompareTo(b.Value.LastFailureUtc));
+
+            foreach (var pair in idle)
             {
-                if (state.CooldownUntilUtc <= now && state.Gate.CurrentCount == 1)
-                    CurrentPasswordAttempts.TryRemove(key, out _);
+                if (CurrentPasswordAttempts.Count <= CurrentPasswordAttemptsPruneTarget) break;
+                CurrentPasswordAttempts.Remove(pair.Key);
             }
+
+            if (CurrentPasswordAttempts.Count >= MaxCurrentPasswordAttempts)
+                _lastFailedCurrentPasswordPruneUtc = now;
         }
 
         // Verifies the current password under the per-account gate and, on
@@ -94,10 +180,10 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             CancellationToken cancellationToken,
             Func<AppUser, Task<ProfileResponseDTO>> verified)
         {
-            var attempt = CurrentPasswordAttempts.GetOrAdd(
-                userId, _ => new CurrentPasswordAttemptState());
-            PruneCurrentPasswordAttempts();
+            var attempt = AcquireCurrentPasswordAttempt(userId);
 
+            try
+            {
             while (true)
             {
                 var cooldown = attempt.CooldownUntilUtc - DateTime.UtcNow;
@@ -140,13 +226,15 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
                     attempt.Failures = 0;
                     attempt.CooldownUntilUtc = DateTime.MinValue;
-                    // Remove only after the verified work finishes, still
-                    // holding the gate: removing first would let a parallel
+                    // The entry stays registered through the verified
+                    // work: removing it first would let a parallel
                     // request create a fresh state and run alongside the
-                    // successful change, breaking one-at-a-time per account
-                    // at exactly the success moment.
+                    // successful change, breaking one-at-a-time per
+                    // account at exactly the success moment.
+                    // No removal here either, for the same reason:
+                    // ReleaseCurrentPasswordAttempt removes the clean
+                    // entry once the last holder lets go.
                     var response = await verified(user);
-                    CurrentPasswordAttempts.TryRemove(userId, out _);
                     return response;
                 }
                 finally
@@ -159,15 +247,47 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                         attempt.Gate.Release();
                 }
             }
+            }
+            finally
+            {
+                ReleaseCurrentPasswordAttempt(userId, attempt);
+            }
         }
 
         private static bool TryReserveEmailChangeSend(string userId, out DateTimeOffset stamp)
         {
             var now = DateTimeOffset.UtcNow;
             stamp = now;
-            var sends = EmailChangeSends.GetOrAdd(userId, _ => new List<DateTimeOffset>());
-            lock (sends)
+            lock (EmailChangeSendsGate)
             {
+                // Reclaim semantically-empty entries at most once a
+                // minute; the LRU cap below is the hard bound either way.
+                if (EmailChangeSends.Count > 512
+                    && now - _lastEmailChangeSweep >= TimeSpan.FromMinutes(1))
+                {
+                    _lastEmailChangeSweep = now;
+                    SweepEmailChangeSendsLocked(now);
+                }
+
+                if (!EmailChangeSends.TryGetValue(userId, out var sends))
+                {
+                    while (EmailChangeSends.Count >= MaxEmailChangeSendEntries)
+                        EvictOldestEmailChangeSendLocked();
+
+                    sends = new List<DateTimeOffset>();
+                    EmailChangeSends[userId] = sends;
+                    EmailChangeSendNodes[userId] = EmailChangeSendsByRecency.AddLast(userId);
+                }
+                else
+                {
+                    // Any attempt, refused or not, is activity: an
+                    // account at its hourly limit must not be evicted
+                    // (and handed a fresh budget) under pressure.
+                    var node = EmailChangeSendNodes[userId];
+                    EmailChangeSendsByRecency.Remove(node);
+                    EmailChangeSendsByRecency.AddLast(node);
+                }
+
                 sends.RemoveAll(t => t <= now.AddHours(-1));
                 if (sends.Count >= MaxEmailChangeSendsPerHour)
                     return false;
@@ -178,14 +298,53 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
         // A reserved send that never went out (provider failure) must not
         // count against the hour, or a Brevo outage locks the player out
-        // of email changes long after it recovers.
+        // of email changes long after it recovers. If the entry was
+        // evicted while the send was in flight there is nothing to
+        // refund — its budget was already reset by the eviction.
         private static void RefundEmailChangeSend(string userId, DateTimeOffset stamp)
         {
-            if (!EmailChangeSends.TryGetValue(userId, out var sends)) return;
-            lock (sends)
+            lock (EmailChangeSendsGate)
             {
+                if (!EmailChangeSends.TryGetValue(userId, out var sends)) return;
                 sends.Remove(stamp);
+                if (sends.Count == 0)
+                    RemoveEmailChangeSendLocked(userId);
             }
+        }
+
+        // Runs under EmailChangeSendsGate.
+        private static void SweepEmailChangeSendsLocked(DateTimeOffset now)
+        {
+            var node = EmailChangeSendsByRecency.First;
+            while (node is not null)
+            {
+                var next = node.Next;
+                var sends = EmailChangeSends[node.Value];
+                sends.RemoveAll(t => t <= now.AddHours(-1));
+                if (sends.Count == 0)
+                    RemoveEmailChangeSendLocked(node.Value);
+                node = next;
+            }
+        }
+
+        // Runs under EmailChangeSendsGate, only for a new account at
+        // the cap. The evicted account may have a send in flight; its
+        // refund then finds no entry and does nothing.
+        private static void EvictOldestEmailChangeSendLocked()
+        {
+            var oldest = EmailChangeSendsByRecency.First!;
+            RemoveEmailChangeSendLocked(oldest.Value);
+        }
+
+        // Runs under EmailChangeSendsGate.
+        private static void RemoveEmailChangeSendLocked(string userId)
+        {
+            if (EmailChangeSendNodes.TryGetValue(userId, out var node))
+            {
+                EmailChangeSendsByRecency.Remove(node);
+                EmailChangeSendNodes.Remove(userId);
+            }
+            EmailChangeSends.Remove(userId);
         }
 
         public ProfileService(

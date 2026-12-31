@@ -108,7 +108,14 @@ async function requestRefresh(startedForId: string | undefined): Promise<string 
     // rename or email change since sign-in shows up here instead of
     // waiting for the next login.
     const fresh = data?.data as
-      | { userName?: string; email?: string; role?: string; expiresOn?: string }
+      | {
+          userName?: string
+          email?: string
+          role?: string
+          expiresOn?: string
+          hasManagedTournaments?: boolean
+          pendingInvitesCount?: number
+        }
       | undefined
     if (fresh) session.updateIdentity(fresh)
     session.updateToken(token)

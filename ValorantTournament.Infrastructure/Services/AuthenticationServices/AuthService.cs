@@ -2,7 +2,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using System.Collections.Concurrent;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using System.IdentityModel.Tokens.Jwt;
@@ -17,6 +16,7 @@ using ValorantTournament.Application.Exceptions;
 using ValorantTournament.Application.Interfaces.AuthenticationInterfaces;
 using ValorantTournament.Application.Interfaces.EmailVerficaionInterfaces;
 using ValorantTournament.Domain.Entites;
+using ValorantTournament.Domain.Enums;
 using ValorantTournament.Infrastructure.Persistence;
 using ValorantTournament.Infrastructure.Services.EmailVerficationServices;
 using ValorantTournament.Infrastructure.Settings;
@@ -54,9 +54,65 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             public readonly SemaphoreSlim Gate = new(1, 1);
             public int Failures;
             public DateTime CooldownUntilUtc;
+            public DateTime LastFailureUtc;
+            // Requests currently holding this state (checking, waiting
+            // for the gate, or serving a cooldown/delay). Only touched
+            // under LoginAttemptsGate; an entry may be removed only at
+            // zero, or a waiter left holding an orphaned state and a
+            // fresh entry created beside it would run two gates — and
+            // two cooldowns — for the same pair at once.
+            public int RefCount;
         }
 
-        private static readonly ConcurrentDictionary<string, LoginAttemptState> LoginAttempts = new();
+        // Every access is under LoginAttemptsGate, so a plain Dictionary
+        // is the honest type; the lock is held only for lookup,
+        // refcount and pruning, never across a password check or delay.
+        private static readonly Dictionary<string, LoginAttemptState> LoginAttempts = new();
+        private static readonly object LoginAttemptsGate = new();
+        private const int MaxLoginAttempts = 10_000;
+        private const int LoginAttemptsPruneTarget = 9_000;
+        private static DateTime _lastFailedLoginPruneUtc = DateTime.MinValue;
+
+        private static LoginAttemptState AcquireLoginAttempt(string attemptKey)
+        {
+            lock (LoginAttemptsGate)
+            {
+                var created = !LoginAttempts.TryGetValue(attemptKey, out var attempt);
+                if (created)
+                {
+                    attempt = new LoginAttemptState();
+                    LoginAttempts[attemptKey] = attempt;
+                }
+                // Refcount first: pruning before this increment would
+                // see the brand-new entry as idle (refcount zero,
+                // oldest failure) and evict the very state this
+                // request is about to use, orphaning it.
+                attempt!.RefCount++;
+                if (created)
+                    // Growth only happens on a new key, so that is the
+                    // only moment worth checking the cap; existing-pair
+                    // logins never pay for a prune.
+                    PruneLoginAttemptsLocked();
+                return attempt;
+            }
+        }
+
+        private static void ReleaseLoginAttempt(string attemptKey, LoginAttemptState attempt)
+        {
+            lock (LoginAttemptsGate)
+            {
+                attempt.RefCount--;
+                // A clean state (success reset it) with nobody left
+                // holding it carries nothing worth keeping. A state
+                // with failures stays for its cooldown and count, to be
+                // pruned once idle; removing it here would reset the
+                // progressive delay for the next guess.
+                if (attempt.RefCount == 0 && attempt.Failures == 0
+                    && LoginAttempts.TryGetValue(attemptKey, out var current)
+                    && ReferenceEquals(current, attempt))
+                    LoginAttempts.Remove(attemptKey);
+            }
+        }
 
         // Refresh-token rotation is serialised per account. Two tabs presenting
         // the same cookie at once used to race on the user row: the loser's
@@ -66,7 +122,23 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         // ten minutes later, mid-match. Inside the gate the second tab reloads,
         // sees the token already rotated within the grace window, and its
         // client's retry picks up the new cookie the first tab set.
-        private static readonly ConcurrentDictionary<string, SemaphoreSlim> RefreshGates = new();
+        // Fixed stripes instead of one semaphore per account ever seen:
+        // the dictionary grew by an entry for every account that ever
+        // refreshed and never shrank. 2,048 stripes bound it outright;
+        // two accounts sharing a stripe merely serialise their session
+        // writes against each other for the length of one save, which
+        // at this site's scale is a rare, brief wait — and the same
+        // account always lands on the same stripe, so per-account
+        // serialisation is unchanged.
+        private static readonly SemaphoreSlim[] RefreshGates = CreateRefreshGates();
+
+        private static SemaphoreSlim[] CreateRefreshGates()
+        {
+            var gates = new SemaphoreSlim[2048];
+            for (var i = 0; i < gates.Length; i++)
+                gates[i] = new SemaphoreSlim(1, 1);
+            return gates;
+        }
 
         // The same per-account gate, for the other writers of the user row
         // (password reset, email-change confirm, password change). They
@@ -77,7 +149,21 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         // ProfileService is always taken before this one, never after,
         // so the two cannot deadlock.
         internal static SemaphoreSlim SessionGateFor(string userId) =>
-            RefreshGates.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+            // FNV-1a over the id: stable within the process (all that
+            // striping needs) and cheap on a hot path. The mask works
+            // because the stripe count is a power of two.
+            RefreshGates[(int)(Fnv1a(userId) & (RefreshGates.Length - 1))];
+
+        private static uint Fnv1a(string value)
+        {
+            var hash = 2166136261u;
+            foreach (var c in value)
+            {
+                hash ^= c;
+                hash *= 16777619u;
+            }
+            return hash;
+        }
 
         // Identity reports concurrency failures through IdentityResult, not an
         // exception, so every result that matters has to be checked or the
@@ -215,9 +301,10 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             // and the correct password from the same address, once its own cooldown
             // has passed — goes through and resets that pair's count.
             var attemptKey = user.Id + "|" + (string.IsNullOrWhiteSpace(clientIp) ? "unknown" : clientIp);
-            var attempt = LoginAttempts.GetOrAdd(attemptKey, _ => new LoginAttemptState());
-            PruneLoginAttempts();
+            var attempt = AcquireLoginAttempt(attemptKey);
 
+            try
+            {
             while (true)
             {
                 // The cooldown is waited out holding nothing. The gate below is held
@@ -246,6 +333,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                     if (!await _userManager.CheckPasswordAsync(user, loginDto.Password))
                     {
                         attempt.Failures++;
+                        attempt.LastFailureUtc = DateTime.UtcNow;
                         var delay = FailedLoginDelay(attempt.Failures);
                         attempt.CooldownUntilUtc = DateTime.UtcNow + delay;
 
@@ -261,7 +349,11 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
                     attempt.Failures = 0;
                     attempt.CooldownUntilUtc = DateTime.MinValue;
-                    LoginAttempts.TryRemove(attemptKey, out _);
+                    // No removal here: a parallel guess may be waiting on
+                    // this state, and removing it would let the next
+                    // request create a fresh one and check beside that
+                    // waiter. ReleaseLoginAttempt removes the clean
+                    // entry once the last holder lets go.
 
                     break;
                 }
@@ -274,11 +366,16 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                         attempt.Gate.Release();
                 }
             }
+            }
+            finally
+            {
+                ReleaseLoginAttempt(attemptKey, attempt);
+            }
 
             // Session creation writes the user row; two correct logins at
             // once used to collide on the concurrency stamp and one got a
             // 409 for typing the right password. Same gate as refresh.
-            var sessionGate = RefreshGates.GetOrAdd(user.Id, _ => new SemaphoreSlim(1, 1));
+            var sessionGate = SessionGateFor(user.Id);
             await sessionGate.WaitAsync(cancellationToken);
             (string Token, DateTime ExpiresOn, string RefreshToken, DateTime RefreshTokenExpiration, string? Role) session;
             try
@@ -301,6 +398,9 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 sessionGate.Release();
             }
 
+            var flags = await SessionFlagsAsync(user.Id, session.Role == "Admin");
+            loginResponse.HasManagedTournaments = flags.HasManagedTournaments;
+            loginResponse.PendingInvitesCount = flags.PendingInvitesCount;
             loginResponse.Message = "Logged successfully!";
             loginResponse.Id = user.Id;
             loginResponse.Email = user.Email;
@@ -332,7 +432,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 return loginResponse;
             }
 
-            var gate = RefreshGates.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+            var gate = SessionGateFor(userId);
             await gate.WaitAsync();
             try
             {
@@ -420,6 +520,10 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
                 var (roles, claims) = await LoadRolesAndClaimsAsync(user);
                 var jwtToken = CreateJwtToken(user, roles, claims);
 
+                var flags = await SessionFlagsAsync(
+                    user.Id, roles.Contains("Admin"));
+                loginResponse.HasManagedTournaments = flags.HasManagedTournaments;
+                loginResponse.PendingInvitesCount = flags.PendingInvitesCount;
                 loginResponse.Message = "Logged successfully!";
                 loginResponse.Id = user.Id;
                 loginResponse.Email = user.Email;
@@ -436,6 +540,49 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
             finally
             {
                 gate.Release();
+            }
+        }
+
+        // What the client would otherwise fetch two lists to learn on every
+        // sign-in: whether this account runs any tournament, and how many
+        // invites are waiting. The invite count mirrors the badge filter in
+        // TeamService.GetMyInvitesAsync exactly (pending, unexpired,
+        // registration still open, team not on its way out), so the seeded
+        // badge and the fetched list can never disagree. Both queries ride
+        // existing indexes (TournamentAdmins.UserId, TeamInvites
+        // InvitedUserId/Status/ExpiresAt); a main admin manages everything
+        // without a TournamentAdmins row, so the role counts too.
+        private async Task<(bool HasManagedTournaments, int PendingInvitesCount)>
+            SessionFlagsAsync(string userId, bool isMainAdmin)
+        {
+            // An optimisation must not break authentication: the session is
+            // already saved by the time this runs, so a failed flag query
+            // answers "fetch it yourself" (true / nonzero) and the client
+            // falls back to the calls these flags exist to skip.
+            try
+            {
+                var now = DateTime.UtcNow;
+                var hasManaged = isMainAdmin || await _context.TournamentAdmins
+                    .AsNoTracking()
+                    .AnyAsync(a => a.UserId == userId);
+                var pendingInvites = await _context.TeamInvites
+                    .AsNoTracking()
+                    .CountAsync(i => i.InvitedUserId == userId
+                        && i.Status == InviteStatus.Pending
+                        && i.ExpiresAt > now
+                        && i.Team.Status != TeamStatus.Withdrawn
+                        && i.Team.Status != TeamStatus.WithdrawalRequested
+                        && i.Team.Tournament.Status == TournamentStatus.Registration
+                        && i.Team.Tournament.BracketGeneratedAt == null
+                        && i.Team.Tournament.RegistrationOpenAt <= now
+                        && i.Team.Tournament.RegistrationCloseAt >= now);
+                return (hasManaged, pendingInvites);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex,
+                    "Session flags for user {UserId} failed; client will fetch.", userId);
+                return (true, 1);
             }
         }
 
@@ -708,7 +855,7 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
 
             // Same gate as rotation, so a logout racing a refresh cannot leave
             // the refreshed token alive behind it.
-            var gate = RefreshGates.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+            var gate = SessionGateFor(userId);
             await gate.WaitAsync();
             try
             {
@@ -753,20 +900,46 @@ namespace ValorantTournament.Infrastructure.Services.AuthenticationServices
         // The exponent is clamped, not the result: 1 << 31 is int.MinValue, so the
         // delay vanished at the 34th failure, and because C# masks the shift count
         // to five bits the whole curve restarted every 32 attempts.
-        // Pair entries are dropped on success; this only sweeps the ones an
-        // attacker spraying many addresses leaves behind, once there are enough
-        // of them to be worth a pass. An entry whose cooldown has passed and
-        // whose gate is free carries nothing worth keeping.
-        private static void PruneLoginAttempts()
+        // Pair entries are dropped on success; this bounds the ones an
+        // attacker spraying many addresses leaves behind. It runs under
+        // LoginAttemptsGate, only when a new key pushes the count to
+        // the cap — never as an O(n) pass on every login — and prunes
+        // in a batch down to the target, so the next pass needs another
+        // thousand net-new pairs. Only idle entries go: refcount zero
+        // (nobody checking, waiting or serving a delay on it — the old
+        // gate-free check missed waiters still in their cooldown) and
+        // cooldown passed, oldest failure first, so entries idle for
+        // hours go long before fresher ones; evicting a fresher one
+        // under that much pressure resets its failure count, the same
+        // trade the old sweep made, and reaching it takes 10,000
+        // distinct pairs. If too few entries are idle to get under the
+        // cap, the next attempt waits a minute (unless the count
+        // doubles past the cap) instead of rescanning per request.
+        private static void PruneLoginAttemptsLocked()
         {
-            if (LoginAttempts.Count < 10_000) return;
+            if (LoginAttempts.Count < MaxLoginAttempts) return;
 
             var now = DateTime.UtcNow;
-            foreach (var (key, state) in LoginAttempts)
+            if (now - _lastFailedLoginPruneUtc < TimeSpan.FromMinutes(1)
+                && LoginAttempts.Count < 2 * MaxLoginAttempts)
+                return;
+
+            var idle = new List<KeyValuePair<string, LoginAttemptState>>();
+            foreach (var pair in LoginAttempts)
             {
-                if (state.CooldownUntilUtc <= now && state.Gate.CurrentCount == 1)
-                    LoginAttempts.TryRemove(key, out _);
+                if (pair.Value.RefCount == 0 && pair.Value.CooldownUntilUtc <= now)
+                    idle.Add(pair);
             }
+            idle.Sort((a, b) => a.Value.LastFailureUtc.CompareTo(b.Value.LastFailureUtc));
+
+            foreach (var pair in idle)
+            {
+                if (LoginAttempts.Count <= LoginAttemptsPruneTarget) break;
+                LoginAttempts.Remove(pair.Key);
+            }
+
+            if (LoginAttempts.Count >= MaxLoginAttempts)
+                _lastFailedLoginPruneUtc = now;
         }
 
         private static TimeSpan FailedLoginDelay(int failedCount)

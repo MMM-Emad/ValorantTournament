@@ -56,6 +56,9 @@ export default function MatchPage() {
   // Messages per room: 'shared' plus one entry per private admin chat,
   // keyed by team id. Null until the shared room loads (or is refused).
   const [chats, setChats] = useState<Record<string, ChatMessage[]> | null>(null)
+  // Whether an older page exists per room, from the server's hasMore.
+  const [chatHasMore, setChatHasMore] = useState<Record<string, boolean>>({})
+  const [loadingOlder, setLoadingOlder] = useState(false)
   const [channels, setChannels] = useState<ChatChannel[]>([])
   const [activeChat, setActiveChat] = useState<string>('shared')
   const [unread, setUnread] = useState<string[]>([])
@@ -195,6 +198,39 @@ export default function MatchPage() {
     })
   }, [])
 
+  // Page backwards from the oldest message held in the open room. The
+  // scroll position is kept where the reader was: prepending a page
+  // would otherwise shove the conversation down by its height.
+  const loadOlderChat = async () => {
+    if (!match || loadingOlder) return
+    const channel = activeChat
+    const oldest = (chats?.[channel] ?? [])[0]
+    if (!oldest) return
+    const box = chatBox.current
+    const prevHeight = box?.scrollHeight ?? 0
+    const prevTop = box?.scrollTop ?? 0
+    chatNearBottom.current = false
+    setLoadingOlder(true)
+    try {
+      const teamId = channel === 'shared' ? null : Number(channel)
+      const result = await getChat(match.id, teamId, oldest.id)
+      // Navigated to another match (or account) while loading: the
+      // page belongs to the old room, not whatever is open now.
+      if (!chatScopeRef.current.startsWith(`${match.id}:`)) return
+      mergeMessages(channel, result.messages)
+      setChatHasMore((prev) => ({ ...prev, [channel]: result.hasMore }))
+      requestAnimationFrame(() => {
+        if (chatBox.current)
+          chatBox.current.scrollTop =
+            prevTop + (chatBox.current.scrollHeight - prevHeight)
+      })
+    } catch (e) {
+      toast.error(e instanceof Error ? errorMessage(e) : 'Could not load older messages.')
+    } finally {
+      setLoadingOlder(false)
+    }
+  }
+
   const openChatTab = (key: string) => {
     activeChatRef.current = key
     setActiveChat(key)
@@ -235,6 +271,7 @@ export default function MatchPage() {
       setUnread([])
       setChannels([])
       setChats(null)
+      setChatHasMore({})
       setChatDrafts({})
       setChatFiles({})
     }
@@ -247,6 +284,7 @@ export default function MatchPage() {
         const shared = await getChat(loadedMatchId)
         if (cancelled) return
         setChats((prev) => ({ ...(prev ?? {}), shared: shared.messages }))
+        setChatHasMore((prev) => ({ ...prev, shared: shared.hasMore }))
         setChannels(shared.channels)
         // A team reverted out of the match takes its private tab with it;
         // if that tab was open, fall back to the shared room instead of
@@ -265,8 +303,10 @@ export default function MatchPage() {
           shared.channels.map((channel) =>
             getChat(loadedMatchId, channel.teamId)
               .then((result) => {
-                if (!cancelled)
+                if (!cancelled) {
                   setChats((prev) => ({ ...(prev ?? {}), [channel.teamId]: result.messages }))
+                  setChatHasMore((prev) => ({ ...prev, [channel.teamId]: result.hasMore }))
+                }
               })
               .catch(() => undefined),
           ),
@@ -624,6 +664,16 @@ export default function MatchPage() {
                 }}
                 className="max-h-[28rem] space-y-3 overflow-y-auto pr-1"
               >
+                {chatHasMore[activeChat] && (
+                  <button
+                    type="button"
+                    disabled={loadingOlder}
+                    onClick={() => void loadOlderChat()}
+                    className="w-full border border-line px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.08em] text-val-muted hover:border-val-red/50 hover:text-val-white disabled:opacity-50"
+                  >
+                    {loadingOlder ? 'Loading...' : 'Load older messages'}
+                  </button>
+                )}
                 {(chats[activeChat] ?? []).map((message) => (
                   <div key={message.id} className="border border-line-soft px-3 py-2">
                     <div className="flex items-baseline justify-between gap-3">

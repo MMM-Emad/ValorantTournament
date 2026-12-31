@@ -359,6 +359,8 @@ namespace ValorantTournament.Infrastructure.Persistence
     {
         public void Configure(EntityTypeBuilder<MatchMessage> b)
         {
+            b.Property(x => x.ImagePublicId).HasMaxLength(200);
+
             b.HasIndex(x => new { x.MatchRoomId, x.SentAt });
 
             b.HasOne(x => x.MatchRoom)

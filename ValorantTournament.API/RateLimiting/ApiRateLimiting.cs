@@ -24,8 +24,11 @@ namespace ValorantTournament.API.RateLimiting
         // Joining a team by code, and inviting a player.
         public const string TeamWrite = "team-write";
 
-        // Posting a message or a screenshot into a match room. Every one of these can
-        // carry a 10MB image to Cloudinary, so it gets its own budget.
+        // Posting a message or a screenshot into a match room: 50
+        // messages a minute per player, with screenshots additionally
+        // capped at 10 a minute inside that (each is a Cloudinary
+        // upload; text is not). ChatImageBucketMiddleware tells the
+        // policy which kind a post is before model binding.
         public const string ChatUpload = "chat-upload";
 
         // Opening or replying to a support ticket. Each can carry a
@@ -88,6 +91,12 @@ namespace ValorantTournament.API.RateLimiting
         // 50 a minute per player in a match room: fast enough for a heated
         // post-match argument, still far below the global budget for a loop.
         private const int ChatUploadPermitsPerMinute = 50;
+
+        // 10 screenshots a minute per player, on top of the message
+        // budget: a result screenshot per map plus retries fits easily,
+        // while a loop cannot push 50 Cloudinary uploads a minute (and
+        // the room itself caps at 30 screenshots total).
+        private const int ChatImagePermitsPerMinute = 10;
 
         // 20 a minute per player: plenty for a support thread, far below a loop.
         private const int TicketWritePermitsPerMinute = 20;
@@ -212,16 +221,29 @@ namespace ValorantTournament.API.RateLimiting
                             QueueLimit = 0
                         }));
 
-                // Per player, so one captain cannot burn the room's budget for the other.
+                // Per player, so one captain cannot burn the room's
+                // budget for the other. A post carrying a screenshot
+                // chains the tighter image bucket onto the same message
+                // bucket text posts count against, so both budgets must
+                // grant and neither has a twin counter — the auth-entry
+                // shape above.
                 options.AddPolicy(RateLimitPolicies.ChatUpload, context =>
-                    RateLimitPartition.GetFixedWindowLimiter(
-                        "chat-upload:" + ClientKey(context),
-                        _ => new FixedWindowRateLimiterOptions
-                        {
-                            PermitLimit = ChatUploadPermitsPerMinute,
-                            Window = WindowLength,
-                            QueueLimit = 0
-                        }));
+                {
+                    var messageKey = "chat-upload:" + ClientKey(context);
+                    if (context.Items.ContainsKey(ChatImageBucketMiddleware.HasImageItem))
+                    {
+                        var imageKey = "chat-image:" + ClientKey(context);
+                        return RateLimitPartition.Get(
+                            "chat-chained:" + imageKey,
+                            _ => new SharedChainedLimiter(
+                                ChatChainedLimiter, (messageKey, imageKey)));
+                    }
+
+                    return RateLimitPartition.Get(
+                        messageKey,
+                        _ => new SharedChainedLimiter(
+                            ChatMessageLimiter, (messageKey, string.Empty)));
+                });
 
                 // Per player, like chat uploads.
                 options.AddPolicy(RateLimitPolicies.TicketWrite, context =>
@@ -287,7 +309,10 @@ namespace ValorantTournament.API.RateLimiting
                 RateLimitPolicies.Auth => "Too many attempts. Wait a minute and try again.",
                 RateLimitPolicies.Session => "Too many session requests. Wait a minute and try again.",
                 RateLimitPolicies.TeamWrite => "Too many team actions. Wait a minute and try again.",
-                RateLimitPolicies.ChatUpload => "Too many messages at once. Wait a minute and try again.",
+                RateLimitPolicies.ChatUpload => context.Items.ContainsKey(
+                        ChatImageBucketMiddleware.HasImageItem)
+                    ? "Too many screenshots at once. Wait a minute and try again."
+                    : "Too many messages at once. Wait a minute and try again.",
                 RateLimitPolicies.TicketWrite => "Too many ticket messages at once. Wait a minute and try again.",
                 RateLimitPolicies.GuestTicket => "Too many guest ticket requests from this network. Wait a while and try again.",
                 _ => "Too many requests from this network. Wait a minute and try again."
@@ -373,6 +398,37 @@ namespace ValorantTournament.API.RateLimiting
         private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
             LoginChainedLimiter =
                 PartitionedRateLimiter.CreateChained(AuthEntryIpLimiter, LoginAccountLimiter);
+
+        // The same shared shape for chat: the message bucket every post
+        // counts against, plus the image bucket screenshot posts chain
+        // on. The tuple's second key is the image partition.
+        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+            ChatMessageLimiter =
+                PartitionedRateLimiter.Create<(string IpKey, string AccountKey), string>(
+                    resource => RateLimitPartition.GetFixedWindowLimiter(
+                        resource.IpKey,
+                        _ => new FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = ChatUploadPermitsPerMinute,
+                            Window = WindowLength,
+                            QueueLimit = 0
+                        }));
+
+        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+            ChatImageLimiter =
+                PartitionedRateLimiter.Create<(string IpKey, string AccountKey), string>(
+                    resource => RateLimitPartition.GetFixedWindowLimiter(
+                        resource.AccountKey,
+                        _ => new FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = ChatImagePermitsPerMinute,
+                            Window = WindowLength,
+                            QueueLimit = 0
+                        }));
+
+        private static readonly PartitionedRateLimiter<(string IpKey, string AccountKey)>
+            ChatChainedLimiter =
+                PartitionedRateLimiter.CreateChained(ChatMessageLimiter, ChatImageLimiter);
 
         // Delegates to a shared partitioned limiter without owning it:
         // the rate-limiting middleware disposes partition limiters when

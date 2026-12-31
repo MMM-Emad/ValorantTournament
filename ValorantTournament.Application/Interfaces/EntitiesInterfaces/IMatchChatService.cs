@@ -9,7 +9,9 @@ namespace ValorantTournament.Application.Interfaces.EntitiesInterfaces
         // the admin share; a team id is that team's private admin chat,
         // open only to its captain and the admin.
         Task<bool> CanAccessAsync(int matchId, string userId, bool isAdmin, int? teamId = null);
-        Task<MatchChatResponseDTO> GetAsync(int matchId, string userId, bool isAdmin, int? teamId = null);
+        // beforeId pages backwards: the latest page when null, otherwise
+        // the page of messages older than that id.
+        Task<MatchChatResponseDTO> GetAsync(int matchId, string userId, bool isAdmin, int? teamId = null, int? beforeId = null);
         Task<MatchMessageResponseDTO> SendAsync(int matchId, string userId, bool isAdmin, string? body, IFormFile? image, int? teamId = null);
     }
 }

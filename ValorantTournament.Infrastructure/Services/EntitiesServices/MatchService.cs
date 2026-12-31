@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using ValorantTournament.Infrastructure.Services;
 using ValorantTournament.Application.DTOs.MatchDTOs;
 using ValorantTournament.Application.Exceptions;
+using ValorantTournament.Application.Interfaces;
 using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Domain.Enums;
@@ -19,13 +20,18 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         private readonly AppDbContext _context;
         private readonly ILogger<MatchService> _logger;
         private readonly IMemoryCache? _cache;
+        private readonly ISaveFileService? _files;
 
+        // files is optional only as a test seam (the local suite builds
+        // this service without Cloudinary); DI always supplies it, and
+        // revert cleanup logs the ids it could not delete without it.
         public MatchService(AppDbContext context, ILogger<MatchService> logger,
-            IMemoryCache? cache = null)
+            IMemoryCache? cache = null, ISaveFileService? files = null)
         {
             _context = context;
             _logger = logger;
             _cache = cache;
+            _files = files;
         }
 
         public Task<MatchListResponseDTO> GetByTournamentAsync(int tournamentId, bool isAdmin) =>
@@ -581,8 +587,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 
             var downstreamIds = BracketResolver.DownstreamIds(siblings, match).ToList();
 
-            if (downstreamIds.Count > 0)
-                await ClearDownstreamVetoAsync(downstreamIds);
+            // Chat locks before the cleanup snapshots screenshot ids, held
+            // to commit (see MatchChatLockScope): a send into a downstream
+            // room either lands first and its screenshot is deleted with
+            // the room, or waits and then refuses on the missing room.
+            await using var chatLocks = await MatchChatLockScope
+                .BeginAsync(_context, downstreamIds, timeoutMs: 30000);
+            if (!chatLocks.Acquired)
+                return new MatchResponseDTO
+                {
+                    IsSuccess = false,
+                    Message = "A match chat is busy right now, please try again in a moment."
+                };
+
+            var orphanedScreenshots = downstreamIds.Count > 0
+                ? await ClearDownstreamVetoAsync(downstreamIds)
+                : new List<string>();
 
             // Clearing the maps, pulling both teams out of the next matches, the log entry and the
             // bracket recompute are one change. Half of it would leave the bracket lying.
@@ -640,6 +660,12 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             await SyncTournamentStatusAsync(match.TournamentId);
 
             await transaction.CommitAsync();
+
+            // After the commit, so a rolled-back revert keeps its
+            // screenshots. Legacy messages carry no public id; those
+            // assets leak (OPS.md).
+            await MatchChatAssets.DeleteQuietlyAsync(
+                _files, _logger, orphanedScreenshots);
 
             return await GetByIdAsync(matchId, true);
         }
@@ -759,7 +785,9 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
         // Reverting a result used to leave the downstream match's veto and map rows behind, so the
         // team that replaced the reverted one walked into a veto it never played. This is the same
         // cleanup an admin would do by hand with "reset veto", done where the problem is created.
-        private async Task ClearDownstreamVetoAsync(List<int> matchIds)
+        // Returns the Cloudinary ids of the screenshots whose rows were
+        // deleted, for the caller to delete after commit.
+        private async Task<List<string>> ClearDownstreamVetoAsync(List<int> matchIds)
         {
             var sessions = await _context.VetoSessions
                 .Include(s => s.Steps)
@@ -784,15 +812,24 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // (lobby codes included) and could attach their screenshot to
             // the new series' result log.
             var rooms = await _context.MatchRooms
-                .Include(r => r.Messages)
                 .Where(r => matchIds.Contains(r.MatchId))
                 .ToListAsync();
 
-            if (rooms.Count > 0)
-            {
-                _context.MatchMessages.RemoveRange(rooms.SelectMany(r => r.Messages));
-                _context.MatchRooms.RemoveRange(rooms);
-            }
+            if (rooms.Count == 0)
+                return new List<string>();
+
+            var roomIds = rooms.Select(r => r.Id).ToList();
+            // Ids only, not the messages themselves: a full room is 500
+            // rows whose bodies nobody here reads.
+            var screenshotIds = await _context.MatchMessages
+                .AsNoTracking()
+                .Where(m => roomIds.Contains(m.MatchRoomId) && m.ImagePublicId != null)
+                .Select(m => m.ImagePublicId!)
+                .ToListAsync();
+
+            // Messages cascade from the room.
+            _context.MatchRooms.RemoveRange(rooms);
+            return screenshotIds;
         }
 
         // Locked once a match fed by this one has been played: no silent cascade. The

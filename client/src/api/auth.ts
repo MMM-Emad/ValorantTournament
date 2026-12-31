@@ -54,6 +54,8 @@ function storeSession(result: LoginResponse): AuthUser {
     userName: result.userName,
     email: result.email,
     role: result.role,
+    hasManagedTournaments: result.hasManagedTournaments,
+    pendingInvitesCount: result.pendingInvitesCount,
     token: result.token,
     expiresOn: result.expiresOn,
   }

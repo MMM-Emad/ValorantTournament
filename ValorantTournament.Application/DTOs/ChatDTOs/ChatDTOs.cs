@@ -42,6 +42,11 @@ namespace ValorantTournament.Application.DTOs.ChatDTOs
         public string Message { get; set; } = string.Empty;
         public List<MatchMessageDTO> Messages { get; set; } = new();
 
+        // True when older messages exist before the first one returned:
+        // the client offers "load older" and pages with beforeId set to
+        // the oldest id it holds.
+        public bool HasMore { get; set; }
+
         // The private channels this caller may open (both teams for an
         // admin, their own team for a captain, none for anyone else).
         public List<MatchChatChannelDTO> Channels { get; set; } = new();

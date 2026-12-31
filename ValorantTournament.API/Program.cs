@@ -195,6 +195,10 @@ namespace ValorantTournament.API
             // must run before the rate limiter that reads it.
             app.UseMiddleware<LoginAccountBucketMiddleware>();
 
+            // Flags screenshot posts for the tighter chat image bucket;
+            // also before the rate limiter that reads it.
+            app.UseMiddleware<ChatImageBucketMiddleware>();
+
             // After authentication, so a signed-in player is counted by user id, and before
             // authorization, so a request that will be refused is still counted.
             app.UseRateLimiter();

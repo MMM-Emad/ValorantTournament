@@ -24,6 +24,10 @@ export type LoginResponse = {
   isAuthenticated: boolean
   email: string
   role: string
+  // Session flags: an ordinary player skips the managed-list and
+  // invites-list calls entirely when these say both are empty.
+  hasManagedTournaments: boolean
+  pendingInvitesCount: number
   token: string
   expiresOn: string
 }
@@ -33,6 +37,11 @@ export type AuthUser = {
   userName: string
   email: string
   role: string
+  // Optional only because a session stored before these flags existed has
+  // neither: undefined means unknown, so the client fetches as it used to
+  // until the next login or token refresh fills them in.
+  hasManagedTournaments?: boolean
+  pendingInvitesCount?: number
   token: string
   expiresOn: string
 }

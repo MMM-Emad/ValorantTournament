@@ -10,6 +10,12 @@ namespace ValorantTournament.Application.DTOs.AuthDTOs.RegisterDTOs
         public string Email { get; set; }
         public string Role { get; set; }
         public bool IsAuthenticated { get; set; } = false;
+
+        // Same session flags as login; a brand-new account manages nothing
+        // and has no invites yet, so the defaults are the true values.
+        public bool HasManagedTournaments { get; set; }
+        public int PendingInvitesCount { get; set; }
+
         public string Token { get; set; }
         public DateTime ExpiresOn { get; set; }
 

@@ -13,6 +13,11 @@ import { CONTACT_EMAIL, CONTACT_WHATSAPP } from '../pages/ContactPage'
 // nav badge refreshes without polling.
 export const INVITES_CHANGED = 'vt:invites-changed'
 
+// A new invite while the tab stays open shows up when the player comes
+// back to the tab, throttled like the admin-scope focus refresh: no
+// polling, and alt-tabbing cannot turn into a request per switch.
+const INVITE_FOCUS_REFRESH_MS = 45_000
+
 const publicLinks = [
   { to: '/', label: 'Home', end: true },
   { to: '/tournaments', label: 'Tournaments', end: false },
@@ -316,13 +321,33 @@ export default function Layout() {
   }
 
   const userId = user?.id
+  // The session carries the pending count from login/refresh, so a player
+  // with no invites does not pay for the invites list on every sign-in
+  // just to light a badge with zero. Undefined is a session stored before
+  // the flag existed: unknown, so it fetches as it always did.
+  const pendingInvitesCount = user?.pendingInvitesCount
+  const inviteAttemptRef = useRef(0)
+  const inviteSeededForRef = useRef<string | undefined>(undefined)
+  // Same owner guard as the ticket badge below: another account's count
+  // must not linger across a sign-out or account switch, and the new
+  // account's badge seeds from its session flag in the same render.
+  const [inviteCountOwner, setInviteCountOwner] = useState<string | undefined>(undefined)
+  if (userId !== inviteCountOwner) {
+    setInviteCountOwner(userId)
+    setInviteCount(pendingInvitesCount ?? 0)
+  }
+  const shownInviteCount = userId ? inviteCount : 0
+
   useEffect(() => {
     if (!userId) {
       setInviteCount(0)
+      inviteAttemptRef.current = 0
+      inviteSeededForRef.current = undefined
       return
     }
     let alive = true
     const load = () => {
+      inviteAttemptRef.current = Date.now()
       listMyInvites()
         .then(({ invites: list }) => {
           if (alive && session.get()?.id === userId)
@@ -334,16 +359,33 @@ export default function Layout() {
             )
         })
         .catch(() => {
-          if (alive) setInviteCount(0)
+          if (alive && session.get()?.id === userId) setInviteCount(0)
         })
     }
-    load()
+    // Seed from the session flag; only a nonzero (or unknown) count earns
+    // the verifying fetch. The seed counts as the last attempt, so a
+    // focus moments after sign-in does not fetch what login just told us.
+    // A count that changes later (a token refresh saw a new invite, or
+    // the last one expire) always verifies: the refresh may have been
+    // computed before a local accept, and the list is the authority.
+    const firstForUser = inviteSeededForRef.current !== userId
+    inviteSeededForRef.current = userId
+    setInviteCount(pendingInvitesCount ?? 0)
+    inviteAttemptRef.current = Date.now()
+    if (!firstForUser || pendingInvitesCount === undefined || pendingInvitesCount > 0)
+      load()
+    const onFocus = () => {
+      if (Date.now() - inviteAttemptRef.current < INVITE_FOCUS_REFRESH_MS) return
+      load()
+    }
+    window.addEventListener('focus', onFocus)
     window.addEventListener(INVITES_CHANGED, load)
     return () => {
       alive = false
+      window.removeEventListener('focus', onFocus)
       window.removeEventListener(INVITES_CHANGED, load)
     }
-  }, [userId])
+  }, [userId, pendingInvitesCount])
 
   // Open-ticket badge for staff: fetched once when the account or scope
   // changes, then only when a ticket action fires TICKETS_CHANGED. No polling.
@@ -440,7 +482,7 @@ export default function Layout() {
 
           <nav aria-label="Primary" className="hidden items-center gap-4 md:flex lg:gap-7">
             {barPrimaryLinks.map((l) => (
-              <NavItem key={l.to} {...l} badge={l.to === '/invites' ? inviteCount : undefined} />
+              <NavItem key={l.to} {...l} badge={l.to === '/invites' ? shownInviteCount : undefined} />
             ))}
           </nav>
 
@@ -541,7 +583,7 @@ export default function Layout() {
                   <NavItem
                     key={l.to}
                     {...l}
-                    badge={l.to === '/invites' ? inviteCount : undefined}
+                    badge={l.to === '/invites' ? shownInviteCount : undefined}
                     onClick={() => setOpen(false)}
                   />
                 ))}

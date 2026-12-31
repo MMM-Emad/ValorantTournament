@@ -7,6 +7,7 @@ using ValorantTournament.Application.Interfaces.EntitiesInterfaces;
 using ValorantTournament.Domain.Entites;
 using ValorantTournament.Domain.Enums;
 using ValorantTournament.Infrastructure.Persistence;
+using ValorantTournament.Infrastructure.Services;
 
 namespace ValorantTournament.Infrastructure.Services.EntitiesServices
 {
@@ -17,6 +18,14 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
     public class MatchChatService : IMatchChatService
     {
         private const long MaxImageSize = 5 * 1024 * 1024;
+
+        // Room caps, so one room cannot grow (or upload) without bound
+        // for the life of a match: 500 messages, 30 of them screenshots.
+        // A room already past a cap (sent before the caps existed) simply
+        // refuses further posts of that kind; its history still pages.
+        private const int MaxMessagesPerRoom = 500;
+        private const int MaxImagesPerRoom = 30;
+        private const int PageSize = 200;
         private static readonly string[] AllowedExtensions = { ".png", ".jpg", ".jpeg", ".webp" };
 
         private readonly AppDbContext _context;
@@ -126,7 +135,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 .ToList();
         }
 
-        public async Task<MatchChatResponseDTO> GetAsync(int matchId, string userId, bool isAdmin, int? teamId = null)
+        public async Task<MatchChatResponseDTO> GetAsync(int matchId, string userId, bool isAdmin, int? teamId = null, int? beforeId = null)
         {
             if (!await CanAccessAsync(matchId, userId, isAdmin, teamId))
                 return new MatchChatResponseDTO
@@ -149,17 +158,22 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                     Channels = channels
                 };
 
-            // Latest 200 only, back in chronological order: a long room
-            // used to ship its whole history on every open and reconnect.
-            // The client merges by message id, so a capped page is safe.
-            var messages = await _context.MatchMessages
+            // One page at a time, back in chronological order: a long
+            // room used to ship its whole history on every open and
+            // reconnect. beforeId pages backwards from the oldest id the
+            // client holds. Ordered by id alone, not SentAt: the cursor
+            // is an id, and parallel sends can land with SentAt slightly
+            // out of id order, which would skip or repeat a message at
+            // the page boundary. One extra row answers HasMore.
+            var page = await _context.MatchMessages
                 .AsNoTracking()
-                .Where(m => m.MatchRoomId == room.Id)
-                .OrderByDescending(m => m.SentAt)
-                .ThenByDescending(m => m.Id)
-                .Take(200)
+                .Where(m => m.MatchRoomId == room.Id
+                            && (beforeId == null || m.Id < beforeId.Value))
+                .OrderByDescending(m => m.Id)
+                .Take(PageSize + 1)
                 .ToListAsync();
-            messages.Reverse();
+            var hasMore = page.Count > PageSize;
+            var messages = page.Take(PageSize).Reverse().ToList();
 
             var names = await NamesAsync(messages.Select(m => m.SenderUserId).Distinct().ToList());
 
@@ -168,6 +182,7 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 IsSuccess = true,
                 Message = "Chat loaded.",
                 Messages = messages.Select(m => ToDTO(m, names, teamId)).ToList(),
+                HasMore = hasMore,
                 Channels = channels
             };
         }
@@ -196,6 +211,13 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             // rooms (or lose one to the unique index) after the upload.
             var room = await GetOrCreateRoomAsync(matchId, teamId);
 
+            // Caps before the upload, so a full room refuses without
+            // orphaning a fresh Cloudinary asset. Re-checked under the
+            // chat lock below, where the count cannot move.
+            refusal = await CapRefusalAsync(room.Id, image is not null);
+            if (refusal is not null)
+                return new MatchMessageResponseDTO { IsSuccess = false, Message = refusal };
+
             string? imageUrl = null;
             string? publicId = null;
 
@@ -220,25 +242,70 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
                 }
             }
 
-            var message = new MatchMessage
+            // The insert runs under the match's chat lock (see
+            // MatchChatLockScope): the cap count is exact, and a revert
+            // cleanup or tournament delete tearing this room down either
+            // already committed — the room check below then refuses
+            // instead of posting into the new pairing's room — or waits
+            // for this message and deletes its screenshot with the row.
+            // The upload already happened, outside the lock, and a
+            // refusal's asset delete also waits until the lock is
+            // released, so Cloudinary latency never blocks the room.
+            string? lockedRefusal = null;
+            MatchMessage? message = null;
+            Exception? insertFailure = null;
             {
-                MatchRoomId = room.Id,
-                SenderUserId = userId,
-                Type = imageUrl is null ? MessageType.Text : MessageType.Image,
-                Body = text,
-                ImageUrl = imageUrl,
-                SentAt = DateTime.UtcNow
-            };
+                await using var chatLock = await MatchChatLockScope
+                    .BeginAsync(_context, new[] { matchId }, timeoutMs: 10000);
+                if (!chatLock.Acquired)
+                {
+                    lockedRefusal =
+                        "The chat is busy right now, please try again in a moment.";
+                }
+                else if (!await _context.MatchRooms.AnyAsync(r => r.Id == room.Id))
+                {
+                    lockedRefusal =
+                        "This chat was reset while you were sending, so the message was not posted.";
+                }
+                else if ((lockedRefusal = await CapRefusalAsync(room.Id, image is not null)) is null)
+                {
+                    message = new MatchMessage
+                    {
+                        MatchRoomId = room.Id,
+                        SenderUserId = userId,
+                        Type = imageUrl is null ? MessageType.Text : MessageType.Image,
+                        Body = text,
+                        ImageUrl = imageUrl,
+                        // Stored so room teardown can delete the asset,
+                        // not just the row.
+                        ImagePublicId = publicId,
+                        SentAt = DateTime.UtcNow
+                    };
 
-            _context.MatchMessages.Add(message);
-            try
-            {
-                await _context.SaveChangesAsync();
+                    _context.MatchMessages.Add(message);
+                    try
+                    {
+                        await _context.SaveChangesAsync();
+                        await chatLock.CommitAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        insertFailure = ex;
+                    }
+                }
             }
-            catch
+
+            if (insertFailure is not null)
             {
                 await DeleteQuietlyAsync(publicId);
-                throw;
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo
+                    .Capture(insertFailure).Throw();
+            }
+
+            if (lockedRefusal is not null)
+            {
+                await DeleteQuietlyAsync(publicId);
+                return new MatchMessageResponseDTO { IsSuccess = false, Message = lockedRefusal };
             }
 
             var names = await NamesAsync(new List<string> { userId });
@@ -247,8 +314,26 @@ namespace ValorantTournament.Infrastructure.Services.EntitiesServices
             {
                 IsSuccess = true,
                 Message = "Message sent.",
-                Sent = ToDTO(message, names, teamId)
+                Sent = ToDTO(message!, names, teamId)
             };
+        }
+
+        private async Task<string?> CapRefusalAsync(int roomId, bool hasImage)
+        {
+            var total = await _context.MatchMessages
+                .CountAsync(m => m.MatchRoomId == roomId);
+            if (total >= MaxMessagesPerRoom)
+                return $"This room is full ({MaxMessagesPerRoom} messages), so no more can be posted.";
+
+            if (hasImage)
+            {
+                var images = await _context.MatchMessages
+                    .CountAsync(m => m.MatchRoomId == roomId && m.ImageUrl != null);
+                if (images >= MaxImagesPerRoom)
+                    return $"This room already has {MaxImagesPerRoom} screenshots, so no more can be uploaded.";
+            }
+
+            return null;
         }
 
         private async Task<string?> WriteRefusalAsync(int matchId, string userId, bool isAdmin, int? teamId)

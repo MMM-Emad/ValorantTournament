@@ -99,14 +99,26 @@ export const session = {
   // copy follows here so the nav shows the new name without a sign-out; the
   // access token still carries the old claims until the next silent refresh,
   // which nothing on screen reads.
-  updateIdentity(identity: { userName?: string; email?: string; role?: string; expiresOn?: string }) {
+  updateIdentity(identity: {
+    userName?: string
+    email?: string
+    role?: string
+    expiresOn?: string
+    hasManagedTournaments?: boolean
+    pendingInvitesCount?: number
+  }) {
     if (!current) return
     // A silent refresh carries the same profile almost every time;
     // writing it anyway fired a storage event in every other tab on
     // each token rotation for no change at all. expiresOn is excluded:
     // it is new on every refresh, so comparing it defeated this guard,
     // and nothing in the client reads it.
-    const changed = (['userName', 'email', 'role'] as const).some(
+    // The session flags ride along: a grant or a new invite since sign-in
+    // flips one on the next refresh, and the scope provider and the invite
+    // badge key off that change instead of polling for it.
+    const changed = (
+      ['userName', 'email', 'role', 'hasManagedTournaments', 'pendingInvitesCount'] as const
+    ).some(
       (key) => identity[key] !== undefined && identity[key] !== current?.[key],
     )
     if (!changed) return

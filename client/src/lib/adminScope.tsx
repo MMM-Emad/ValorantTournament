@@ -44,6 +44,12 @@ export function AdminScopeProvider({ children }: { children: ReactNode }) {
   const user = useSession()
   const userId = user?.id
   const isMainAdmin = user?.role === 'Admin'
+  // The session flag says this account runs nothing, so the scope is known
+  // empty without a managed-list call. Undefined is a session stored before
+  // the flag existed: unknown, so it fetches as it always did. A grant
+  // flips the flag on the next token refresh and the effect below fetches.
+  const hasManaged = user?.hasManagedTournaments
+  const knownNotAdmin = Boolean(userId) && !isMainAdmin && hasManaged === false
   // Loaded is derived, not a flag set in an effect: the first render after
   // sign-in used to read loaded=true with an empty list (the effect had not
   // run yet) and flash "403 Admins only" at tournament admins.
@@ -55,19 +61,32 @@ export function AdminScopeProvider({ children }: { children: ReactNode }) {
 
   // Drop the previous account's scope the moment the identity changes
   // (logout, or another account in the same tab), instead of leaving it
-  // sitting in state behind the forUserId guard.
-  if (result && result.forUserId !== userId) {
+  // sitting in state behind the forUserId guard. The same goes for a scope
+  // the session now says is empty or a main admin no longer needs: keeping
+  // it would resurrect stale ids if the flag or role flips back.
+  if (result && (result.forUserId !== userId || isMainAdmin || knownNotAdmin)) {
     setResult(null)
   }
 
   useEffect(() => {
     let alive = true
 
-    if (!userId || isMainAdmin) return
+    if (!userId || isMainAdmin || knownNotAdmin) {
+      // Clear every latch before returning, not after: signing out used to
+      // leave resultRef holding the empty scope, so the same account
+      // signing back in after being made a tournament admin hit the
+      // known-empty shortcut below with result still null and froze on
+      // loaded=false, with no focus listener registered to recover.
+      resultRef.current = null
+      lastAttemptRef.current = 0
+      forceNextRef.current = false
+      return
+    }
 
     if (resultRef.current && resultRef.current.forUserId !== userId) {
       resultRef.current = null
       lastAttemptRef.current = 0
+      forceNextRef.current = false
     }
 
     const forced = forceNextRef.current
@@ -77,8 +96,10 @@ export function AdminScopeProvider({ children }: { children: ReactNode }) {
       known?.forUserId === userId && !known.loadError && known.tournamentIds.length === 0
     // A regular player (scope checked, nothing granted) does not refetch on
     // focus at all; a manual reload still forces one. A granted admin keeps
-    // the throttled focus refresh, so a revocation still lands.
-    if (!forced && version > 0 && knownEmpty) return
+    // the throttled focus refresh, so a revocation still lands. The session
+    // flag saying otherwise overrides a stale empty result: it flipped
+    // because a grant landed, and the empty cache must not veto the fetch.
+    if (!forced && version > 0 && knownEmpty && hasManaged !== true) return
 
     lastAttemptRef.current = Date.now()
     // A tournament admin's own tournaments, straight from the API. Until it
@@ -111,6 +132,7 @@ export function AdminScopeProvider({ children }: { children: ReactNode }) {
       if (Date.now() - lastAttemptRef.current < FOCUS_REFRESH_MS) return
       const current = resultRef.current
       if (
+        hasManaged !== true &&
         current?.forUserId === userId &&
         !current.loadError &&
         current.tournamentIds.length === 0
@@ -124,12 +146,17 @@ export function AdminScopeProvider({ children }: { children: ReactNode }) {
       alive = false
       window.removeEventListener('focus', onFocus)
     }
-  }, [userId, isMainAdmin, version])
+  }, [userId, isMainAdmin, knownNotAdmin, hasManaged, version])
 
-  const loaded = !userId || isMainAdmin || result?.forUserId === userId
+  const loaded =
+    !userId || isMainAdmin || knownNotAdmin || result?.forUserId === userId
   const tournamentIds =
-    result && result.forUserId === userId ? result.tournamentIds : EMPTY_IDS
-  const loadError = Boolean(result && result.forUserId === userId && result.loadError)
+    !knownNotAdmin && result && result.forUserId === userId
+      ? result.tournamentIds
+      : EMPTY_IDS
+  const loadError = Boolean(
+    !knownNotAdmin && result && result.forUserId === userId && result.loadError,
+  )
 
   const value = useMemo<AdminScope>(
     () => ({

@@ -281,13 +281,24 @@ Screenshot assets belonging to deleted messages stay orphaned in
 Cloudinary after either rollback. Take a backup before rolling back,
 same as before migrating.
 
+`MatchMessageImagePublicId` adds the Cloudinary id column chat
+screenshots were missing, so revert cleanup and tournament delete can
+delete the asset with the row. It needs no preflight, but it cannot
+backfill: messages sent before it have a null public id, and their
+screenshots leak in Cloudinary when their room is torn down. Those
+orphans are bounded by the pre-migration chat volume; clean them up by
+hand in Cloudinary if the account matters. New rooms are also capped
+at 500 messages / 30 screenshots, which older rooms may already exceed
+— they refuse further posts of that kind and keep their history.
+
 ## Deploy checklist
 
 1. **Back up the database** before deploying anything that migrates it.
 2. Run the migration preflight queries above (duplicate emails, Discord
    and Riot ids, refresh tokens) and resolve anything they return.
 3. Confirm the production database login can execute `sp_getapplock`
-   (registration freezes and guest-ticket creation use it). `public` has
+   (registration freezes, guest-ticket creation, and match-chat
+   sends/teardown use it). `public` has
    EXECUTE by default, but a restricted login may not — and a missing
    permission throws an exception on those paths instead of returning the
    "busy, try again" response. Player registration waits up to 10s for a
